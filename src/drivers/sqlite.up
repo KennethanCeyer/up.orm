@@ -136,11 +136,28 @@ func sqliteLastInsertRowid(db: Ptr) -> int
 @c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_errmsg")
 func sqliteErrmsg(db: Ptr) -> Ptr
 
-## Check whether a native SQLite 3 shared library is available on the current host.
+## C-ABI binding to `sqlite3_libversion`.
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_libversion")
+func sqliteLibVersion() -> Ptr
+
+## Return the runtime SQLite 3 library version string (or empty string if unavailable).
 ##
-## @return True when libsqlite3 can be loaded dynamically.
+## @return SQLite version string (for example "3.45.1") or "".
+func sqliteVersion() -> str {
+    if !sqliteIsAvailable() { return "" }
+    vp = sqliteLibVersion()
+    if vp.isNull() { return "" }
+    return vp.readStr()
+}
+
+## Check whether a native SQLite 3 shared library with required C-ABI symbols is available on the current host.
+##
+## @return True when libsqlite3 can be loaded dynamically and exposes `sqlite3_open_v2` / `sqlite3_prepare_v2`.
 func sqliteIsAvailable() -> bool {
-    return c.hasLib("libsqlite3.so.0") || c.hasLib("libsqlite3.so") || c.hasLib("libsqlite3.dylib") || c.hasLib("sqlite3.dll")
+    if !(c.hasLib("libsqlite3.so.0") || c.hasLib("libsqlite3.so") || c.hasLib("libsqlite3.dylib") || c.hasLib("sqlite3.dll")) {
+        return false
+    }
+    return c.hasSym(SQLITE_LIBS, "sqlite3_open_v2") && c.hasSym(SQLITE_LIBS, "sqlite3_prepare_v2") && c.hasSym(SQLITE_LIBS, "sqlite3_close_v2")
 }
 
 ## Native SQLite 3 driver using lazy dynamic loading with WAL, busy_timeout, foreign_keys, and full prepared-statement binding.
