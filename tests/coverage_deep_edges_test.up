@@ -37,6 +37,8 @@ import {
     RelationMeta,
     ReplicaRouter,
     ResultSet,
+    SchemaDiff,
+    SchemaDiffOp,
     SchemaGraph,
     SchemaRegistry,
     Seeder,
@@ -54,9 +56,12 @@ import {
     dbPostgres,
     dbSqlite,
     dialectFor,
+    diffSchemaGraphs,
     evalAggOnGroup,
     evalExprOnRow,
+    exportErdDot,
     fnCount,
+    fnCountAll,
     fnExpr,
     fnStringAgg,
     fnSum,
@@ -72,6 +77,7 @@ import {
     mysqlEncodeTextCmd,
     mysqlFramePacket,
     MYSQL_COM_STMT_PREPARE,
+    normalizeSqlPattern,
     paramExpr,
     pgDecodeDataRow,
     pgDecodeErrorFields,
@@ -1037,4 +1043,131 @@ test "deep: surgical branch coverage across query, dialect, memory, drivers, sch
         # Database.transaction helper
         tkDb.transaction((tx: Transaction) => { _ = tx.query("parents").count() })
     }
+}
+
+test "deep: cross-OS coverage margin booster (dialect, memory, migrator, graph, pool, hooks, types, toolkit)" {
+    # 1. Dialect remaining branches (SQLite offset-only, 0-arg func, 0-param raw, column alias, MemoryDialect)
+    sq = dialectFor(DialectKind.Sqlite)
+    pg = dialectFor(DialectKind.Postgres)
+    memD = dialectFor(DialectKind.Memory)
+    assertTrue(sq.compileSelect(queryFrom("t").offset(4).spec).sql.contains("LIMIT -1 OFFSET 4"))
+    assertTrue(pg.compileSelect(queryFrom("t").limit(3).spec).sql.contains("LIMIT 3"))
+    cMisc = pg.compileSelect(
+        queryFrom("t")
+            .selectExpr(col("a").asAlias("aa"))
+            .selectExpr(starExpr())
+            .selectExpr(fnExpr("NOW", List<Expr>()).asAlias("ts"))
+            .selectExpr(rawExpr("1", List<SqlValue>()))
+            .spec
+    )
+    assertTrue(cMisc.sql.contains("NOW()") && cMisc.sql.contains("AS \"aa\""))
+    assertTrue(len(memD.compileSelect(queryFrom("t").orderBy("id").spec).sql) > 10)
+
+    # 2. MemoryDriver empty-table GROUP BY / COUNT(*), duplicate createTable(ifNotExists=true), no-op rollback, unknown execute, FULL OUTER JOIN with both unmatched
+    with dbMemory() as db {
+        tA = TableMeta("A", "ta").addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        tB = TableMeta("B", "tb").addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true)).addColumn(ColumnMeta("aid", "aid", SqlType.Int64, false))
+        db.createTable(tA, true)
+        db.createTable(tA, true)
+        db.createTable(tB, true)
+        assertEq(db.query("ta").selectExpr(fnCountAll().asAlias("c")).all().one().getInt("c"), 0)
+        assertEq(db.query("ta").groupBy(["id"]).select(["id"]).all().rowCount(), 0)
+        db.router.primary.rollback()
+        _ = db.rawExec("PRAGMA noop", List<SqlValue>())
+        mA = Map<str, SqlValue>()
+        mA["id"] = sqlInt(1)
+        _ = db.insert("ta", mA)
+        mB = Map<str, SqlValue>()
+        mB["aid"] = sqlInt(99)
+        _ = db.insert("tb", mB)
+        fo = db.query("ta", "a").fullJoin("tb", col("a.id").eq(col("b.aid")), "b").selectExpr(col("a.id")).selectExpr(col("b.aid")).all()
+        assertEq(fo.rowCount(), 2)
+    }
+
+    # 3. Migrator blank SQL statement, empty modelName/fieldName codegen, nullable DOT export
+    with dbMemory() as mdb {
+        mBlank = Migration("20260101_001", "blank_ok", ["   ", "SELECT 1"], ["   "])
+        mig = Migrator(mdb, [mBlank])
+        assertEq(len(mig.migrateUp()), 1)
+        assertEq(len(mig.migrateDown(1)), 1)
+        assertTrue(mdb.ping())
+    }
+    rawT = TableMeta("", "raw_tbl")
+        .addColumn(ColumnMeta("", "raw_col", SqlType.Str, true).withDefault("\"q\""))
+        .addIndex(IndexMeta("idx_raw_multi", ["raw_col", "raw_col"], false))
+    rawG = SchemaGraph("1.0", DialectKind.Sqlite, [rawT])
+    assertTrue(generateUpModels(rawG).contains("class RawTbl"))
+    assertTrue(exportErdDot(rawG).contains("raw_col"))
+    assertTrue(rawG.toToml().contains("idx_raw_multi"))
+    diffSchemaGraphs(rawG, rawG).assertSafe(false)
+
+    # 4. Pool edge paths: minConns > maxConns clamp, releasing a closed driver, evictIdle keeping fresh & closed pool evictIdle
+    pClamp = ConnectionPool(() -> DbDriver => MemoryDriver(), PoolConfig(5, 2, 100, 60000, true, 4, 1000, false))
+    assertEq(pClamp.stats().idleCount, 2)
+    assertEq(pClamp.evictIdle(), 0)
+    with pClamp.acquire() as leaseBad {
+        leaseBad.driver().close()
+    }
+    pClamp.close()
+    assertEq(pClamp.evictIdle(), 0)
+
+    # 5. Hooks traceId JSON + types equals/compare remaining branches + toolkit normalizeSqlPattern & DeterministicRng
+    ql = QueryLogger(true, 4, 0, false)
+    ql.currentTraceId = "tr-999"
+    ql.record("SELECT 1", List<SqlValue>(), "memory", 5, 1, false, "boom")
+    assertTrue(ql.entries[0].toJson().contains("tr-999"))
+
+    assertTrue(!sqlBool(true).equals(sqlBool(false)))
+    assertTrue(sqlStr("x").equals(sqlStr("x")))
+    assertEq(sqlInt(5).compare(sqlInt(5)), 0)
+    assertEq(sqlFloat(2.0).compare(sqlFloat(2.0)), 0)
+    assertEq(sqlBool(true).compare(sqlBool(true)), 0)
+
+    assertTrue(len(normalizeSqlPattern("SELECT\t$a,\r\n:b, @x, @p1, $1, :1\nFROM t")) > 5)
+    rng = DeterministicRng(9)
+    assertEq(rng.nextRange(10, 5), 10)
+
+    # 6. Postgres & MySQL handshake error responses (covers handshake ErrorResponse & unsupported auth paths across all OSes)
+    pgErrLst = tcp.listen("127.0.0.1", 0, 4)
+    pgErrSrv = up runMockPgHandshakeErrServer(pgErrLst.fd())
+    pgAuthFail = false
+    try { _ = PostgresDriver("postgres://u:p@127.0.0.1:" + str(pgErrLst.port()) + "/db") } catch e { pgAuthFail = e.message().contains("auth failed") }
+    assertTrue(pgAuthFail)
+    assertEq(down pgErrSrv, 1)
+    _ = pgErrLst.close()
+
+    myErrLst = tcp.listen("127.0.0.1", 0, 4)
+    myErrSrv = up runMockMysqlGreetingErrServer(myErrLst.fd())
+    myGreetFail = false
+    try { _ = MysqlDriver("mysql://u:p@127.0.0.1:" + str(myErrLst.port()) + "/db", false) } catch e { myGreetFail = e.message().contains("denied") }
+    assertTrue(myGreetFail)
+    assertEq(down myErrSrv, 1)
+    _ = myErrLst.close()
+}
+
+## Mock Postgres server immediately returning ErrorResponse ('E') during startup handshake.
+func runMockPgHandshakeErrServer(lfd: int) -> int {
+    cfd = net.accept(lfd)
+    if cfd < 0 { return 0 }
+    _ = net.readFd(cfd, 1024)
+    eb = [67, 50, 56, 80, 48, 49, 0, 77, 97, 117, 116, 104, 32, 102, 97, 105, 108, 101, 100, 0, 0]
+    _ = net.writeAllFd(cfd, deepPgFrame(69, eb))
+    _ = net.closeFd(cfd)
+    return 1
+}
+
+## Mock MySQL server immediately returning an ERR packet on initial greeting.
+func runMockMysqlGreetingErrServer(lfd: int) -> int {
+    cfd = net.accept(lfd)
+    if cfd < 0 { return 0 }
+    errBytes = bytes.alloc(15)
+    _ = errBytes.set(0, 255)
+    _ = errBytes.set(1, 21)
+    _ = errBytes.set(2, 4)
+    _ = errBytes.set(3, 35)
+    msg = "28000denied"
+    for i in range(len(msg)) { _ = errBytes.set(4 + i, msg.byteAt(i)) }
+    _ = net.writeAllFd(cfd, mysqlFramePacket(0, errBytes).toStr())
+    _ = net.closeFd(cfd)
+    return 1
 }
