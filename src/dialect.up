@@ -221,6 +221,26 @@ abstract class SqlDialect {
         return "ROLLBACK TO SAVEPOINT " + this.quoteIdent(name)
     }
 
+    ## Compile a dialect-specific `EXPLAIN` or `EXPLAIN ANALYZE` statement wrapping `sql`.
+    ##
+    ## @param sql Compiled SQL query to explain.
+    ## @param analyze When true, emit an `EXPLAIN ANALYZE` variant where supported.
+    ## @return Executable EXPLAIN SQL string.
+    virtual func compileExplain(sql: str, analyze: bool = false) -> str {
+        if analyze {
+            return "EXPLAIN ANALYZE " + sql
+        }
+        return "EXPLAIN " + sql
+    }
+
+    ## Compile a dialect-specific statement/lock timeout configuration SQL command, or empty string if handled out-of-band.
+    ##
+    ## @param timeoutMs Timeout threshold in milliseconds (0 disables timeout).
+    ## @return Dialect timeout SQL statement or "".
+    virtual func compileStatementTimeoutSql(timeoutMs: int) -> str {
+        return ""
+    }
+
     ## Bind a parameter value and return its dialect placeholder string.
     func bindParam(v: SqlValue, params: List<SqlValue>) -> str {
         params.push(v)

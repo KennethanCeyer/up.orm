@@ -2,7 +2,236 @@
 
 import json
 import time
-import { SqlValue } from types
+import { SqlValue, findSqlPlaceholderPositions } from types
+
+## Replacement placeholder emitted when sensitive SQL parameters are redacted from logs.
+const MASKED_PARAM_VALUE: str = "[REDACTED]"
+
+## Return true when a SQL column name matches known sensitive PII/credential patterns or caller-supplied redaction fields.
+##
+## @param colName SQL column or field name (case-insensitive).
+## @param extraSensitive Additional column names configured for redaction.
+## @return True if values bound to this column should be masked.
+func isSensitiveSqlColumn(colName: str, extraSensitive: List<str> = List<str>()) -> bool {
+    low = colName.toLower().trim()
+    if len(low) == 0 { return false }
+    for i in range(len(extraSensitive)) {
+        ex = extraSensitive[i].toLower().trim()
+        if len(ex) > 0 && (low == ex || low.contains(ex)) {
+            return true
+        }
+    }
+    if low.contains("password") || low.contains("passwd") || low.contains("secret") || low.contains("token") {
+        return true
+    }
+    if low.contains("api_key") || low.contains("apikey") || low.contains("private_key") || low.contains("access_key") {
+        return true
+    }
+    if low.contains("ssn") || low.contains("credit_card") || low.contains("card_number") || low.contains("cvv") {
+        return true
+    }
+    if low.contains("credential") || low.contains("authorization") || low == "pin" || low.endsWith("_pin") {
+        return true
+    }
+    return false
+}
+
+## Extract the preceding SQL identifier token immediately before a byte offset (used to infer sensitive column bindings).
+##
+## @param sql SQL statement text.
+## @param pos Byte offset of a bind placeholder.
+## @return Inferred identifier name, or "" if none could be determined.
+func inferColumnBeforePos(sql: str, pos: int) -> str {
+    i = pos - 1
+    # Skip whitespace and comparison/assignment operators (=, <, >, !, (, ,)
+    while i >= 0 {
+        b = sql.byteAt(i)
+        if b == 32 || b == 9 || b == 10 || b == 13 || b == 61 || b == 60 || b == 62 || b == 33 || b == 40 || b == 44 {
+            i -= 1
+            continue
+        }
+        break
+    }
+    # Skip LIKE / ILIKE / IN keywords if present right before placeholder
+    endWord = i + 1
+    while i >= 0 {
+        b = sql.byteAt(i)
+        isIdent = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95
+        if isIdent {
+            i -= 1
+            continue
+        }
+        break
+    }
+    word = ""
+    if endWord > i + 1 {
+        word = sql.readN(i + 1, endWord - (i + 1)).toStr()
+    }
+    upW = word.toUpper()
+    if upW == "LIKE" || upW == "ILIKE" || upW == "IN" {
+        return inferColumnBeforePos(sql, i + 1)
+    }
+    # Strip surrounding quotes/backticks/brackets if the token was quoted
+    if len(word) == 0 && i >= 0 {
+        qEnd = sql.byteAt(i)
+        if qEnd == 34 || qEnd == 96 || qEnd == 93 {
+            qStart = qEnd
+            if qEnd == 93 { qStart = 91 }
+            i -= 1
+            e2 = i + 1
+            while i >= 0 && sql.byteAt(i) != qStart { i -= 1 }
+            if e2 > i + 1 {
+                word = sql.readN(i + 1, e2 - (i + 1)).toStr()
+            }
+        }
+    }
+    return word
+}
+
+## Extract column names from an `INSERT INTO tbl (col1, col2, ...) VALUES (...)` header if present.
+##
+## @param sql SQL statement text.
+## @return Ordered list of column names from the INSERT column list (empty if not an INSERT with column list).
+func extractInsertColumns(sql: str) -> List<str> {
+    out = List<str>()
+    upSql = sql.toUpper()
+    insPos = upSql.indexOf("INSERT INTO")
+    valPos = upSql.indexOf("VALUES")
+    if insPos < 0 || valPos < 0 || valPos <= insPos {
+        return out
+    }
+    head = sql.readN(insPos, valPos - insPos).toStr()
+    lp = head.indexOf("(")
+    rp = head.lastIndexOf(")")
+    if lp < 0 || rp <= lp { return out }
+    inner = head.readN(lp + 1, rp - lp - 1).toStr()
+    parts = inner.split(",")
+    for i in range(len(parts)) {
+        c = parts[i].trim().replace("\"", "").replace("`", "").replace("[", "").replace("]", "")
+        out.push(c)
+    }
+    return out
+}
+
+## Format SQL bind parameters for safe logging, redacting either all values or values bound to sensitive columns.
+##
+## @param sql Parameterized SQL statement.
+## @param params Ordered bound SqlValue parameters.
+## @param maskAll When true, masks every non-NULL parameter value.
+## @param extraSensitive Additional column names whose bound values must be redacted.
+## @return List of display strings safe to emit into logs and slow-query hooks.
+func maskSqlParams(
+    sql: str,
+    params: List<SqlValue>,
+    maskAll: bool = false,
+    extraSensitive: List<str> = List<str>()
+) -> List<str> {
+    out = List<str>()
+    if maskAll {
+        for i in range(len(params)) {
+            if params[i].isNull() {
+                out.push("NULL")
+            } else {
+                out.push(MASKED_PARAM_VALUE)
+            }
+        }
+        return out
+    }
+    insertCols = extractInsertColumns(sql)
+    positions = findSqlPlaceholderPositions(sql)
+    for i in range(len(params)) {
+        if params[i].isNull() {
+            out.push("NULL")
+            continue
+        }
+        colHint = ""
+        if len(insertCols) > 0 {
+            colHint = insertCols[i % len(insertCols)]
+        } else if i < len(positions) {
+            colHint = inferColumnBeforePos(sql, positions[i])
+        }
+        if isSensitiveSqlColumn(colHint, extraSensitive) {
+            out.push(MASKED_PARAM_VALUE)
+        } else {
+            out.push(params[i].toDisplay())
+        }
+    }
+    return out
+}
+
+## Structured event delivered to `onSlowQuery(thresholdMs, cb)` callbacks when query latency exceeds the configured threshold.
+class SlowQueryEvent {
+    sql: str
+    params: List<str>
+    dialect: str
+    durationUs: int
+    durationMs: float
+    thresholdMs: int
+    rowCount: int
+    traceId: str
+
+    ## Create a SlowQueryEvent payload.
+    ##
+    ## @param sql Executed SQL statement.
+    ## @param params Safe (masked) parameter display strings.
+    ## @param dialect Active dialect name.
+    ## @param durationUs Measured latency in microseconds.
+    ## @param thresholdMs Configured slow-query threshold in milliseconds.
+    ## @param rowCount Returned or affected row count.
+    ## @param traceId Optional trace correlation ID.
+    func init(
+        sql: str,
+        params: List<str>,
+        dialect: str,
+        durationUs: int,
+        thresholdMs: int,
+        rowCount: int,
+        traceId: str = ""
+    ) {
+        this.sql = sql
+        this.params = params
+        this.dialect = dialect
+        this.durationUs = durationUs
+        this.durationMs = float(durationUs) / 1000.0
+        this.thresholdMs = thresholdMs
+        this.rowCount = rowCount
+        this.traceId = traceId
+    }
+
+    ## Serialize this SlowQueryEvent as a compact JSON line for alerting/telemetry pipelines.
+    ##
+    ## @return Compact JSON string.
+    func toJson() -> str {
+        obj = json.object()
+        _ = obj.setStr("event", "slow_query")
+        _ = obj.setStr("sql", this.sql)
+        _ = obj.setStr("dialect", this.dialect)
+        _ = obj.setInt("durationUs", this.durationUs)
+        _ = obj.setFloat("durationMs", this.durationMs)
+        _ = obj.setInt("thresholdMs", this.thresholdMs)
+        _ = obj.setInt("rowCount", this.rowCount)
+        if len(this.traceId) > 0 { _ = obj.setStr("traceId", this.traceId) }
+        arr = json.array()
+        for i in range(len(this.params)) { _ = arr.pushStr(this.params[i]) }
+        _ = obj.set("params", arr)
+        return obj.stringify()
+    }
+}
+
+## Registered slow-query observer binding a millisecond latency threshold to a callback closure.
+class SlowQueryHook {
+    thresholdMs: int
+    callback: (SlowQueryEvent) -> nil
+
+    ## Construct a SlowQueryHook.
+    ##
+    ## @param thresholdMs Latency threshold in milliseconds (0 fires for every query).
+    ## @param callback Observer closure invoked with SlowQueryEvent.
+    func init(thresholdMs: int, callback: (SlowQueryEvent) -> nil) {
+        this.thresholdMs = thresholdMs
+        this.callback = callback
+    }
+}
 
 ## Lifecycle hook event types emitted around ORM write operations.
 enum HookEvent {
@@ -220,7 +449,7 @@ class QueryLogEntry {
     }
 }
 
-## Structured query logger and latency tracer with bounded history and slow-query detection.
+## Structured query logger and latency tracer with bounded history, sensitive parameter masking, and slow-query hooks.
 class QueryLogger {
     enabled: bool
     echoStdout: bool
@@ -231,6 +460,10 @@ class QueryLogger {
     slowQueries: int
     failedQueries: int
     currentTraceId: str
+    maskParams: bool
+    maskSensitive: bool
+    sensitiveFields: List<str>
+    slowHooks: List<SlowQueryHook>
 
     ## Create a QueryLogger.
     ##
@@ -248,9 +481,72 @@ class QueryLogger {
         this.slowQueries = 0
         this.failedQueries = 0
         this.currentTraceId = ""
+        this.maskParams = false
+        this.maskSensitive = true
+        this.sensitiveFields = List<str>()
+        this.slowHooks = List<SlowQueryHook>()
     }
 
-    ## Record a completed query execution.
+    ## Enable or disable full parameter redaction (masks every non-NULL bound parameter when true).
+    ##
+    ## @param maskAll True to redact all bound parameters in logs and slow-query events.
+    func setMaskParams(maskAll: bool) {
+        this.maskParams = maskAll
+    }
+
+    ## Enable or disable automatic redaction of sensitive columns (password, token, secret, api_key, ssn, etc.).
+    ##
+    ## @param enabled True to redact sensitive column bindings (default true).
+    func setMaskSensitive(enabled: bool) {
+        this.maskSensitive = enabled
+    }
+
+    ## Register an additional sensitive column or field substring whose bound values will be masked in logs.
+    ##
+    ## @param fieldName Column name or substring to redact (for example "tax_id").
+    func addSensitiveField(fieldName: str) {
+        this.sensitiveFields.push(fieldName)
+    }
+
+    ## Register a slow-query callback invoked whenever a query takes at least `thresholdMs` milliseconds.
+    ##
+    ## @param thresholdMs Minimum latency in milliseconds to trigger the callback (0 fires on every query).
+    ## @param cb Callback receiving SlowQueryEvent with redacted parameters.
+    func onSlowQuery(thresholdMs: int, cb: (SlowQueryEvent) -> nil) {
+        t = thresholdMs
+        if t < 0 { t = 0 }
+        this.slowHooks.push(SlowQueryHook(t, cb))
+    }
+
+    ## Remove all registered slow-query callbacks.
+    func clearSlowQueryHooks() {
+        this.slowHooks = List<SlowQueryHook>()
+    }
+
+    ## Return true when either structured logging or at least one slow-query observer is active.
+    ##
+    ## @return True when query timing should be captured.
+    func needsTiming() -> bool {
+        return this.enabled || len(this.slowHooks) > 0
+    }
+
+    ## Format bound parameters according to the active redaction policy.
+    ##
+    ## @param sql Executed SQL statement.
+    ## @param params Bound SqlValue list.
+    ## @return List of display strings safe for logs and diagnostics.
+    func formatParams(sql: str, params: List<SqlValue>) -> List<str> {
+        if this.maskParams || this.maskSensitive {
+            return maskSqlParams(sql, params, this.maskParams, this.sensitiveFields)
+        }
+        pStrs = List<str>()
+        for i in range(len(params)) {
+            pStrs.push(params[i].toDisplay())
+        }
+        return pStrs
+    }
+
+    ## Record a completed query execution and dispatch any matching `onSlowQuery` callbacks.
     ##
     ## @param sql SQL statement.
     ## @param params Bound SqlValue list.
@@ -268,27 +564,36 @@ class QueryLogger {
         ok: bool,
         errorMsg: str = ""
     ) {
-        if !this.enabled { return }
-        this.totalQueries += 1
-        if !ok { this.failedQueries += 1 }
-        if durationUs >= this.slowThresholdUs { this.slowQueries += 1 }
-        pStrs = List<str>()
-        for i in range(len(params)) {
-            pStrs.push(params[i].toDisplay())
-        }
-        entry = QueryLogEntry(sql, pStrs, dialect, durationUs, rowCount, ok, errorMsg, this.currentTraceId)
-        if this.maxEntries > 0 {
-            if len(this.entries) >= this.maxEntries {
-                trimmed = List<QueryLogEntry>()
-                for i in range(1, len(this.entries)) {
-                    trimmed.push(this.entries[i])
+        if !this.enabled && len(this.slowHooks) == 0 { return }
+        pStrs = this.formatParams(sql, params)
+        if this.enabled {
+            this.totalQueries += 1
+            if !ok { this.failedQueries += 1 }
+            if durationUs >= this.slowThresholdUs { this.slowQueries += 1 }
+            entry = QueryLogEntry(sql, pStrs, dialect, durationUs, rowCount, ok, errorMsg, this.currentTraceId)
+            if this.maxEntries > 0 {
+                if len(this.entries) >= this.maxEntries {
+                    trimmed = List<QueryLogEntry>()
+                    for i in range(1, len(this.entries)) {
+                        trimmed.push(this.entries[i])
+                    }
+                    this.entries = trimmed
                 }
-                this.entries = trimmed
+                this.entries.push(entry)
             }
-            this.entries.push(entry)
+            if this.echoStdout {
+                print(entry.toJson())
+            }
         }
-        if this.echoStdout {
-            print(entry.toJson())
+        if len(this.slowHooks) > 0 {
+            for i in range(len(this.slowHooks)) {
+                hk = this.slowHooks[i]
+                if durationUs >= hk.thresholdMs * 1000 {
+                    ev = SlowQueryEvent(sql, pStrs, dialect, durationUs, hk.thresholdMs, rowCount, this.currentTraceId)
+                    cb = hk.callback
+                    cb(ev)
+                }
+            }
         }
     }
 

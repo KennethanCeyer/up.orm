@@ -53,4 +53,19 @@ class PostgresDialect : SqlDialect {
 
     ## PostgreSQL supports ON CONFLICT DO UPDATE.
     override func supportsOnConflict() -> bool { return true }
+
+    ## Compile PostgreSQL `EXPLAIN` or `EXPLAIN (ANALYZE, BUFFERS)` statement.
+    override func compileExplain(sql: str, analyze: bool = false) -> str {
+        if analyze {
+            return "EXPLAIN (ANALYZE, BUFFERS) " + sql
+        }
+        return "EXPLAIN " + sql
+    }
+
+    ## Compile PostgreSQL `SET statement_timeout = <ms>` command.
+    override func compileStatementTimeoutSql(timeoutMs: int) -> str {
+        t = timeoutMs
+        if t < 0 { t = 0 }
+        return "SET statement_timeout = " + str(t)
+    }
 }

@@ -122,4 +122,18 @@ class MssqlDialect : SqlDialect {
     override func compileRollbackToSavepoint(name: str) -> str {
         return "ROLLBACK TRANSACTION " + this.quoteIdent(name)
     }
+
+    ## Compile T-SQL SHOWPLAN / STATISTICS PROFILE execution plan statement.
+    override func compileExplain(sql: str, analyze: bool = false) -> str {
+        if analyze {
+            return "SET STATISTICS PROFILE ON; " + sql
+        }
+        return "SET SHOWPLAN_TEXT ON; " + sql
+    }
+
+    ## Compile T-SQL `SET LOCK_TIMEOUT <ms>` command.
+    override func compileStatementTimeoutSql(timeoutMs: int) -> str {
+        if timeoutMs <= 0 { return "SET LOCK_TIMEOUT -1" }
+        return "SET LOCK_TIMEOUT " + str(timeoutMs)
+    }
 }

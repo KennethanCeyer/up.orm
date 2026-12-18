@@ -5,6 +5,7 @@ import time
 import {
     DialectKind,
     ExecResult,
+    ExplainPlan,
     HydratedRow,
     IsolationLevel,
     LockMode,
@@ -13,10 +14,13 @@ import {
     Row,
     SqlValue,
     emptyResultSet,
+    ormDiagnosticErr,
     ormErr,
+    ormErrorCode,
     sqlInt,
     sqlNull,
-    sqlTimestamp
+    sqlTimestamp,
+    validateParamBindings
 } from types
 import {
     ColumnMeta,
@@ -48,7 +52,7 @@ import { MysqlDriver } from drivers.mysql
 import { MssqlDriver } from drivers.mssql
 import { OracleDriver } from drivers.oracle
 import { CockroachDriver, DuckDbDriver, LibSqlDriver } from drivers.duckdb
-import { HookContext, HookEvent, HookRegistry, QueryLogger } from hooks
+import { HookContext, HookEvent, HookRegistry, QueryLogger, SlowQueryEvent } from hooks
 import { PoolConfig, PreparedStmtLru, ReplicaRouter } from pool
 
 ## RAII savepoint guard compatible with `with tx.savepointScope("sp1") as sp { ... }`.
@@ -110,11 +114,12 @@ class Database {
     sqlTemplates: Map<str, str>
     lastPkTable: str
     lastPkSql: str
+    queryTimeoutMs: int
 
     ## Construct a Database wrapping a primary DbDriver and optional configuration.
     ##
     ## @param primary Primary read-write DbDriver.
-    ## @param config Optional PoolConfig settings (stmt cache capacity, strictLazyMode).
+    ## @param config Optional PoolConfig settings (stmt cache capacity, strictLazyMode, queryTimeoutMs).
     ## @param encryptionKey Optional secret key for `@encrypted` columns.
     func init(primary: DbDriver, config: PoolConfig = PoolConfig(), encryptionKey: str = "") {
         this.router = ReplicaRouter(primary)
@@ -131,6 +136,7 @@ class Database {
         this.sqlTemplates = Map<str, str>()
         this.lastPkTable = ""
         this.lastPkSql = ""
+        this.queryTimeoutMs = config.queryTimeoutMs
     }
 
     ## Return the primary SqlDialect instance.
@@ -166,6 +172,126 @@ class Database {
     ## @param token Cancel handle (0 to clear).
     func setCancelToken(token: int) {
         this.cancelHandle = token
+    }
+
+    ## Configure the default per-query execution timeout in milliseconds (0 disables timeout enforcement).
+    ##
+    ## @param ms Maximum query execution time in milliseconds.
+    func setQueryTimeoutMs(ms: int) {
+        t = ms
+        if t < 0 { t = 0 }
+        this.queryTimeoutMs = t
+        drv = this.router.primary
+        if drv.isOpen() && !drv.supportsStructuredExec() {
+            cmd = drv.dialect().compileStatementTimeoutSql(t)
+            if len(cmd) > 0 {
+                try { _ = drv.execute(cmd, List<SqlValue>()) } catch e { _ = 0 }
+            }
+        }
+    }
+
+    ## Return the active default per-query timeout in milliseconds.
+    ##
+    ## @return Default query timeout in milliseconds (0 when disabled).
+    func queryTimeout() -> int {
+        return this.queryTimeoutMs
+    }
+
+    ## Register a slow-query callback fired whenever a query takes at least `thresholdMs` milliseconds.
+    ##
+    ## @param thresholdMs Latency threshold in milliseconds (0 fires on every query).
+    ## @param cb Callback receiving SlowQueryEvent with redacted parameters.
+    func onSlowQuery(thresholdMs: int, cb: (SlowQueryEvent) -> nil) {
+        this.logger.onSlowQuery(thresholdMs, cb)
+    }
+
+    ## Remove all registered slow-query callbacks.
+    func clearSlowQueryHooks() {
+        this.logger.clearSlowQueryHooks()
+    }
+
+    ## Enable or disable full parameter redaction in structured query logs and slow-query hooks.
+    ##
+    ## @param maskAll True to mask every non-NULL bound parameter as `[REDACTED]`.
+    func setMaskParams(maskAll: bool) {
+        this.logger.setMaskParams(maskAll)
+    }
+
+    ## Enable or disable automatic sensitive-column parameter masking (password, token, secret, api_key, etc.).
+    ##
+    ## @param enabled True to redact sensitive column values automatically.
+    func setMaskSensitiveParams(enabled: bool) {
+        this.logger.setMaskSensitive(enabled)
+    }
+
+    ## Register an additional sensitive column name or substring whose bound parameters are redacted from logs.
+    ##
+    ## @param colName Column name or substring to redact.
+    func addSensitiveField(colName: str) {
+        this.logger.addSensitiveField(colName)
+    }
+
+    ## Resolve the effective timeout in milliseconds for a single query (per-query override takes precedence over Database default).
+    ##
+    ## @param overrideMs Per-query timeout override (0 inherits Database default).
+    ## @return Effective timeout in milliseconds (0 disables timeout check).
+    func resolveTimeoutMs(overrideMs: int) -> int {
+        if overrideMs > 0 { return overrideMs }
+        return this.queryTimeoutMs
+    }
+
+    ## Enforce the configured query timeout against measured execution latency, throwing QueryTimeoutError with fix hint on breach.
+    ##
+    ## @param sql SQL statement that executed.
+    ## @param elapsedUs Measured elapsed latency in microseconds.
+    ## @param timeoutMs Effective timeout threshold in milliseconds.
+    func enforceQueryTimeout(sql: str, elapsedUs: int, timeoutMs: int) {
+        if timeoutMs > 0 && elapsedUs > timeoutMs * 1000 {
+            throw ormDiagnosticErr(
+                OrmErrorKind.QueryTimeout,
+                "query exceeded timeout of " + str(timeoutMs) + "ms (elapsed " + str(elapsedUs / 1000) + "ms)",
+                sql,
+                "Add an index, inspect the plan with query.explain(), or raise the limit via query.timeout(ms) / db.setQueryTimeoutMs(ms).",
+                -1,
+                -1,
+                -1,
+                "57014"
+            )
+        }
+    }
+
+    ## Enrich a raw driver Error with the executed SQL snippet, masked parameter count, and actionable fix hint.
+    ##
+    ## @param e Original thrown Error.
+    ## @param sql SQL statement associated with the failure.
+    ## @param params Bound parameters (used only for safe count/hint context).
+    ## @return Enriched diagnostic Error.
+    func wrapQueryError(e: Error, sql: str, params: List<SqlValue>) -> Error {
+        msg = e.message()
+        if msg.contains("\n  Hint:") {
+            return e
+        }
+        low = msg.toLower()
+        kind = OrmErrorKind.Query
+        hint = "Inspect the SQL snippet and bound parameter types (" + str(len(params)) + " param(s)); run query.explain() to validate table and index resolution."
+        if low.contains("no such table") || low.contains("doesn't exist") || low.contains("does not exist") {
+            hint = "Ensure the table is registered and created via db.syncSchema() or Migrator.migrateUp()."
+        } else if low.contains("no such column") || low.contains("unknown column") {
+            hint = "Check @column names against your TableMeta or run diffSchemaGraphs() to detect schema drift."
+        } else if low.contains("syntax error") || low.contains("near ") {
+            kind = OrmErrorKind.Syntax
+            hint = "Verify dialect quoting, keyword spelling, and bind placeholder syntax (?, $N, @pN, :N)."
+        } else if low.contains("unique") || low.contains("constraint") || low.contains("foreign key") {
+            kind = OrmErrorKind.Constraint
+            hint = "Use db.upsert(...) for idempotent writes or verify foreign-key parent rows exist."
+        }
+        if msg.contains("\n  SQL:") {
+            if kind == OrmErrorKind.Syntax && !msg.contains("SyntaxError") {
+                return Error(ormErrorCode(kind), "SyntaxError: " + msg + "\n  Hint: " + hint)
+            }
+            return Error(ormErrorCode(kind), msg + "\n  Hint: " + hint)
+        }
+        return ormDiagnosticErr(kind, msg, sql, hint)
     }
 
     ## Queue one or more synthetic faults to fire on the next Database operations (used by testing fault injection).
@@ -393,7 +519,7 @@ class Database {
         return ResultSet(rs.columns, newRows, rs.affectedRows, rs.lastInsertId)
     }
 
-    ## Execute a QuerySpec IR, routing reads to replicas (unless in transaction or locked), caching prepared SQL, and logging latency.
+    ## Execute a QuerySpec IR, routing reads to replicas (unless in transaction or locked), caching prepared SQL, enforcing timeouts, and logging latency.
     ##
     ## @param spec QuerySpec IR to execute.
     ## @return ResultSet.
@@ -404,9 +530,10 @@ class Database {
         drv = this.router.forRead(forcePrimary)
         compiled = drv.dialect().compileSelect(effSpec)
         _ = this.stmtCache.getOrPrepare(compiled.sql)
-        logOn = this.logger.enabled
+        effTimeout = this.resolveTimeoutMs(effSpec.timeoutMs)
+        needTime = this.logger.needsTiming() || effTimeout > 0
         t0 = 0
-        if logOn { t0 = time.nowNs() }
+        if needTime { t0 = time.nowNs() }
         try {
             rs = emptyResultSet()
             if drv.supportsStructuredExec() {
@@ -415,16 +542,124 @@ class Database {
                 rs = drv.query(compiled.sql, compiled.params)
             }
             rs = this.decryptResultSet(effSpec.table, rs)
-            if logOn {
-                this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, rs.rowCount(), true)
+            elapsedUs = 0
+            if needTime { elapsedUs = (time.nowNs() - t0) / 1000 }
+            this.enforceQueryTimeout(compiled.sql, elapsedUs, effTimeout)
+            if this.logger.needsTiming() {
+                this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), elapsedUs, rs.rowCount(), true)
             }
             return rs
         } catch e {
-            if logOn {
-                this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            elapsedUs = 0
+            if needTime { elapsedUs = (time.nowNs() - t0) / 1000 }
+            wrapped = this.wrapQueryError(e, compiled.sql, compiled.params)
+            if this.logger.needsTiming() {
+                this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), elapsedUs, 0, false, wrapped.message())
             }
-            throw e
+            throw wrapped
         }
+    }
+
+    ## Format execution plan rows returned by a SQL driver into clean human-readable plan lines.
+    ##
+    ## @param rs ResultSet returned by an EXPLAIN / EXPLAIN QUERY PLAN statement.
+    ## @return List of formatted plan step lines.
+    func extractExplainLines(rs: ResultSet) -> List<str> {
+        lines = List<str>()
+        for i in range(rs.rowCount()) {
+            r = rs.rows[i]
+            if r.has("detail") {
+                lines.push(r.getStr("detail"))
+            } else if r.has("QUERY PLAN") {
+                lines.push(r.getStr("QUERY PLAN"))
+            } else {
+                sb = StrBuf()
+                for c in range(r.len()) {
+                    if c > 0 { sb.append(" | ") }
+                    sb.append(r.at(c).toDisplay())
+                }
+                lines.push(sb.str())
+            }
+        }
+        return lines
+    }
+
+    ## Inspect the execution plan (`EXPLAIN` or `EXPLAIN ANALYZE`) for a QuerySpec on the active driver.
+    ##
+    ## @param spec QuerySpec IR to explain.
+    ## @param analyze When true, runs `EXPLAIN ANALYZE` (and captures real execution timing/row count).
+    ## @return Structured ExplainPlan object.
+    func explainSpec(spec: QuerySpec, analyze: bool = false) -> ExplainPlan {
+        this.checkCancelled()
+        effSpec = this.applySoftDeleteFilter(spec)
+        drv = this.router.forRead(this.inTx)
+        d = drv.dialect()
+        compiled = d.compileSelect(effSpec)
+        explainSql = d.compileExplain(compiled.sql, analyze)
+        t0 = time.nowNs()
+        if drv.supportsStructuredExec() {
+            lines = List<str>()
+            lines.push("SCAN TABLE " + effSpec.table)
+            for ji in range(len(effSpec.joins)) {
+                lines.push("JOIN TABLE " + effSpec.joins[ji].table)
+            }
+            if len(effSpec.wheres) > 0 { lines.push("FILTER (" + str(len(effSpec.wheres)) + " predicate(s))") }
+            if len(effSpec.groupBy) > 0 { lines.push("GROUP BY (" + str(len(effSpec.groupBy)) + " key(s))") }
+            if len(effSpec.orderBy) > 0 { lines.push("SORT (" + str(len(effSpec.orderBy)) + " key(s))") }
+            if effSpec.limitVal >= 0 { lines.push("LIMIT " + str(effSpec.limitVal)) }
+            rowCnt = 0
+            if analyze {
+                res = drv.execQuerySpec(effSpec)
+                rowCnt = res.rowCount()
+            }
+            durUs = (time.nowNs() - t0) / 1000
+            if analyze {
+                lines.push("ACTUAL TIME=" + str(durUs) + "us ROWS=" + str(rowCnt))
+            }
+            return ExplainPlan(compiled.sql, explainSql, d.name(), analyze, durUs, lines, emptyResultSet())
+        }
+        rs = drv.query(explainSql, compiled.params)
+        lines = this.extractExplainLines(rs)
+        dk = drv.dialectKind()
+        if analyze && (dk == DialectKind.Sqlite || dk == DialectKind.LibSql) {
+            tExec = time.nowNs()
+            actualRs = drv.query(compiled.sql, compiled.params)
+            execUs = (time.nowNs() - tExec) / 1000
+            lines.push("ACTUAL TIME=" + str(execUs) + "us ROWS=" + str(actualRs.rowCount()))
+        }
+        durUs = (time.nowNs() - t0) / 1000
+        return ExplainPlan(compiled.sql, explainSql, d.name(), analyze, durUs, lines, rs)
+    }
+
+    ## Inspect the execution plan (`EXPLAIN` or `EXPLAIN ANALYZE`) for a parameterized raw SQL query.
+    ##
+    ## @param sql Raw SQL SELECT statement with dialect placeholders.
+    ## @param params Ordered bound SqlValue list (validated against placeholders).
+    ## @param analyze When true, runs `EXPLAIN ANALYZE` with execution timing.
+    ## @return Structured ExplainPlan object.
+    func explainRaw(sql: str, params: List<SqlValue> = List<SqlValue>(), analyze: bool = false) -> ExplainPlan {
+        this.checkCancelled()
+        validateParamBindings(sql, params)
+        drv = this.router.forRead(this.inTx)
+        d = drv.dialect()
+        explainSql = d.compileExplain(sql, analyze)
+        t0 = time.nowNs()
+        if drv.supportsStructuredExec() {
+            lines = ["MEMORY RAW PLAN: " + sql]
+            durUs = (time.nowNs() - t0) / 1000
+            return ExplainPlan(sql, explainSql, d.name(), analyze, durUs, lines, emptyResultSet())
+        }
+        rs = drv.query(explainSql, params)
+        lines = this.extractExplainLines(rs)
+        dk = drv.dialectKind()
+        if analyze && (dk == DialectKind.Sqlite || dk == DialectKind.LibSql) {
+            tExec = time.nowNs()
+            actualRs = drv.query(sql, params)
+            execUs = (time.nowNs() - tExec) / 1000
+            lines.push("ACTUAL TIME=" + str(execUs) + "us ROWS=" + str(actualRs.rowCount()))
+        }
+        durUs = (time.nowNs() - t0) / 1000
+        return ExplainPlan(sql, explainSql, d.name(), analyze, durUs, lines, rs)
     }
 
     ## Resolve or compile the cached primary-key SELECT SQL template for a table on the given driver.
@@ -1552,53 +1787,71 @@ class Database {
         }
     }
 
-    ## Execute a parameterized raw SQL SELECT escape hatch (parameter list is mandatory for SQL injection safety).
+    ## Execute a parameterized raw SQL SELECT escape hatch (validates parameter binding count and enforces timeout).
     ##
     ## @param sql Raw SQL query with dialect placeholders.
     ## @param params Ordered bound SqlValue list.
+    ## @param timeoutMs Optional per-query timeout override in milliseconds (0 inherits Database default).
     ## @return ResultSet.
-    func rawQuery(sql: str, params: List<SqlValue>) -> ResultSet {
+    func rawQuery(sql: str, params: List<SqlValue>, timeoutMs: int = 0) -> ResultSet {
         this.checkCancelled()
+        validateParamBindings(sql, params)
         drv = this.router.forRead(this.inTx)
-        logOn = this.logger.enabled
+        effTimeout = this.resolveTimeoutMs(timeoutMs)
+        needTime = this.logger.needsTiming() || effTimeout > 0
         t0 = 0
-        if logOn { t0 = time.nowNs() }
+        if needTime { t0 = time.nowNs() }
         try {
             rs = drv.query(sql, params)
-            if logOn {
-                this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, rs.rowCount(), true)
+            elapsedUs = 0
+            if needTime { elapsedUs = (time.nowNs() - t0) / 1000 }
+            this.enforceQueryTimeout(sql, elapsedUs, effTimeout)
+            if this.logger.needsTiming() {
+                this.logger.record(sql, params, drv.dialect().name(), elapsedUs, rs.rowCount(), true)
             }
             return rs
         } catch e {
-            if logOn {
-                this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            elapsedUs = 0
+            if needTime { elapsedUs = (time.nowNs() - t0) / 1000 }
+            wrapped = this.wrapQueryError(e, sql, params)
+            if this.logger.needsTiming() {
+                this.logger.record(sql, params, drv.dialect().name(), elapsedUs, 0, false, wrapped.message())
             }
-            throw e
+            throw wrapped
         }
     }
 
-    ## Execute a parameterized raw SQL DML/DDL escape hatch (parameter list is mandatory).
+    ## Execute a parameterized raw SQL DML/DDL escape hatch (validates parameter binding count and enforces timeout).
     ##
     ## @param sql Raw SQL statement with dialect placeholders.
     ## @param params Ordered bound SqlValue list.
+    ## @param timeoutMs Optional per-query timeout override in milliseconds (0 inherits Database default).
     ## @return ExecResult.
-    func rawExec(sql: str, params: List<SqlValue>) -> ExecResult {
+    func rawExec(sql: str, params: List<SqlValue>, timeoutMs: int = 0) -> ExecResult {
         this.checkCancelled()
+        validateParamBindings(sql, params)
         drv = this.router.forWrite()
-        logOn = this.logger.enabled
+        effTimeout = this.resolveTimeoutMs(timeoutMs)
+        needTime = this.logger.needsTiming() || effTimeout > 0
         t0 = 0
-        if logOn { t0 = time.nowNs() }
+        if needTime { t0 = time.nowNs() }
         try {
             er = drv.execute(sql, params)
-            if logOn {
-                this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
+            elapsedUs = 0
+            if needTime { elapsedUs = (time.nowNs() - t0) / 1000 }
+            this.enforceQueryTimeout(sql, elapsedUs, effTimeout)
+            if this.logger.needsTiming() {
+                this.logger.record(sql, params, drv.dialect().name(), elapsedUs, er.affectedRows, true)
             }
             return er
         } catch e {
-            if logOn {
-                this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            elapsedUs = 0
+            if needTime { elapsedUs = (time.nowNs() - t0) / 1000 }
+            wrapped = this.wrapQueryError(e, sql, params)
+            if this.logger.needsTiming() {
+                this.logger.record(sql, params, drv.dialect().name(), elapsedUs, 0, false, wrapped.message())
             }
-            throw e
+            throw wrapped
         }
     }
 }
@@ -1812,6 +2065,8 @@ class DbQuery {
     func preload(relName: str) -> DbQuery { _ = this.qb.preload(relName); return this }
     ## Include soft-deleted rows.
     func withTrashed() -> DbQuery { _ = this.qb.withTrashed(); return this }
+    ## Set a per-query timeout in milliseconds (0 inherits Database default).
+    func timeout(ms: int) -> DbQuery { _ = this.qb.timeout(ms); return this }
 
     ## Compile this query to SQL + bound parameters without executing.
     ##
@@ -1819,6 +2074,20 @@ class DbQuery {
     func toSql() -> CompiledSql {
         eff = this.db.applySoftDeleteFilter(this.qb.spec)
         return this.db.dialect().compileSelect(eff)
+    }
+
+    ## Inspect the database execution plan (`EXPLAIN` / `EXPLAIN QUERY PLAN`) for this query without mutating data.
+    ##
+    ## @return Structured ExplainPlan containing scan/index detection and planner lines.
+    func explain() -> ExplainPlan {
+        return this.db.explainSpec(this.qb.spec, false)
+    }
+
+    ## Execute `EXPLAIN ANALYZE` (capturing live execution timing and row count) for this query.
+    ##
+    ## @return Structured ExplainPlan with actual execution timing.
+    func explainAnalyze() -> ExplainPlan {
+        return this.db.explainSpec(this.qb.spec, true)
     }
 
     ## Execute the query and return the full ResultSet.

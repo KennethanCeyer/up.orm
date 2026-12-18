@@ -287,14 +287,20 @@ async function main() {
     if (!html.includes('application/ld+json')) failures.push(`${r}: missing JSON-LD`);
   }
 
-  // Check CSS bundle has no legacy purple overrides (#8250df / #d2a8ff)
+  // Check CSS bundle has no legacy purple overrides (#8250df / #d2a8ff) and includes a11y rules
   const cssFiles = fs.readdirSync(path.join(distDir, "assets")).filter((f) => f.endsWith(".css"));
+  let hasFocusVisible = false;
+  let hasReducedMotion = false;
   for (const cf of cssFiles) {
     const css = fs.readFileSync(path.join(distDir, "assets", cf), "utf8");
     if (css.toLowerCase().includes("#8250df") || css.toLowerCase().includes("#d2a8ff")) {
       failures.push(`Legacy syntax override color found in dist/assets/${cf}`);
     }
+    if (css.includes(":focus-visible")) hasFocusVisible = true;
+    if (css.includes("prefers-reduced-motion")) hasReducedMotion = true;
   }
+  if (!hasFocusVisible) failures.push("Built CSS missing :focus-visible keyboard focus rules");
+  if (!hasReducedMotion) failures.push("Built CSS missing @media (prefers-reduced-motion: reduce) rules");
 
   const chromeBin = findChromeBinary();
   console.log(`[verify-web] Launching headless Chromium: ${chromeBin}`);
@@ -405,8 +411,33 @@ async function main() {
       }
     }
 
-    // Criterion 5: Dark <-> Light theme toggle on Home
+    // Criterion 5: Dark <-> Light theme toggle, Skip-to-Content, aria-live, and Copy feedback on Home
     await waitForPageLoad(cdp, `${baseUrl}/`);
+    const homeA11y = await cdp.eval(`(() => {
+      const skip = document.querySelector('[data-testid="skip-link"]');
+      const main = document.getElementById("main-content");
+      const live = document.querySelector('[aria-live="polite"]');
+      return {
+        hasSkip: Boolean(skip && skip.getAttribute("href") === "#main-content"),
+        hasMain: Boolean(main),
+        hasLive: Boolean(live)
+      };
+    })()`);
+    if (!homeA11y.hasSkip || !homeA11y.hasMain || !homeA11y.hasLive) {
+      failures.push(`Home a11y landmarks missing: ${JSON.stringify(homeA11y)}`);
+    }
+    const homeCopyOk = await cdp.eval(`(async () => {
+      const btn = document.querySelector('[data-testid="copy-install-btn"]');
+      if (!btn) return false;
+      btn.click();
+      await new Promise((r) => setTimeout(r, 80));
+      const liveTxt = document.querySelector('[data-testid="app-live-region"]')?.textContent || "";
+      return btn.textContent.includes("Copied") && liveTxt.includes("up pkg add up.orm");
+    })()`);
+    if (!homeCopyOk) {
+      failures.push("Home one-click copy install button did not update label + aria-live region");
+    }
+
     const beforeTheme = await cdp.eval(`document.documentElement.getAttribute("data-theme")`);
     const toggled = await cdp.eval(`(() => {
       const btn = document.querySelector('button[aria-label*="theme" i], button[title*="theme" i], .theme-toggle, button[aria-label*="Switch to" i]');
@@ -423,10 +454,43 @@ async function main() {
     if (!lightImgsOk) {
       failures.push("Theme-switched SVG images failed to load after toggling theme");
     }
-    console.log(`[verify-web] Theme toggle OK: ${beforeTheme} -> ${afterTheme} (all theme SVGs loaded)`);
+    console.log(`[verify-web] Theme toggle, skip-link, aria-live & copy OK: ${beforeTheme} -> ${afterTheme}`);
 
-    // Criterion 6: /playground live Dialect switching (Postgres -> MySQL -> MSSQL -> Oracle -> SQLite)
+    // Criterion 6: /playground live Dialect switching, Arrow-key keyboard nav, Compare 2 Dialects & Copy feedback
     await waitForPageLoad(cdp, `${baseUrl}/playground`);
+    const kbdTabOk = await cdp.eval(`(async () => {
+      const pgTab = document.querySelector('button[data-dialect="postgres"]');
+      if (!pgTab) return false;
+      pgTab.focus();
+      pgTab.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      await new Promise((r) => setTimeout(r, 80));
+      const myTab = document.querySelector('button[data-dialect="mysql"]');
+      const liveTxt = document.querySelector('[data-testid="pg-live-region"]')?.textContent || "";
+      return Boolean(myTab && myTab.getAttribute("aria-selected") === "true" && liveTxt.includes("MySQL 8"));
+    })()`);
+    if (!kbdTabOk) {
+      failures.push("/playground ArrowRight keyboard tab navigation did not advance from PostgreSQL to MySQL 8");
+    }
+
+    const compareOk = await cdp.eval(`(async () => {
+      const btn = document.querySelector('[data-testid="toggle-compare-dialects"]');
+      if (!btn) return false;
+      btn.click();
+      await new Promise((r) => setTimeout(r, 80));
+      const grid = document.querySelector('[data-testid="compare-sql-grid"]');
+      const copyBtn = document.querySelector('[data-testid="copy-primary-sql"]');
+      if (!grid || !copyBtn) return false;
+      copyBtn.click();
+      await new Promise((r) => setTimeout(r, 80));
+      const ok = copyBtn.textContent.includes("Copied");
+      btn.click();
+      await new Promise((r) => setTimeout(r, 60));
+      return ok;
+    })()`);
+    if (!compareOk) {
+      failures.push("/playground side-by-side Compare Dialects mode or Copy SQL button failed");
+    }
+
     const dialectChecks = [
       { id: "postgres", expectParam: "$1", expectQuote: '"users"' },
       { id: "mysql", expectParam: "?", expectQuote: "`users`" },
@@ -447,33 +511,46 @@ async function main() {
         failures.push(`/playground dialect "${dc.id}" missing "${dc.expectParam}" or "${dc.expectQuote}" in DOM`);
       }
     }
-    console.log("[verify-web] /playground live 5-dialect DOM switch OK ($1, ?, @p1, :1, `, [], \"\")");
+    console.log("[verify-web] /playground 5-dialect switch + Arrow-key nav + Compare mode + Copy OK");
 
-    // Criterion 7: /reference 100% symbol count + real-time search filtering
+    // Criterion 7: /reference 100% symbol count + "/" shortcut + real-time search + Escape clear + Copy signature
     const refDataSrc = fs.readFileSync(path.join(rootDir, "src/data/reference.upx"), "utf8");
-    const totalMatch = refDataSrc.match(/"total":\s*(\d+)/);
-    const expectedTotal = totalMatch ? totalMatch[1] : "1118";
+    const totalMatch = refDataSrc.match(/"totalSymbols":\s*(\d+)/);
+    const expectedTotal = totalMatch ? totalMatch[1] : "1178";
     await waitForPageLoad(cdp, `${baseUrl}/reference`);
     const refStats = await cdp.eval(`document.querySelector('[data-testid="ref-stats"]')?.textContent || ""`);
     if (!refStats.includes(expectedTotal) || !refStats.includes("100%")) {
       failures.push(`/reference stats missing ${expectedTotal} / 100%: "${refStats}"`);
     }
     const refSearchResult = await cdp.eval(`(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true }));
+      await new Promise((r) => setTimeout(r, 60));
       const input = document.querySelector('[data-testid="ref-search"]');
+      const focusedBySlash = document.activeElement === input;
       if (!input) return null;
       const before = document.querySelector('[data-testid="ref-match-count"]')?.textContent || "";
       const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
-      nativeSetter.call(input, "diffSchemaGraphs");
+      nativeSetter.call(input, "explainAnalyze");
       input.dispatchEvent(new Event("input", { bubbles: true }));
       await new Promise((r) => setTimeout(r, 120));
       const after = document.querySelector('[data-testid="ref-match-count"]')?.textContent || "";
       const firstText = document.querySelector('[data-testid="ref-item"]')?.textContent || "";
-      return { before, after, firstText };
+      const copyBtn = document.querySelector('[data-testid="ref-copy-btn"]');
+      let copyOk = false;
+      if (copyBtn) {
+        copyBtn.click();
+        await new Promise((r) => setTimeout(r, 80));
+        copyOk = copyBtn.textContent.includes("Copied");
+      }
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await new Promise((r) => setTimeout(r, 80));
+      const clearedVal = input.value;
+      return { focusedBySlash, before, after, firstText, copyOk, clearedVal };
     })()`);
-    if (!refSearchResult || !refSearchResult.firstText.includes("diffSchemaGraphs") || refSearchResult.before === refSearchResult.after) {
-      failures.push(`/reference live search failed: ${JSON.stringify(refSearchResult)}`);
+    if (!refSearchResult || !refSearchResult.focusedBySlash || !refSearchResult.firstText.includes("explainAnalyze") || refSearchResult.before === refSearchResult.after || !refSearchResult.copyOk || refSearchResult.clearedVal !== "") {
+      failures.push(`/reference live search/keyboard/copy failed: ${JSON.stringify(refSearchResult)}`);
     }
-    console.log(`[verify-web] /reference live search OK (${refSearchResult.after})`);
+    console.log(`[verify-web] /reference "/" shortcut + live search + Copy + Escape clear OK (${refSearchResult.after})`);
 
     // Criterion 8: Mobile responsiveness (375x812 AND 320x568) across ALL routes -> 0px horizontal overflow
     for (const vp of [{ width: 375, height: 812 }, { width: 320, height: 568 }]) {

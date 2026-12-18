@@ -93,4 +93,10 @@ class OracleDialect : SqlDialect {
         }
         return ["SET TRANSACTION ISOLATION LEVEL READ COMMITTED"]
     }
+
+    ## Compile Oracle `EXPLAIN PLAN FOR <sql>` statement.
+    override func compileExplain(sql: str, analyze: bool = false) -> str {
+        _ = analyze
+        return "EXPLAIN PLAN FOR " + sql
+    }
 }

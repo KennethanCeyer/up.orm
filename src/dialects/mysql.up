@@ -90,6 +90,13 @@ class MysqlDialect : SqlDialect {
             "START TRANSACTION"
         ]
     }
+
+    ## Compile MySQL `SET SESSION max_execution_time = <ms>` command.
+    override func compileStatementTimeoutSql(timeoutMs: int) -> str {
+        t = timeoutMs
+        if t < 0 { t = 0 }
+        return "SET SESSION max_execution_time = " + str(t)
+    }
 }
 
 ## MariaDB 10.5+ dialect extending MySQL with native `RETURNING` support.

@@ -56,7 +56,9 @@ enum OrmErrorKind {
     SchemaValidation,
     DriverMissing,
     Cancelled,
-    Migration
+    Migration,
+    QueryTimeout,
+    BindMismatch
 }
 
 ## Return the numeric exit/error code for an OrmErrorKind variant.
@@ -87,17 +89,23 @@ func ormErrorKindName(kind: int) -> str {
         OrmErrorKind.DriverMissing => return "DriverMissingError"
         OrmErrorKind.Cancelled => return "CancelledError"
         OrmErrorKind.Migration => return "MigrationError"
+        OrmErrorKind.QueryTimeout => return "QueryTimeoutError"
+        OrmErrorKind.BindMismatch => return "BindMismatchError"
         _ => return "OrmError"
     }
 }
 
-## Rich structured error context produced by ORM operations.
+## Rich structured error context produced by ORM operations, including SQL snippet, bind caret, and fix hint.
 class OrmError {
     kind: int
     message: str
     sqlState: str
     sql: str
     detail: str
+    hint: str
+    position: int
+    expectedParams: int
+    actualParams: int
 
     ## Create a new OrmError descriptor.
     ##
@@ -106,18 +114,80 @@ class OrmError {
     ## @param sqlState Optional ANSI SQLSTATE code (for example "23505" or "40001").
     ## @param sql Optional SQL statement associated with the failure.
     ## @param detail Optional additional diagnostic detail.
-    func init(kind: int, message: str, sqlState: str = "", sql: str = "", detail: str = "") {
+    ## @param hint Optional actionable fix suggestion.
+    ## @param position Optional zero-based byte offset inside `sql` for caret annotation (-1 if unset).
+    ## @param expectedParams Expected bind parameter count (-1 if not a bind mismatch).
+    ## @param actualParams Actual bind parameter count supplied (-1 if not a bind mismatch).
+    func init(
+        kind: int,
+        message: str,
+        sqlState: str = "",
+        sql: str = "",
+        detail: str = "",
+        hint: str = "",
+        position: int = -1,
+        expectedParams: int = -1,
+        actualParams: int = -1
+    ) {
         this.kind = kind
         this.message = message
         this.sqlState = sqlState
         this.sql = sql
         this.detail = detail
+        this.hint = hint
+        this.position = position
+        this.expectedParams = expectedParams
+        this.actualParams = actualParams
     }
 
-    ## Format the error into a single diagnostic string.
+    ## Format the error into a multi-line developer diagnostic including SQL snippet, caret marker, binding counts, and fix hint.
     ##
-    ## @return Formatted error string including category, SQLSTATE, and detail.
+    ## @return Rich human-readable diagnostic text.
+    func formatDiagnostic() -> str {
+        sb = StrBuf()
+        sb.append(ormErrorKindName(this.kind) + ": " + this.message)
+        if len(this.sqlState) > 0 {
+            sb.append(" [SQLSTATE " + this.sqlState + "]")
+        }
+        if len(this.detail) > 0 {
+            sb.append(" (" + this.detail + ")")
+        }
+        if this.expectedParams >= 0 && this.actualParams >= 0 {
+            sb.append("\n  Bindings: expected " + str(this.expectedParams) + ", got " + str(this.actualParams))
+        }
+        if len(this.sql) > 0 {
+            snip = this.sql.replace("\n", " ")
+            pos = this.position
+            if len(snip) > 220 {
+                start = 0
+                if pos > 100 { start = pos - 60 }
+                takeLen = 220
+                if start + takeLen > len(snip) { takeLen = len(snip) - start }
+                snip = snip.readN(start, takeLen).toStr()
+                if pos >= 0 { pos = pos - start }
+            }
+            sb.append("\n  SQL: " + snip)
+            if pos >= 0 && pos <= len(snip) {
+                caret = StrBuf()
+                caret.append("\n       ")
+                for _ in range(pos) { caret.append(" ") }
+                caret.append("^")
+                sb.append(caret.str())
+            }
+        }
+        if len(this.hint) > 0 {
+            sb.append("\n  Hint: " + this.hint)
+        }
+        return sb.str()
+    }
+
+    ## Format the error into a diagnostic string suitable for thrown runtime Errors.
+    ##
+    ## @return Formatted error string including category, SQLSTATE, SQL snippet, and fix hint.
     func format() -> str {
+        if len(this.sql) > 0 || len(this.hint) > 0 || this.expectedParams >= 0 {
+            return this.formatDiagnostic()
+        }
         out = ormErrorKindName(this.kind) + ": " + this.message
         if len(this.sqlState) > 0 {
             out = out + " [SQLSTATE " + this.sqlState + "]"
@@ -144,8 +214,147 @@ class OrmError {
 ## @param sql Optional SQL text for diagnostics.
 ## @return Runtime Error ready to be thrown.
 func ormErr(kind: int, message: str, sqlState: str = "", sql: str = "") -> Error {
-    oe = OrmError(kind, message, sqlState, sql, "")
+    oe = OrmError(kind, message, sqlState, sql, "", "", -1, -1, -1)
     return oe.toError()
+}
+
+## Build a rich diagnostic runtime Error including SQL snippet, caret offset, parameter counts, and actionable fix hint.
+##
+## @param kind OrmErrorKind variant.
+## @param message Primary error message.
+## @param sql SQL statement associated with the error.
+## @param hint Recommended fix hint for developers.
+## @param position Byte offset inside `sql` where the issue occurs (-1 if unavailable).
+## @param expectedParams Expected bind count (-1 if not applicable).
+## @param actualParams Actual bind count (-1 if not applicable).
+## @param sqlState Optional ANSI SQLSTATE code.
+## @return Throwable runtime Error carrying formatted diagnostic context.
+func ormDiagnosticErr(
+    kind: int,
+    message: str,
+    sql: str = "",
+    hint: str = "",
+    position: int = -1,
+    expectedParams: int = -1,
+    actualParams: int = -1,
+    sqlState: str = ""
+) -> Error {
+    oe = OrmError(kind, message, sqlState, sql, "", hint, position, expectedParams, actualParams)
+    return oe.toError()
+}
+
+## Locate byte offsets of all unquoted SQL parameter placeholders (`?`, `$1`, `@p1`, `:1`), skipping literals and comments.
+##
+## @param sql SQL text to inspect.
+## @return Ordered list of byte offsets for each placeholder token.
+func findSqlPlaceholderPositions(sql: str) -> List<int> {
+    positions = List<int>()
+    n = len(sql)
+    i = 0
+    inSingle = false
+    inDouble = false
+    inBacktick = false
+    while i < n {
+        b = sql.byteAt(i)
+        # Line comment --
+        if !inSingle && !inDouble && !inBacktick && b == 45 && i + 1 < n && sql.byteAt(i + 1) == 45 {
+            i += 2
+            while i < n && sql.byteAt(i) != 10 { i += 1 }
+            continue
+        }
+        # Block comment /* ... */
+        if !inSingle && !inDouble && !inBacktick && b == 47 && i + 1 < n && sql.byteAt(i + 1) == 42 {
+            i += 2
+            while i + 1 < n && !(sql.byteAt(i) == 42 && sql.byteAt(i + 1) == 47) { i += 1 }
+            i += 2
+            continue
+        }
+        if b == 39 && !inDouble && !inBacktick {
+            if inSingle && i + 1 < n && sql.byteAt(i + 1) == 39 {
+                i += 2
+                continue
+            }
+            inSingle = !inSingle
+            i += 1
+            continue
+        }
+        if b == 34 && !inSingle && !inBacktick {
+            inDouble = !inDouble
+            i += 1
+            continue
+        }
+        if b == 96 && !inSingle && !inDouble {
+            inBacktick = !inBacktick
+            i += 1
+            continue
+        }
+        if !inSingle && !inDouble && !inBacktick {
+            # Positional ?
+            if b == 63 {
+                positions.push(i)
+                i += 1
+                continue
+            }
+            # PostgreSQL $1..$n
+            if b == 36 && i + 1 < n && sql.byteAt(i + 1) >= 48 && sql.byteAt(i + 1) <= 57 {
+                positions.push(i)
+                i += 2
+                while i < n && sql.byteAt(i) >= 48 && sql.byteAt(i) <= 57 { i += 1 }
+                continue
+            }
+            # MSSQL @p1..@pn
+            if b == 64 && i + 2 < n && (sql.byteAt(i + 1) == 112 || sql.byteAt(i + 1) == 80) && sql.byteAt(i + 2) >= 48 && sql.byteAt(i + 2) <= 57 {
+                positions.push(i)
+                i += 3
+                while i < n && sql.byteAt(i) >= 48 && sql.byteAt(i) <= 57 { i += 1 }
+                continue
+            }
+            # Oracle :1..:n (skip :: PostgreSQL type cast)
+            if b == 58 && i + 1 < n && sql.byteAt(i + 1) >= 48 && sql.byteAt(i + 1) <= 57 {
+                prevColon = i > 0 && sql.byteAt(i - 1) == 58
+                if !prevColon {
+                    positions.push(i)
+                    i += 2
+                    while i < n && sql.byteAt(i) >= 48 && sql.byteAt(i) <= 57 { i += 1 }
+                    continue
+                }
+            }
+        }
+        i += 1
+    }
+    return positions
+}
+
+## Validate that the number of bound parameters matches the SQL placeholders, throwing BindMismatchError with caret and fix hint on mismatch.
+##
+## @param sql Parameterized SQL statement.
+## @param params Bound SqlValue list.
+func validateParamBindings(sql: str, params: List<SqlValue>) {
+    positions = findSqlPlaceholderPositions(sql)
+    expected = len(positions)
+    actual = len(params)
+    if expected == actual { return }
+    pos = len(sql)
+    hint = ""
+    if actual < expected {
+        pos = positions[actual]
+        missing = expected - actual
+        hint = "Pass " + str(missing) + " more SqlValue parameter(s) (starting at placeholder #" + str(actual + 1) + "), or remove unused placeholder(s) from the SQL."
+    } else {
+        if expected > 0 { pos = positions[expected - 1] }
+        extra = actual - expected
+        hint = "Remove " + str(extra) + " extra SqlValue parameter(s), or add missing bind placeholder(s) (?, $N, @pN, :N) to the SQL."
+    }
+    throw ormDiagnosticErr(
+        OrmErrorKind.BindMismatch,
+        "parameter binding count mismatch: SQL defines " + str(expected) + " placeholder(s) but " + str(actual) + " value(s) were supplied",
+        sql,
+        hint,
+        pos,
+        expected,
+        actual,
+        "07001"
+    )
 }
 
 ## SQL transaction isolation levels supported across dialects.
@@ -958,5 +1167,87 @@ class HydratedRow {
             return this.relations[name]
         }
         return List<Row>()
+    }
+}
+
+## Structured SQL execution plan returned by `query.explain()`, `query.explainAnalyze()`, and `db.explainRaw()`.
+class ExplainPlan {
+    sql: str
+    explainSql: str
+    dialect: str
+    analyzed: bool
+    durationUs: int
+    lines: List<str>
+    rows: ResultSet
+
+    ## Create an ExplainPlan summary for a compiled query.
+    ##
+    ## @param sql Original compiled SQL query.
+    ## @param explainSql Dialect EXPLAIN / EXPLAIN QUERY PLAN / EXPLAIN ANALYZE statement executed.
+    ## @param dialect Active dialect name.
+    ## @param analyzed True when `EXPLAIN ANALYZE` (with live execution timing) was run.
+    ## @param durationUs Measured execution duration in microseconds.
+    ## @param lines Human-readable execution plan lines.
+    ## @param rows Raw ResultSet returned by the database planner.
+    func init(
+        sql: str,
+        explainSql: str,
+        dialect: str,
+        analyzed: bool,
+        durationUs: int,
+        lines: List<str>,
+        rows: ResultSet = emptyResultSet()
+    ) {
+        this.sql = sql
+        this.explainSql = explainSql
+        this.dialect = dialect
+        this.analyzed = analyzed
+        this.durationUs = durationUs
+        this.lines = lines
+        this.rows = rows
+    }
+
+    ## Return true when any plan step performs a full table / sequential scan without an index.
+    ##
+    ## @return True if a full scan is detected.
+    func usesFullTableScan() -> bool {
+        for i in range(len(this.lines)) {
+            upLine = this.lines[i].toUpper()
+            if upLine.contains("SEQ SCAN") || upLine.contains("TABLE ACCESS FULL") || upLine.contains("TABLE SCAN") {
+                return true
+            }
+            if upLine.contains("SCAN ") && !upLine.contains("USING INDEX") && !upLine.contains("USING COVERING INDEX") && !upLine.contains("USING INTEGER PRIMARY KEY") {
+                return true
+            }
+        }
+        return false
+    }
+
+    ## Return true when any plan step leverages an index lookup or primary-key search.
+    ##
+    ## @return True if index usage is detected.
+    func usesIndex() -> bool {
+        for i in range(len(this.lines)) {
+            upLine = this.lines[i].toUpper()
+            if upLine.contains("USING INDEX") || upLine.contains("USING COVERING INDEX") || upLine.contains("USING INTEGER PRIMARY KEY") || upLine.contains("INDEX SCAN") || upLine.contains("INDEX ONLY SCAN") || upLine.contains("INDEX SEEK") || upLine.contains("BITMAP INDEX") {
+                return true
+            }
+        }
+        return false
+    }
+
+    ## Format the execution plan as a multi-line human-readable report.
+    ##
+    ## @return Formatted plan report including dialect, mode, timing, and plan steps.
+    func summary() -> str {
+        sb = StrBuf()
+        mode = "EXPLAIN"
+        if this.analyzed { mode = "EXPLAIN ANALYZE" }
+        sb.append(mode + " [" + this.dialect + "] (" + str(this.durationUs) + "us)\n")
+        sb.append("SQL: " + this.sql + "\n")
+        for i in range(len(this.lines)) {
+            sb.append("  " + this.lines[i] + "\n")
+        }
+        return sb.str()
     }
 }

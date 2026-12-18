@@ -43,6 +43,195 @@ html, body {
   overflow-x: clip;
 }
 
+/* Visually hidden helper for screen-reader live regions & labels */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Skip-to-Content link (keyboard accessibility) */
+.skip-link {
+  position: fixed;
+  top: -120px;
+  left: 12px;
+  z-index: 10000;
+  padding: 10px 16px;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  border: 1px solid var(--border-strong);
+}
+
+.skip-link:focus,
+.skip-link:focus-visible {
+  top: 12px;
+  outline: 2px solid var(--border-focus, var(--text-primary));
+  outline-offset: 2px;
+}
+
+/* Consistent high-contrast keyboard focus rings across all interactive controls */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--border-focus, var(--text-primary));
+  outline-offset: 2px;
+}
+
+/* Respect user reduced-motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.site-main:focus {
+  outline: none;
+}
+
+.code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.code-head .kpi-label {
+  margin-bottom: 0;
+}
+
+.copy-btn.copied {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  border-color: var(--accent);
+}
+
+.search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  max-width: 440px;
+  min-width: 0;
+}
+
+.search-wrap .search-input {
+  max-width: 100%;
+  padding-right: 68px;
+}
+
+.search-kbd {
+  position: absolute;
+  right: 10px;
+  padding: 2px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: var(--bg-canvas);
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  pointer-events: none;
+}
+
+.search-clear-btn {
+  position: absolute;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.search-clear-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.ref-item-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.ref-item-head .ref-sig-heading {
+  margin: 0;
+  flex: 1 1 200px;
+}
+
+.ref-kind-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.compare-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.compare-select-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-secondary);
+  max-width: 100%;
+}
+
+.compare-select-wrap .pg-select {
+  width: auto;
+  min-width: 140px;
+  max-width: 100%;
+}
+
 .site-main {
   max-width: var(--max-width, 1200px);
   margin: 0 auto;
@@ -408,8 +597,8 @@ html, body {
   font-size: 12.5px;
 }
 
-.pg-input:focus,
-.pg-select:focus {
+.pg-input:focus:not(:focus-visible),
+.pg-select:focus:not(:focus-visible) {
   outline: none;
   border-color: var(--border-focus);
 }
@@ -435,7 +624,7 @@ html, body {
   font-size: 13px;
 }
 
-.search-input:focus {
+.search-input:focus:not(:focus-visible) {
   outline: none;
   border-color: var(--border-focus);
 }

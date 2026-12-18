@@ -728,6 +728,7 @@ class QuerySpec {
     includes: List<IncludeSpec>
     includeSoftDeleted: bool
     subqueries: List<QuerySpec>
+    timeoutMs: int
 
     ## Initialize an empty QuerySpec targeting a table.
     ##
@@ -751,6 +752,7 @@ class QuerySpec {
         this.includes = List<IncludeSpec>()
         this.includeSoftDeleted = false
         this.subqueries = List<QuerySpec>()
+        this.timeoutMs = 0
     }
 
     ## Register an embedded subquery and return its stable index in `this.subqueries`.
@@ -797,6 +799,7 @@ class QuerySpec {
         }
         q.includeSoftDeleted = this.includeSoftDeleted
         for i in range(len(this.subqueries)) { q.subqueries.push(this.subqueries[i].clone()) }
+        q.timeoutMs = this.timeoutMs
         return q
     }
 }
@@ -1252,6 +1255,19 @@ class QueryBuilder {
     ## @return Self QueryBuilder.
     func withTrashed() -> QueryBuilder {
         this.spec.includeSoftDeleted = true
+        return this
+    }
+
+    ## Set a per-query execution timeout in milliseconds (0 inherits the Database default timeout).
+    ##
+    ## @param ms Maximum query execution time in milliseconds.
+    ## @return Self QueryBuilder.
+    func timeout(ms: int) -> QueryBuilder {
+        if ms < 0 {
+            this.spec.timeoutMs = 0
+        } else {
+            this.spec.timeoutMs = ms
+        }
         return this
     }
 

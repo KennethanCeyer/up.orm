@@ -139,6 +139,76 @@ class MigrationStatus {
     }
 }
 
+## Inspect a raw DDL SQL statement and return a destructive-change warning if it drops tables/columns, truncates data, or alters column types.
+##
+## @param sql Raw DDL statement to inspect.
+## @return Non-empty Expand-Contract warning string when destructive, or "" when safe.
+func detectDestructiveSql(sql: str) -> str {
+    upSql = sql.toUpper().trim()
+    if upSql.contains("DROP TABLE") {
+        return "DESTRUCTIVE: DROP TABLE permanently deletes table data (" + sql.trim() + "). Use expand-contract deprecation before dropping."
+    }
+    if upSql.contains("DROP COLUMN") {
+        return "DESTRUCTIVE: DROP COLUMN permanently removes column data (" + sql.trim() + "). Stop reading the column first, then drop with --allow-destructive."
+    }
+    if upSql.contains("TRUNCATE ") {
+        return "DESTRUCTIVE: TRUNCATE wipes all table rows (" + sql.trim() + ")."
+    }
+    if (upSql.contains("ALTER COLUMN") && upSql.contains("TYPE")) || upSql.contains("MODIFY COLUMN") || upSql.contains("MODIFY (") {
+        return "DESTRUCTIVE: Column type modification may truncate or reject existing rows (" + sql.trim() + ")."
+    }
+    return ""
+}
+
+## Non-mutating `--dry-run` migration SQL preview reporting pending versions, SQL statements, and destructive change warnings.
+class DryRunPreview {
+    pendingVersions: List<str>
+    statements: List<str>
+    destructiveStatements: List<str>
+    warnings: List<str>
+    hasDestructive: bool
+
+    ## Create a DryRunPreview summary.
+    ##
+    ## @param pendingVersions Ordered pending migration version strings.
+    ## @param statements All pending UP SQL statements that would execute.
+    ## @param destructiveStatements Subset of SQL statements flagged as destructive.
+    ## @param warnings Human-readable destructive pre-warnings and Expand-Contract guidance.
+    func init(
+        pendingVersions: List<str>,
+        statements: List<str>,
+        destructiveStatements: List<str>,
+        warnings: List<str>
+    ) {
+        this.pendingVersions = pendingVersions
+        this.statements = statements
+        this.destructiveStatements = destructiveStatements
+        this.warnings = warnings
+        this.hasDestructive = len(warnings) > 0
+    }
+
+    ## Format the `--dry-run` preview into readable SQL output with destructive annotations.
+    ##
+    ## @return Formatted multi-line dry-run preview text.
+    func format() -> str {
+        sb = StrBuf()
+        sb.append("-- up.orm migration --dry-run preview (" + str(len(this.pendingVersions)) + " pending migration(s), " + str(len(this.statements)) + " statement(s))\n")
+        if this.hasDestructive {
+            sb.append("-- WARNING: " + str(len(this.warnings)) + " destructive operation(s) detected:\n")
+            for i in range(len(this.warnings)) {
+                sb.append("--   [!] " + this.warnings[i] + "\n")
+            }
+        }
+        for i in range(len(this.statements)) {
+            st = this.statements[i]
+            w = detectDestructiveSql(st)
+            if len(w) > 0 { sb.append("-- [DESTRUCTIVE]\n") }
+            sb.append(st + ";\n")
+        }
+        return sb.str()
+    }
+}
+
 ## Build TableMeta for the internal `_up_orm_migrations` history table.
 ##
 ## @return TableMeta for `_up_orm_migrations`.
@@ -400,6 +470,57 @@ class Migrator {
             }
         }
         return stmts
+    }
+
+    ## Build a complete `--dry-run` SQL preview with destructive-change detection and Expand-Contract warnings without mutating the database.
+    ##
+    ## @return DryRunPreview containing pending versions, statements, and warnings.
+    func dryRun() -> DryRunPreview {
+        _ = this.verify()
+        st = this.status()
+        vers = List<str>()
+        stmts = List<str>()
+        destr = List<str>()
+        warns = List<str>()
+        for i in range(len(st.pending)) {
+            m = st.pending[i]
+            vers.push(m.version)
+            if m.allowDestructive {
+                warns.push("Migration " + m.version + " (" + m.name + ") is marked allowDestructive=true.")
+            }
+            for j in range(len(m.upSql)) {
+                sql = m.upSql[j]
+                stmts.push(sql)
+                w = detectDestructiveSql(sql)
+                if len(w) > 0 {
+                    destr.push(sql)
+                    warns.push("[" + m.version + "] " + w)
+                }
+            }
+        }
+        return DryRunPreview(vers, stmts, destr, warns)
+    }
+
+    ## Safely preview or apply pending migrations, blocking destructive SQL unless `allowDestructive` is true or `dryRun` is requested.
+    ##
+    ## @param allowDestructive Permit destructive SQL operations when true (default false).
+    ## @param dryRun When true, return the SQL preview without executing any statements.
+    ## @return DryRunPreview describing the pending migration plan.
+    func migrateUpSafe(allowDestructive: bool = false, dryRun: bool = false) -> DryRunPreview {
+        preview = this.dryRun()
+        if dryRun {
+            return preview
+        }
+        if preview.hasDestructive && !allowDestructive {
+            sb = StrBuf()
+            sb.append("refusing to apply destructive migration(s) without allowDestructive=true (--allow-destructive). Preview first with --dry-run:\n")
+            for i in range(len(preview.warnings)) {
+                sb.append("  - " + preview.warnings[i] + "\n")
+            }
+            throw ormErr(OrmErrorKind.Migration, sb.str())
+        }
+        _ = this.migrateUp()
+        return preview
     }
 
     ## Execute a single DDL/DML migration statement against the underlying database.

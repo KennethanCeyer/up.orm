@@ -8,7 +8,9 @@ import {
     IsolationLevel,
     Migration,
     Migrator,
+    SlowQueryEvent,
     SqlValue,
+    col,
     dbMysql,
     dbPostgres,
     schemaFromTypeInfo,
@@ -154,7 +156,24 @@ func verifyLiveDatabase(label: str, db: Database, useReturning: bool) {
     assertEq(top.at(2).asInt(), 2)
     print("[" + label + "] Native upquery pushdown OK: top=" + top.at(0).asStr() + " sum=" + str(top.at(1).asFloat()) + " count=" + str(top.at(2).asInt()))
 
-    # Verify Migrator + distributed lock (pg_advisory_lock / GET_LOCK) + SHA-256 verification
+    # Verify query timeout configuration, slow-query hook, and live EXPLAIN / EXPLAIN ANALYZE
+    db.setQueryTimeoutMs(5000)
+    assertEq(db.queryTimeout(), 5000)
+    slowHits = [0]
+    db.onSlowQuery(0, (ev: SlowQueryEvent) => {
+        if len(ev.sql) > 0 { slowHits[0] = slowHits[0] + 1 }
+    })
+    _ = db.query("live_users").filter(col("user_name").eqStr("Alice")).timeout(3000).all()
+    assertTrue(slowHits[0] >= 1)
+    db.clearSlowQueryHooks()
+
+    exp = db.query("live_users").filter(col("user_name").eqStr("Alice")).explain()
+    assertTrue(len(exp.lines) > 0)
+    expAnalyze = db.query("live_users").filter(col("user_name").eqStr("Alice")).explainAnalyze()
+    assertTrue(expAnalyze.analyzed && len(expAnalyze.lines) > 0)
+    print("[" + label + "] EXPLAIN & EXPLAIN ANALYZE + timeout + slow-query hook OK (" + str(len(expAnalyze.lines)) + " plan line(s))")
+
+    # Verify Migrator --dry-run preview + distributed lock (pg_advisory_lock / GET_LOCK) + SHA-256 verification
     mig = Migrator(db)
     _ = mig.add(Migration(
         "20261218_001",
@@ -162,6 +181,9 @@ func verifyLiveDatabase(label: str, db: Database, useReturning: bool) {
         ["CREATE TABLE live_audit_log (id INTEGER PRIMARY KEY, note VARCHAR(120) NOT NULL)"],
         ["DROP TABLE live_audit_log"]
     ))
+    dry = mig.migrateUpSafe(false, true)
+    assertEq(len(dry.pendingVersions), 1)
+    assertTrue(len(mig.loadApplied()) == 0)
     applied = mig.migrateUp()
     assertEq(len(applied), 1)
     assertTrue(mig.verify())

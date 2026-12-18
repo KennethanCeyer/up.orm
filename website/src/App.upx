@@ -121,6 +121,8 @@ export func App({ initialPath = "/" }) {
     const [route, setRoute] = useState(normalizePath(initialPath))
     const [theme, setTheme] = useState("dark")
     const [copied, setCopied] = useState(false)
+    const [copiedHero, setCopiedHero] = useState(false)
+    const [liveStatus, setLiveStatus] = useState("")
 
     useEffect(() => {
         const t = resolveInitialTheme("up-orm-theme", "dark")
@@ -147,6 +149,7 @@ export func App({ initialPath = "/" }) {
         const next = toggleThemeValue(theme)
         setTheme(next)
         applyTheme(next)
+        setLiveStatus("Switched color theme to " + next + " mode")
         try { localStorage.setItem("up-orm-theme", next) } catch (e) {}
     }
 
@@ -158,12 +161,26 @@ export func App({ initialPath = "/" }) {
 
     const onCopyInstall = () => {
         try {
-            if typeof navigator !== "undefined" && navigator.clipboard {
-                navigator.clipboard.writeText("up pkg add up.orm")
+            if typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function" {
+                const p = navigator.clipboard.writeText("up pkg add up.orm")
+                if p && typeof p.catch === "function" { p.catch(() => {}) }
             }
-            setCopied(true)
-            setTimeout(() => setCopied(false), 1800)
         } catch (e) {}
+        setCopied(true)
+        setLiveStatus("Copied install command: up pkg add up.orm")
+        setTimeout(() => setCopied(false), 1800)
+    }
+
+    const onCopyHero = () => {
+        try {
+            if typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function" {
+                const p = navigator.clipboard.writeText(HERO_CODE)
+                if p && typeof p.catch === "function" { p.catch(() => {}) }
+            }
+        } catch (e) {}
+        setCopiedHero(true)
+        setLiveStatus("Copied quickstart up.orm code example to clipboard")
+        setTimeout(() => setCopiedHero(false), 1800)
     }
 
     const navItems = [
@@ -182,6 +199,12 @@ export func App({ initialPath = "/" }) {
 
     return (
         <div>
+            <a href="#main-content" className="skip-link" data-testid="skip-link">
+                Skip to main content
+            </a>
+            <div className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="app-live-region">
+                {liveStatus}
+            </div>
             <SiteHeader
                 brand={{ name: "up.orm", href: "/", logoNode: <BrandMark /> }}
                 navItems={navItems}
@@ -195,7 +218,7 @@ export func App({ initialPath = "/" }) {
                 repoUrl="https://github.com/KennethanCeyer/up.orm"
                 repoTitle="GitHub: KennethanCeyer/up.orm"
             />
-            <main className="site-main">
+            <main id="main-content" tabIndex={-1} className="site-main">
                 {isDocsRoute ? (
                     <DocsLayout
                         chapters={DOC_CHAPTERS}
@@ -256,7 +279,13 @@ export func App({ initialPath = "/" }) {
                                 <p>Zero-GC, type-safe database ORM, schema migrations, native <code>upquery</code> SQL pushdown, testing toolkit, and 10 dialect multi-DB driver suite for up.</p>
                                 <div className="install-pill">
                                     <code>$ up pkg add up.orm</code>
-                                    <button type="button" className="copy-btn" onClick={onCopyInstall}>
+                                    <button
+                                        type="button"
+                                        data-testid="copy-install-btn"
+                                        aria-label="Copy install command"
+                                        className={copied ? "copy-btn copied" : "copy-btn"}
+                                        onClick={onCopyInstall}
+                                    >
                                         <i className={copied ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
                                         {copied ? "Copied" : "Copy"}
                                     </button>
@@ -286,7 +315,22 @@ export func App({ initialPath = "/" }) {
                                     </div>
                                 </div>
                             </div>
-                            <pre className="code-card"><code>{highlightCode(HERO_CODE, "up")}</code></pre>
+                            <div>
+                                <div className="code-head">
+                                    <div className="kpi-label">Declarative Model + Native upquery SQL Pushdown</div>
+                                    <button
+                                        type="button"
+                                        data-testid="copy-hero-btn"
+                                        aria-label="Copy quickstart code example"
+                                        className={copiedHero ? "copy-btn copied" : "copy-btn"}
+                                        onClick={onCopyHero}
+                                    >
+                                        <i className={copiedHero ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
+                                        {copiedHero ? "Copied" : "Copy"}
+                                    </button>
+                                </div>
+                                <pre className="code-card"><code>{highlightCode(HERO_CODE, "up")}</code></pre>
+                            </div>
                         </section>
 
                         <section className="sec">

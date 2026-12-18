@@ -10,6 +10,8 @@ export const DIALECTS = [
         quoting: "\"ident\"",
         upsert: "ON CONFLICT (...) DO UPDATE",
         returning: "RETURNING \"id\"",
+        explain: "EXPLAIN (ANALYZE, BUFFERS)",
+        timeoutSql: "SET statement_timeout = 2500",
         driver: "Pure-up Wire v3 (SCRAM-SHA-256, Extended Query, COPY, LISTEN/NOTIFY)"
     },
     {
@@ -20,6 +22,8 @@ export const DIALECTS = [
         quoting: "`ident`",
         upsert: "ON DUPLICATE KEY UPDATE",
         returning: "LAST_INSERT_ID()",
+        explain: "EXPLAIN ANALYZE",
+        timeoutSql: "SET SESSION max_execution_time = 2500",
         driver: "Pure-up Handshake v10 (caching_sha2_password, COM_QUERY)"
     },
     {
@@ -30,6 +34,8 @@ export const DIALECTS = [
         quoting: "`ident`",
         upsert: "ON DUPLICATE KEY UPDATE",
         returning: "RETURNING `id`",
+        explain: "EXPLAIN ANALYZE",
+        timeoutSql: "SET SESSION max_execution_time = 2500",
         driver: "Pure-up MySQL/MariaDB Wire driver"
     },
     {
@@ -40,6 +46,8 @@ export const DIALECTS = [
         quoting: "\"ident\"",
         upsert: "ON CONFLICT (...) DO UPDATE",
         returning: "RETURNING \"id\"",
+        explain: "EXPLAIN QUERY PLAN",
+        timeoutSql: "PRAGMA busy_timeout = 2500",
         driver: "Lazy @c.extern libsqlite3 / winsqlite3.dll (WAL, RowReader)"
     },
     {
@@ -50,6 +58,8 @@ export const DIALECTS = [
         quoting: "[ident]",
         upsert: "MERGE INTO ... WHEN MATCHED",
         returning: "OUTPUT INSERTED.[id]",
+        explain: "SET STATISTICS PROFILE ON;",
+        timeoutSql: "SET LOCK_TIMEOUT 2500",
         driver: "TDS 7.4 framing + ODBC @c.extern"
     },
     {
@@ -60,6 +70,8 @@ export const DIALECTS = [
         quoting: "\"IDENT\"",
         upsert: "MERGE INTO ... FROM DUAL",
         returning: "RETURNING \"id\" INTO :out",
+        explain: "EXPLAIN PLAN FOR",
+        timeoutSql: "-- Enforced by up.orm monotonic deadline guard",
         driver: "EZConnect + ODPI-C / OCI @c.extern"
     },
     {
@@ -70,6 +82,8 @@ export const DIALECTS = [
         quoting: "\"ident\"",
         upsert: "ON CONFLICT (...) DO UPDATE",
         returning: "RETURNING \"id\"",
+        explain: "EXPLAIN ANALYZE",
+        timeoutSql: "-- Enforced by up.orm monotonic deadline guard",
         driver: "Analytical DuckDB @c.extern"
     },
     {
@@ -80,6 +94,8 @@ export const DIALECTS = [
         quoting: "\"ident\"",
         upsert: "ON CONFLICT (...) DO UPDATE",
         returning: "RETURNING \"id\"",
+        explain: "EXPLAIN (ANALYZE, BUFFERS)",
+        timeoutSql: "SET statement_timeout = 2500",
         driver: "Postgres Wire v3 + SQLSTATE 40001 retry"
     },
     {
@@ -90,8 +106,18 @@ export const DIALECTS = [
         quoting: "\"ident\"",
         upsert: "ON CONFLICT (...) DO UPDATE",
         returning: "RETURNING \"id\"",
+        explain: "EXPLAIN QUERY PLAN",
+        timeoutSql: "PRAGMA busy_timeout = 2500",
         driver: "SQLite / LibSQL compatible driver"
     }
+]
+
+const PRESETS = [
+    { id: "upquery", icon: "ri-node-tree", label: "Native upquery JOIN + HAVING" },
+    { id: "upsert", icon: "ri-git-merge-line", label: "Portable UPSERT" },
+    { id: "optlock", icon: "ri-lock-line", label: "@version Optimistic Lock" },
+    { id: "explain", icon: "ri-speed-up-line", label: "EXPLAIN + Timeout" },
+    { id: "migration", icon: "ri-git-branch-line", label: "Schema Diff DDL + ERD" }
 ]
 
 func quoteIdent(dialectId, ident) {
@@ -233,6 +259,17 @@ func buildOptLockSql(dialectId) {
     }
 }
 
+func buildExplainSql(dialectId) {
+    const d = DIALECTS.find((item) => item.id === dialectId) || DIALECTS[0]
+    const q = (id) => quoteIdent(dialectId, id)
+    const p1 = paramToken(dialectId, 1)
+    const p2 = paramToken(dialectId, 2)
+    return {
+        sql: "-- 1. Statement timeout guard\n" + d.timeoutSql + ";\n\n-- 2. Execution plan inspection (query.explainAnalyze())\n" + d.explain + " SELECT " + q("id") + ", " + q("email") + "\nFROM " + q("users") + "\nWHERE " + q("email") + " = " + p1 + " AND " + q("password_hash") + " = " + p2,
+        params: "logged params = [\"alice@uplang.dev\", \"[REDACTED]\"] (sensitive columns auto-masked)"
+    }
+}
+
 func buildSchemaDiffDdl(dialectId) {
     const q = (id) => quoteIdent(dialectId, id)
     if dialectId === "sqlite" || dialectId === "libsql" {
@@ -266,6 +303,16 @@ ALTER TABLE ${q("users")} ADD COLUMN ${q("plan")} VARCHAR DEFAULT 'free';
 CREATE INDEX ${q("idx_users_plan")} ON ${q("users")} (${q("plan")});`
 }
 
+func compilePresetForDialect(dialectId, preset, minSpend, limitNum, offsetNum, activeOnly, lockMode) {
+    if preset === "upsert" { return buildUpsertSql(dialectId) }
+    if preset === "optlock" { return buildOptLockSql(dialectId) }
+    if preset === "explain" { return buildExplainSql(dialectId) }
+    if preset === "migration" {
+        return { sql: buildSchemaDiffDdl(dialectId), params: "-- 0 destructive operations detected (safe Expand step)" }
+    }
+    return buildSelectSql(dialectId, minSpend, limitNum, offsetNum, activeOnly, lockMode)
+}
+
 const MERMAID_ERD = `erDiagram
     users ||--o{ orders : "user_id -> id"
     orders ||--o{ payments : "order_id -> id"
@@ -290,14 +337,78 @@ const MERMAID_ERD = `erDiagram
 
 export func OrmPlayground({ compact = false }) {
     const [dialectId, setDialectId] = useState("postgres")
+    const [compareMode, setCompareMode] = useState(false)
+    const [compareDialectId, setCompareDialectId] = useState("mysql")
     const [preset, setPreset] = useState("upquery")
     const [minSpend, setMinSpend] = useState(1000)
     const [limitNum, setLimitNum] = useState(20)
     const [offsetNum, setOffsetNum] = useState(0)
     const [activeOnly, setActiveOnly] = useState(true)
     const [lockMode, setLockMode] = useState("skipLocked")
+    const [copiedKey, setCopiedKey] = useState("")
+    const [liveAnnouncement, setLiveAnnouncement] = useState("")
 
     const activeDialect = DIALECTS.find((d) => d.id === dialectId) || DIALECTS[0]
+    const compareDialect = DIALECTS.find((d) => d.id === compareDialectId) || DIALECTS[1]
+
+    const selectDialect = (id) => {
+        const next = DIALECTS.find((d) => d.id === id)
+        setDialectId(id)
+        if next {
+            setLiveAnnouncement("Switched SQL dialect to " + next.name + " (" + next.placeholder + " placeholders)")
+        }
+    }
+
+    const onDialectKeyDown = (e, idx) => {
+        const count = DIALECTS.length
+        let nextIdx = -1
+        if e.key === "ArrowRight" { nextIdx = (idx + 1) % count }
+        else if e.key === "ArrowLeft" { nextIdx = (idx - 1 + count) % count }
+        else if e.key === "Home" { nextIdx = 0 }
+        else if e.key === "End" { nextIdx = count - 1 }
+        if nextIdx >= 0 {
+            e.preventDefault()
+            const target = DIALECTS[nextIdx]
+            selectDialect(target.id)
+            if typeof document !== "undefined" {
+                const el = document.querySelector('button[data-dialect="' + target.id + '"]')
+                if el && typeof el.focus === "function" { el.focus() }
+            }
+        }
+    }
+
+    const onPresetKeyDown = (e, idx) => {
+        const count = PRESETS.length
+        let nextIdx = -1
+        if e.key === "ArrowRight" { nextIdx = (idx + 1) % count }
+        else if e.key === "ArrowLeft" { nextIdx = (idx - 1 + count) % count }
+        else if e.key === "Home" { nextIdx = 0 }
+        else if e.key === "End" { nextIdx = count - 1 }
+        if nextIdx >= 0 {
+            e.preventDefault()
+            const target = PRESETS[nextIdx]
+            setPreset(target.id)
+            setLiveAnnouncement("Selected playground preset: " + target.label)
+            if typeof document !== "undefined" {
+                const el = document.querySelector('button[data-preset="' + target.id + '"]')
+                if el && typeof el.focus === "function" { el.focus() }
+            }
+        }
+    }
+
+    const copySnippet = (key, label, text) => {
+        try {
+            if typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function" {
+                const p = navigator.clipboard.writeText(text)
+                if p && typeof p.catch === "function" { p.catch(() => {}) }
+            }
+        } catch (err) {}
+        setCopiedKey(key)
+        setLiveAnnouncement("Copied " + label + " to clipboard")
+        setTimeout(() => {
+            setCopiedKey((cur) => (cur === key ? "" : cur))
+        }, 1800)
+    }
 
     const upSource = useMemo(() => {
         if preset === "upsert" {
@@ -306,77 +417,112 @@ export func OrmPlayground({ compact = false }) {
         if preset === "optlock" {
             return `# @version optimistic lock update (throws OptimisticLockError on conflict)\nupd = Map<str, SqlValue>()\nupd["userName"] = sqlStr("Alice v2")\n_ = db.update("users", sqlInt(101), upd, expectedVersion = 1)`
         }
+        if preset === "explain" {
+            return `db.setQueryTimeoutMs(2500)\ndb.onSlowQuery(100, (ev) => print(ev.toJson()))\nplan = db.query("users")\n    .filter(col("email").eqStr("alice@uplang.dev"))\n    .andWhere(col("password_hash").eqStr("secret"))\n    .timeout(2500)\n    .explainAnalyze()\nprint(plan.summary())`
+        }
         if preset === "migration" {
-            return `diff = diffSchemaGraphs(v1Graph, v2Graph)\ndiff.assertSafe(allowDestructive = false)\nopts = DdlOptions(allowDestructive = false, concurrently = true)\nplan = compileDiffDdl(diff, ${activeDialect.enumName}, opts)\nprint(exportErdMermaid(v2Graph))`
+            return `diff = diffSchemaGraphs(v1Graph, v2Graph)\ndiff.assertSafe(allowDestructive = false)\nopts = DdlOptions(allowDestructive = false, concurrently = true)\nplan = compileDiffDdl(diff, ${activeDialect.enumName}, opts)\npreview = migrator.migrateUpSafe(allowDestructive = false, dryRun = true)\nprint(preview.format())`
         }
         const whereLine = activeOnly ? "\n    where u.active == true" : ""
         return `minSpend = ${minSpend}.0\nq = from u in users\n    join o in orders on u.id == o.userId\n    left join p in payments on o.id == p.orderId${whereLine}\n    group o by u.userName into g\n    having g.sum(x => x.total) > minSpend\n    orderby g.sum(x => x.total) desc\n    skip ${offsetNum} take ${limitNum}\n    select (g.key, g.count(), g.sum(x => x.total))`
     }, [preset, activeDialect, minSpend, limitNum, offsetNum, activeOnly])
 
-    const compiled = useMemo(() => {
-        if preset === "upsert" { return buildUpsertSql(dialectId) }
-        if preset === "optlock" { return buildOptLockSql(dialectId) }
-        if preset === "migration" {
-            return { sql: buildSchemaDiffDdl(dialectId), params: "-- 0 destructive operations detected (safe Expand step)" }
-        }
-        return buildSelectSql(dialectId, minSpend, limitNum, offsetNum, activeOnly, lockMode)
-    }, [dialectId, preset, minSpend, limitNum, offsetNum, activeOnly, lockMode])
+    const compiled = useMemo(
+        () => compilePresetForDialect(dialectId, preset, minSpend, limitNum, offsetNum, activeOnly, lockMode),
+        [dialectId, preset, minSpend, limitNum, offsetNum, activeOnly, lockMode]
+    )
+
+    const compiledCompare = useMemo(
+        () => compilePresetForDialect(compareDialectId, preset, minSpend, limitNum, offsetNum, activeOnly, lockMode),
+        [compareDialectId, preset, minSpend, limitNum, offsetNum, activeOnly, lockMode]
+    )
+
+    const compiledFull = compiled.sql + "\n\n-- " + compiled.params
+    const compareFull = compiledCompare.sql + "\n\n-- " + compiledCompare.params
+    const ddlText = buildSchemaDiffDdl(dialectId)
 
     return (
         <div data-testid="orm-playground">
-            <div className="pill-bar" role="tablist" aria-label="SQL dialects">
-                {DIALECTS.map((d) => (
+            <div className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="pg-live-region">
+                {liveAnnouncement}
+            </div>
+
+            <div className="compare-bar">
+                <div className="pill-bar" role="tablist" aria-label="SQL dialects" style={{ marginBottom: 0 }}>
+                    {DIALECTS.map((d, idx) => (
+                        <button
+                            key={d.id}
+                            id={"dialect-tab-" + d.id}
+                            type="button"
+                            role="tab"
+                            data-dialect={d.id}
+                            aria-selected={d.id === activeDialect.id}
+                            aria-controls="dialect-output-panel"
+                            tabIndex={d.id === activeDialect.id ? 0 : -1}
+                            className={d.id === activeDialect.id ? "pill-btn active" : "pill-btn"}
+                            onClick={() => selectDialect(d.id)}
+                            onKeyDown={(e) => onDialectKeyDown(e, idx)}
+                        >
+                            {d.name}
+                        </button>
+                    ))}
+                </div>
+
+                <div className="compare-select-wrap">
                     <button
-                        key={d.id}
                         type="button"
-                        role="tab"
-                        data-dialect={d.id}
-                        aria-selected={d.id === activeDialect.id}
-                        className={d.id === activeDialect.id ? "pill-btn active" : "pill-btn"}
-                        onClick={() => setDialectId(d.id)}
+                        data-testid="toggle-compare-dialects"
+                        aria-pressed={compareMode}
+                        className={compareMode ? "pill-btn active" : "pill-btn"}
+                        onClick={() => {
+                            const next = !compareMode
+                            setCompareMode(next)
+                            setLiveAnnouncement(next ? "Enabled side-by-side dialect SQL comparison" : "Switched to single dialect SQL view")
+                        }}
                     >
-                        {d.name}
+                        <i className="ri-layout-column-line" aria-hidden="true" />
+                        {compareMode ? "Comparing 2 Dialects" : "Compare Dialects"}
                     </button>
-                ))}
+                    {compareMode ? (
+                        <select
+                            className="pg-select"
+                            aria-label="Compare against second SQL dialect"
+                            data-testid="compare-dialect-select"
+                            value={compareDialectId}
+                            onChange={(e) => {
+                                setCompareDialectId(e.target.value)
+                                const found = DIALECTS.find((d) => d.id === e.target.value)
+                                if found { setLiveAnnouncement("Comparing " + activeDialect.name + " with " + found.name) }
+                            }}
+                        >
+                            {DIALECTS.map((d) => (
+                                <option key={d.id} value={d.id}>vs {d.name}</option>
+                            ))}
+                        </select>
+                    ) : null}
+                </div>
             </div>
 
             <div className="pill-bar" role="tablist" aria-label="Query presets">
-                <button
-                    type="button"
-                    data-preset="upquery"
-                    className={preset === "upquery" ? "pill-btn active" : "pill-btn"}
-                    onClick={() => setPreset("upquery")}
-                >
-                    <i className="ri-node-tree" aria-hidden="true" />
-                    Native upquery JOIN + HAVING
-                </button>
-                <button
-                    type="button"
-                    data-preset="upsert"
-                    className={preset === "upsert" ? "pill-btn active" : "pill-btn"}
-                    onClick={() => setPreset("upsert")}
-                >
-                    <i className="ri-git-merge-line" aria-hidden="true" />
-                    Portable UPSERT
-                </button>
-                <button
-                    type="button"
-                    data-preset="optlock"
-                    className={preset === "optlock" ? "pill-btn active" : "pill-btn"}
-                    onClick={() => setPreset("optlock")}
-                >
-                    <i className="ri-lock-line" aria-hidden="true" />
-                    @version Optimistic Lock
-                </button>
-                <button
-                    type="button"
-                    data-preset="migration"
-                    className={preset === "migration" ? "pill-btn active" : "pill-btn"}
-                    onClick={() => setPreset("migration")}
-                >
-                    <i className="ri-git-branch-line" aria-hidden="true" />
-                    Schema Diff DDL + ERD
-                </button>
+                {PRESETS.map((p, idx) => (
+                    <button
+                        key={p.id}
+                        type="button"
+                        role="tab"
+                        data-preset={p.id}
+                        aria-selected={preset === p.id}
+                        tabIndex={preset === p.id ? 0 : -1}
+                        className={preset === p.id ? "pill-btn active" : "pill-btn"}
+                        onClick={() => {
+                            setPreset(p.id)
+                            setLiveAnnouncement("Selected playground preset: " + p.label)
+                        }}
+                        onKeyDown={(e) => onPresetKeyDown(e, idx)}
+                    >
+                        <i className={p.icon} aria-hidden="true" />
+                        {p.label}
+                    </button>
+                ))}
             </div>
 
             {preset === "upquery" && !compact ? (
@@ -430,28 +576,130 @@ export func OrmPlayground({ compact = false }) {
                 <span>Dialect: <strong>{activeDialect.enumName}</strong></span>
                 <span>Placeholders: <strong data-testid="dialect-placeholder">{activeDialect.placeholder}</strong></span>
                 <span>Quoting: <strong data-testid="dialect-quoting">{activeDialect.quoting}</strong></span>
+                <span>EXPLAIN: <strong>{activeDialect.explain}</strong></span>
                 <span>Driver: <strong>{activeDialect.driver}</strong></span>
             </div>
 
-            <div className="grid-2">
-                <div>
-                    <div className="kpi-label">up.orm Source</div>
-                    <pre className="code-card"><code>{highlightCode(upSource, "up")}</code></pre>
-                </div>
-                <div>
-                    <div className="kpi-label">Compiled {activeDialect.name} SQL & Parameters</div>
-                    <pre className="code-card" data-testid="compiled-sql-output"><code>{highlightCode(compiled.sql + "\n\n-- " + compiled.params, "sql")}</code></pre>
-                </div>
+            <div id="dialect-output-panel" role="tabpanel" aria-labelledby={"dialect-tab-" + activeDialect.id}>
+                {compareMode ? (
+                    <div>
+                        <div className="grid-2" data-testid="compare-sql-grid">
+                            <div>
+                                <div className="code-head">
+                                    <div className="kpi-label">{activeDialect.name} ({activeDialect.placeholder} / {activeDialect.quoting})</div>
+                                    <button
+                                        type="button"
+                                        data-testid="copy-primary-sql"
+                                        aria-label={"Copy " + activeDialect.name + " SQL"}
+                                        className={copiedKey === "primary-sql" ? "copy-btn copied" : "copy-btn"}
+                                        onClick={() => copySnippet("primary-sql", activeDialect.name + " SQL", compiledFull)}
+                                    >
+                                        <i className={copiedKey === "primary-sql" ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
+                                        {copiedKey === "primary-sql" ? "Copied" : "Copy SQL"}
+                                    </button>
+                                </div>
+                                <pre className="code-card" data-testid="compiled-sql-output"><code>{highlightCode(compiledFull, "sql")}</code></pre>
+                            </div>
+                            <div>
+                                <div className="code-head">
+                                    <div className="kpi-label">{compareDialect.name} ({compareDialect.placeholder} / {compareDialect.quoting})</div>
+                                    <button
+                                        type="button"
+                                        data-testid="copy-compare-sql"
+                                        aria-label={"Copy " + compareDialect.name + " SQL"}
+                                        className={copiedKey === "compare-sql" ? "copy-btn copied" : "copy-btn"}
+                                        onClick={() => copySnippet("compare-sql", compareDialect.name + " SQL", compareFull)}
+                                    >
+                                        <i className={copiedKey === "compare-sql" ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
+                                        {copiedKey === "compare-sql" ? "Copied" : "Copy SQL"}
+                                    </button>
+                                </div>
+                                <pre className="code-card" data-testid="compare-sql-output"><code>{highlightCode(compareFull, "sql")}</code></pre>
+                            </div>
+                        </div>
+                        <div style={{ marginTop: "14px" }}>
+                            <div className="code-head">
+                                <div className="kpi-label">Shared up.orm Source</div>
+                                <button
+                                    type="button"
+                                    aria-label="Copy up.orm source"
+                                    className={copiedKey === "up-src" ? "copy-btn copied" : "copy-btn"}
+                                    onClick={() => copySnippet("up-src", "up.orm source", upSource)}
+                                >
+                                    <i className={copiedKey === "up-src" ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
+                                    {copiedKey === "up-src" ? "Copied" : "Copy"}
+                                </button>
+                            </div>
+                            <pre className="code-card"><code>{highlightCode(upSource, "up")}</code></pre>
+                        </div>
+                    </div>
+                ) : (
+                    <div className="grid-2">
+                        <div>
+                            <div className="code-head">
+                                <div className="kpi-label">up.orm Source</div>
+                                <button
+                                    type="button"
+                                    aria-label="Copy up.orm source"
+                                    className={copiedKey === "up-src" ? "copy-btn copied" : "copy-btn"}
+                                    onClick={() => copySnippet("up-src", "up.orm source", upSource)}
+                                >
+                                    <i className={copiedKey === "up-src" ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
+                                    {copiedKey === "up-src" ? "Copied" : "Copy"}
+                                </button>
+                            </div>
+                            <pre className="code-card"><code>{highlightCode(upSource, "up")}</code></pre>
+                        </div>
+                        <div>
+                            <div className="code-head">
+                                <div className="kpi-label">Compiled {activeDialect.name} SQL & Parameters</div>
+                                <button
+                                    type="button"
+                                    data-testid="copy-primary-sql"
+                                    aria-label={"Copy " + activeDialect.name + " SQL"}
+                                    className={copiedKey === "primary-sql" ? "copy-btn copied" : "copy-btn"}
+                                    onClick={() => copySnippet("primary-sql", activeDialect.name + " SQL", compiledFull)}
+                                >
+                                    <i className={copiedKey === "primary-sql" ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
+                                    {copiedKey === "primary-sql" ? "Copied" : "Copy SQL"}
+                                </button>
+                            </div>
+                            <pre className="code-card" data-testid="compiled-sql-output"><code>{highlightCode(compiledFull, "sql")}</code></pre>
+                        </div>
+                    </div>
+                )}
             </div>
 
             {!compact ? (
                 <div className="grid-2" style={{ marginTop: "18px" }}>
                     <div>
-                        <div className="kpi-label">Schema Diff DDL ({activeDialect.name})</div>
-                        <pre className="code-card"><code>{highlightCode(buildSchemaDiffDdl(dialectId), "sql")}</code></pre>
+                        <div className="code-head">
+                            <div className="kpi-label">Schema Diff DDL ({activeDialect.name})</div>
+                            <button
+                                type="button"
+                                aria-label={"Copy " + activeDialect.name + " DDL"}
+                                className={copiedKey === "ddl" ? "copy-btn copied" : "copy-btn"}
+                                onClick={() => copySnippet("ddl", activeDialect.name + " DDL", ddlText)}
+                            >
+                                <i className={copiedKey === "ddl" ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
+                                {copiedKey === "ddl" ? "Copied" : "Copy DDL"}
+                            </button>
+                        </div>
+                        <pre className="code-card"><code>{highlightCode(ddlText, "sql")}</code></pre>
                     </div>
                     <div>
-                        <div className="kpi-label">Exported Mermaid ERD (exportErdMermaid)</div>
+                        <div className="code-head">
+                            <div className="kpi-label">Exported Mermaid ERD (exportErdMermaid)</div>
+                            <button
+                                type="button"
+                                aria-label="Copy Mermaid ERD"
+                                className={copiedKey === "erd" ? "copy-btn copied" : "copy-btn"}
+                                onClick={() => copySnippet("erd", "Mermaid ERD", MERMAID_ERD)}
+                            >
+                                <i className={copiedKey === "erd" ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
+                                {copiedKey === "erd" ? "Copied" : "Copy ERD"}
+                            </button>
+                        </div>
                         <pre className="code-card"><code>{MERMAID_ERD}</code></pre>
                     </div>
                 </div>

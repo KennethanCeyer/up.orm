@@ -31,23 +31,23 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout up.orm
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: pkg
 
       - name: Checkout up v0.4.2 leak harness (Linux)
         if: matrix.linux_gate
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: KennethanCeyer/up
           ref: v0.4.2
           path: up
 
-      - name: Setup Node.js 22 for doc & snippet gates (Linux)
+      - name: Setup Node.js 24 for doc & snippet gates (Linux)
         if: matrix.linux_gate
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: "24"
 
       - name: Install up v0.4.2 toolchain (Unix)
         if: runner.os != 'Windows'
@@ -101,6 +101,9 @@ jobs:
             up run -O2 "$f"
           done
           up run scripts/uporm-cli.up
+          up build -o /tmp/uporm-cli scripts/uporm-cli.up
+          /tmp/uporm-cli migrate plan --dry-run
+          rm -f /tmp/uporm-cli
 
       - name: Install Zig 0.13.0 for 0-byte memory leak check (Linux)
         if: matrix.linux_gate
@@ -181,7 +184,7 @@ jobs:
           --health-retries=15
     steps:
       - name: Checkout up.orm
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Install up v0.4.2 toolchain
         run: |
           set -euo pipefail
@@ -209,10 +212,10 @@ jobs:
     name: Website SSR Build & Chromium E2E
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: "24"
       - name: Install website deps & uptrans v0.2.2
         run: |
           mkdir -p "$HOME/.local/bin"

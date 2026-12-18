@@ -93,4 +93,17 @@ class SqliteDialect : SqlDialect {
         }
         return ["BEGIN"]
     }
+
+    ## Compile SQLite `EXPLAIN QUERY PLAN` statement.
+    override func compileExplain(sql: str, analyze: bool = false) -> str {
+        _ = analyze
+        return "EXPLAIN QUERY PLAN " + sql
+    }
+
+    ## Compile SQLite `PRAGMA busy_timeout = <ms>` statement.
+    override func compileStatementTimeoutSql(timeoutMs: int) -> str {
+        t = timeoutMs
+        if t < 0 { t = 0 }
+        return "PRAGMA busy_timeout = " + str(t)
+    }
 }

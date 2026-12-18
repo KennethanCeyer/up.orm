@@ -1,0 +1,486 @@
+# up.orm: Production observability, query timeouts, EXPLAIN/EXPLAIN ANALYZE, slow-query hooks, masked param logging, rich SQL diagnostics, pool health checks, and migration dry-run / lock contention tests
+
+import file
+import time
+import {
+    ColumnMeta,
+    ConnectionPool,
+    DdlOptions,
+    DialectKind,
+    ExplainPlan,
+    IndexMeta,
+    MemoryDriver,
+    Migration,
+    MigrationLock,
+    Migrator,
+    OrmError,
+    OrmErrorKind,
+    PoolConfig,
+    QueryLogEntry,
+    SchemaGraph,
+    SlowQueryEvent,
+    SqlType,
+    SqlValue,
+    TableMeta,
+    col,
+    compileDiffDdl,
+    dbMemory,
+    dbSqlite,
+    detectDestructiveSql,
+    dialectFor,
+    diffSchemaGraphs,
+    findSqlPlaceholderPositions,
+    inMemoryDb,
+    maskSqlParams,
+    migrationFromPlan,
+    ormDiagnosticErr,
+    ormErrorKindName,
+    queryFrom,
+    sqlBool,
+    sqlInt,
+    sqlNull,
+    sqlStr,
+    sqliteIsAvailable,
+    validateParamBindings
+} from src.mod
+
+## Worker fiber attempting to acquire a migration lock held by another runner on a shared SQLite database file.
+func lockContendWorker(dbPath: str, workerName: str) -> int {
+    res = -1
+    wdb = dbSqlite(dbPath)
+    try {
+        lk = MigrationLock(wdb, workerName, 5000)
+        lk.acquire()
+        lk.release()
+        res = 0
+    } catch e {
+        if e.message().contains("migration lock currently held") {
+            res = 1
+        }
+    }
+    wdb.close()
+    return res
+}
+
+## Build a users table with an indexed email column and a sensitive password_hash column.
+func obsUsersTable() -> TableMeta {
+    return TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("email", "email", SqlType.Str, false).unique())
+        .addColumn(ColumnMeta("passwordHash", "password_hash", SqlType.Str, false))
+        .addColumn(ColumnMeta("apiKey", "api_key", SqlType.Str, true))
+        .addColumn(ColumnMeta("taxId", "tax_id", SqlType.Str, true))
+        .addColumn(ColumnMeta("role", "role", SqlType.Str, false))
+        .addIndex(IndexMeta("idx_users_email", ["email"], true))
+}
+
+## Build an orders table referencing users for JOIN explain tests.
+func obsOrdersTable() -> TableMeta {
+    return TableMeta("Order", "orders")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64, false).references("users", "id", "CASCADE"))
+        .addColumn(ColumnMeta("total", "total", SqlType.Float64, false))
+}
+
+test "observability: EXPLAIN & EXPLAIN ANALYZE across dialects, SQLite index detection, and MemoryDriver" {
+    # 1. Dialect compileExplain & compileStatementTimeoutSql across dialects
+    pg = dialectFor(DialectKind.Postgres)
+    assertEq(pg.compileExplain("SELECT 1", false), "EXPLAIN SELECT 1")
+    assertEq(pg.compileExplain("SELECT 1", true), "EXPLAIN (ANALYZE, BUFFERS) SELECT 1")
+    assertEq(pg.compileStatementTimeoutSql(2500), "SET statement_timeout = 2500")
+
+    my = dialectFor(DialectKind.Mysql)
+    assertEq(my.compileExplain("SELECT 1", false), "EXPLAIN SELECT 1")
+    assertEq(my.compileExplain("SELECT 1", true), "EXPLAIN ANALYZE SELECT 1")
+    assertEq(my.compileStatementTimeoutSql(1500), "SET SESSION max_execution_time = 1500")
+
+    sq = dialectFor(DialectKind.Sqlite)
+    assertEq(sq.compileExplain("SELECT 1", false), "EXPLAIN QUERY PLAN SELECT 1")
+    assertEq(sq.compileExplain("SELECT 1", true), "EXPLAIN QUERY PLAN SELECT 1")
+    assertEq(sq.compileStatementTimeoutSql(500), "PRAGMA busy_timeout = 500")
+
+    ms = dialectFor(DialectKind.Mssql)
+    assertTrue(ms.compileExplain("SELECT 1", false).contains("SHOWPLAN_TEXT"))
+    assertTrue(ms.compileExplain("SELECT 1", true).contains("STATISTICS PROFILE"))
+    assertEq(ms.compileStatementTimeoutSql(800), "SET LOCK_TIMEOUT 800")
+    assertEq(ms.compileStatementTimeoutSql(0), "SET LOCK_TIMEOUT -1")
+
+    ora = dialectFor(DialectKind.Oracle)
+    assertEq(ora.compileExplain("SELECT 1 FROM DUAL", false), "EXPLAIN PLAN FOR SELECT 1 FROM DUAL")
+    assertEq(ora.compileStatementTimeoutSql(100), "")
+
+    # 2. Live SQLite EXPLAIN QUERY PLAN: full table scan vs indexed lookup + EXPLAIN ANALYZE
+    if sqliteIsAvailable() {
+        with inMemoryDb(true, [obsUsersTable(), obsOrdersTable()]) as db {
+            for i in range(1, 21) {
+                row = Map<str, SqlValue>()
+                row["email"] = sqlStr("u" + str(i) + "@uplang.dev")
+                row["password_hash"] = sqlStr("hash_" + str(i))
+                row["api_key"] = sqlStr("sk_live_" + str(i))
+                row["tax_id"] = sqlStr("TAX-" + str(i))
+                row["role"] = sqlStr("member")
+                _ = db.insert("users", row)
+            }
+
+            # Unindexed role filter -> full table scan
+            scanPlan = db.query("users").filter(col("role").eqStr("member")).explain()
+            assertEq(scanPlan.dialect, "sqlite")
+            assertFalse(scanPlan.analyzed)
+            assertTrue(len(scanPlan.lines) > 0)
+            assertTrue(scanPlan.usesFullTableScan())
+            assertTrue(scanPlan.summary().contains("EXPLAIN [sqlite]"))
+
+            # Indexed email lookup -> index search + EXPLAIN ANALYZE timing
+            idxPlan = db.query("users").filter(col("email").eqStr("u5@uplang.dev")).explainAnalyze()
+            assertTrue(idxPlan.analyzed)
+            assertTrue(idxPlan.usesIndex())
+            assertFalse(idxPlan.usesFullTableScan())
+            assertTrue(idxPlan.summary().contains("EXPLAIN ANALYZE [sqlite]"))
+            assertTrue(idxPlan.summary().contains("ACTUAL TIME="))
+            assertTrue(idxPlan.summary().contains("ROWS=1"))
+
+            # Raw SQL EXPLAIN & EXPLAIN ANALYZE
+            rawPlan = db.explainRaw("SELECT \"email\" FROM \"users\" WHERE \"email\" = ?", [sqlStr("u5@uplang.dev")], true)
+            assertTrue(rawPlan.usesIndex())
+            assertTrue(rawPlan.summary().contains("ACTUAL TIME="))
+        }
+    }
+
+    # 3. Pure-up MemoryDriver EXPLAIN & EXPLAIN ANALYZE
+    with inMemoryDb(false, [obsUsersTable(), obsOrdersTable()]) as mdb {
+        u = Map<str, SqlValue>()
+        u["email"] = sqlStr("mem@uplang.dev")
+        u["password_hash"] = sqlStr("pw")
+        u["role"] = sqlStr("admin")
+        _ = mdb.insert("users", u)
+
+        mp = mdb.query("users")
+            .join("orders", col("users.id").eq(col("orders.user_id")))
+            .filter(col("role").eqStr("admin"))
+            .groupBy(["role"])
+            .orderBy("role")
+            .limit(5)
+            .explainAnalyze()
+        assertTrue(mp.analyzed)
+        assertTrue(mp.usesFullTableScan())
+        assertTrue(mp.summary().contains("SCAN TABLE users"))
+        assertTrue(mp.summary().contains("JOIN TABLE orders"))
+        assertTrue(mp.summary().contains("ACTUAL TIME="))
+
+        mrp = mdb.explainRaw("SELECT * FROM users WHERE role = ?", [sqlStr("admin")], false)
+        assertTrue(mrp.summary().contains("MEMORY RAW PLAN"))
+    }
+}
+
+test "observability: query timeout enforcement, slow-query hooks, and sensitive parameter masking" {
+    # 1. Parameter masking rules (sensitive columns, INSERT lists, LIKE, quoted identifiers, maskAll, NULL)
+    sqlWhere = "SELECT id FROM users WHERE email = ? AND \"password_hash\" = ? AND api_key LIKE ? AND tax_id = ?"
+    params = [sqlStr("alice@uplang.dev"), sqlStr("superSecret123"), sqlStr("sk_999"), sqlStr("999-00-1234")]
+    masked = maskSqlParams(sqlWhere, params, false, ["tax_id"])
+    assertEq(masked[0], "alice@uplang.dev")
+    assertEq(masked[1], "[REDACTED]")
+    assertEq(masked[2], "[REDACTED]")
+    assertEq(masked[3], "[REDACTED]")
+
+    sqlIns = "INSERT INTO \"users\" (\"email\", \"password_hash\", \"api_key\") VALUES (?, ?, ?)"
+    insMasked = maskSqlParams(sqlIns, [sqlStr("bob@uplang.dev"), sqlStr("pw!"), sqlNull()], false, List<str>())
+    assertEq(insMasked[0], "bob@uplang.dev")
+    assertEq(insMasked[1], "[REDACTED]")
+    assertEq(insMasked[2], "NULL")
+
+    allMasked = maskSqlParams(sqlWhere, [sqlStr("alice@uplang.dev"), sqlNull()], true, List<str>())
+    assertEq(allMasked[0], "[REDACTED]")
+    assertEq(allMasked[1], "NULL")
+
+    # 2. Slow-query hook + masked logger on live DB
+    with inMemoryDb(true, [obsUsersTable()]) as db {
+        db.addSensitiveField("tax_id")
+        db.setQueryTimeoutMs(5000)
+        assertEq(db.queryTimeout(), 5000)
+
+        slowEvents = List<SlowQueryEvent>()
+        db.onSlowQuery(0, (ev: SlowQueryEvent) => {
+            slowEvents.push(ev)
+        })
+
+        row = Map<str, SqlValue>()
+        row["email"] = sqlStr("sec@uplang.dev")
+        row["password_hash"] = sqlStr("raw-password-never-log")
+        row["api_key"] = sqlStr("raw-api-key-never-log")
+        row["tax_id"] = sqlStr("raw-tax-id-never-log")
+        row["role"] = sqlStr("admin")
+        _ = db.insert("users", row)
+
+        rs = db.query("users")
+            .filter(col("email").eqStr("sec@uplang.dev").andExpr(col("password_hash").eqStr("raw-password-never-log")))
+            .timeout(4000)
+            .all()
+        assertEq(rs.rowCount(), 1)
+        assertTrue(len(slowEvents) >= 1)
+
+        # Verify sensitive parameter was NEVER leaked into query log or SlowQueryEvent JSON
+        lastEntry = db.logger.last()
+        assertTrue(lastEntry != nil)
+        logJson = (lastEntry as QueryLogEntry).toJson()
+        assertFalse(logJson.contains("raw-password-never-log"))
+        assertTrue(logJson.contains("[REDACTED]"))
+        assertTrue(logJson.contains("sec@uplang.dev"))
+
+        lastSlow = slowEvents[len(slowEvents) - 1]
+        slowJson = lastSlow.toJson()
+        assertTrue(slowJson.contains("\"event\":\"slow_query\""))
+        assertFalse(slowJson.contains("raw-password-never-log"))
+        assertTrue(slowJson.contains("[REDACTED]"))
+
+        # Full maskAll mode redacts even non-sensitive email
+        db.setMaskParams(true)
+        _ = db.query("users").filter(col("email").eqStr("sec@uplang.dev")).all()
+        maskedAllJson = (db.logger.last() as QueryLogEntry).toJson()
+        assertFalse(maskedAllJson.contains("sec@uplang.dev"))
+        assertTrue(maskedAllJson.contains("[REDACTED]"))
+
+        # Opting out of masking logs raw values when explicitly disabled
+        db.setMaskParams(false)
+        db.setMaskSensitiveParams(false)
+        _ = db.query("users").filter(col("password_hash").eqStr("visible-for-debug")).all()
+        assertTrue((db.logger.last() as QueryLogEntry).toJson().contains("visible-for-debug"))
+
+        # Clear slow query hooks stops callbacks
+        cntBefore = len(slowEvents)
+        db.clearSlowQueryHooks()
+        _ = db.query("users").all()
+        assertEq(len(slowEvents), cntBefore)
+
+        # 3. QueryTimeout enforcement (QuerySpec.timeout & enforceQueryTimeout)
+        qb = queryFrom("users").timeout(250)
+        assertEq(qb.clone().spec.timeoutMs, 250)
+        assertEq(queryFrom("users").timeout(-5).spec.timeoutMs, 0)
+
+        timedOut = false
+        try {
+            db.enforceQueryTimeout("SELECT * FROM users WHERE role = ?", 250000, 100)
+        } catch e {
+            timedOut = e.message().contains("QueryTimeoutError") && e.message().contains("SQLSTATE 57014") && e.message().contains("Hint:")
+        }
+        assertTrue(timedOut)
+        assertEq(ormErrorKindName(OrmErrorKind.QueryTimeout), "QueryTimeoutError")
+        assertEq(ormErrorKindName(OrmErrorKind.BindMismatch), "BindMismatchError")
+    }
+}
+
+test "diagnostics: SQL snippet, bind mismatch caret position, PostgreSQL cast safety, and driver error hints" {
+    # 1. Placeholder scanner skips literals, comments, identifiers, and PostgreSQL :: casts
+    tricky = "SELECT 'what?' AS \"q?\", id::int FROM users /* ? */ WHERE a = $1 AND b = $2 -- $3"
+    posList = findSqlPlaceholderPositions(tricky)
+    assertEq(len(posList), 2)
+
+    mssqlSql = "SELECT * FROM [users] WHERE [id] = @p1 AND [role] = @p2"
+    assertEq(len(findSqlPlaceholderPositions(mssqlSql)), 2)
+
+    oraSql = "SELECT * FROM \"users\" WHERE \"id\" = :1 AND \"role\" = :2"
+    assertEq(len(findSqlPlaceholderPositions(oraSql)), 2)
+
+    # 2. Too few bound parameters -> BindMismatchError with exact caret & fix hint
+    tooFew = false
+    try {
+        validateParamBindings("SELECT * FROM users WHERE id = ? AND email = ?", [sqlInt(1)])
+    } catch e {
+        msg = e.message()
+        tooFew = msg.contains("BindMismatchError") && msg.contains("expected 2, got 1") && msg.contains("SQL:") && msg.contains("^") && msg.contains("Hint:")
+    }
+    assertTrue(tooFew)
+
+    # 3. Too many bound parameters -> BindMismatchError with fix hint
+    tooMany = false
+    try {
+        validateParamBindings("SELECT * FROM users WHERE id = $1", [sqlInt(1), sqlStr("extra")])
+    } catch e {
+        msg = e.message()
+        tooMany = msg.contains("BindMismatchError") && msg.contains("expected 1, got 2") && msg.contains("Remove 1 extra")
+    }
+    assertTrue(tooMany)
+
+    # 4. Long SQL snippet truncation (>220 chars) preserves caret alignment
+    longPrefix = "SELECT a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z, col_alpha, col_beta, col_gamma, col_delta, col_epsilon FROM very_long_analytics_table_name WHERE status = 'active' AND region = 'us-east' AND tenant_id = ? AND user_id = ?"
+    oe = OrmError(OrmErrorKind.BindMismatch, "missing second param", "07001", longPrefix, "custom", "Pass 2 params", len(longPrefix) - 1, 2, 1)
+    diag = oe.formatDiagnostic()
+    assertTrue(diag.contains("SQL:") && diag.contains("^") && diag.contains("Hint: Pass 2 params"))
+
+    # 5. Live driver errors automatically enriched with SQL snippet + actionable Hint
+    if sqliteIsAvailable() {
+        with dbSqlite(":memory:") as sdb {
+            missingTblHint = false
+            try {
+                _ = sdb.rawQuery("SELECT * FROM nonexistent_table WHERE id = ?", [sqlInt(1)])
+            } catch e {
+                missingTblHint = e.message().contains("SQL:") && e.message().contains("syncSchema")
+            }
+            assertTrue(missingTblHint)
+
+            syntaxHint = false
+            try {
+                _ = sdb.rawExec("SELEC BROKEN SYNTAX", List<SqlValue>())
+            } catch e {
+                syntaxHint = e.message().contains("SyntaxError") && e.message().contains("Hint:")
+            }
+            assertTrue(syntaxHint)
+        }
+    }
+}
+
+test "pool: ConnectionPool proactive healthCheckAll, dead connection replacement, and idle eviction" {
+    cfg = PoolConfig(2, 4, 500, 15, true, 16, 5000, false)
+    pool = ConnectionPool(() => MemoryDriver(), cfg)
+    try {
+        st0 = pool.stats()
+        assertEq(st0.idleCount, 2)
+        assertEq(st0.totalCreated, 2)
+
+        # Simulate one dead idle connection
+        pool.idle[0].driver.close()
+        removed = pool.healthCheckAll()
+        assertEq(removed, 1)
+        st1 = pool.stats()
+        assertEq(st1.healthFailures, 1)
+        assertEq(st1.idleCount, 2)
+        assertEq(st1.totalCreated, 3)
+
+        # Lease 3 concurrent connections, release them, then evict excess idle connection past idleTimeoutMs
+        l1 = pool.acquire()
+        l2 = pool.acquire()
+        l3 = pool.acquire()
+        l1.close()
+        l2.close()
+        l3.close()
+        assertEq(pool.stats().idleCount, 3)
+
+        time.sleepMs(30)
+        evicted = pool.evictIdle()
+        assertEq(evicted, 1)
+        assertEq(pool.stats().idleCount, 2)
+    } catch e {
+        pool.close()
+        throw e
+    }
+    pool.close()
+    assertEq(pool.healthCheckAll(), 0)
+}
+
+test "migrations: destructive pre-warnings, --dry-run SQL preview, and concurrent lock contention defense" {
+    # 1. Destructive SQL detector
+    assertTrue(len(detectDestructiveSql("DROP TABLE users")) > 0)
+    assertTrue(len(detectDestructiveSql("ALTER TABLE users DROP COLUMN legacy")) > 0)
+    assertTrue(len(detectDestructiveSql("TRUNCATE TABLE audit_logs")) > 0)
+    assertTrue(len(detectDestructiveSql("ALTER TABLE users ALTER COLUMN bio TYPE VARCHAR(16)")) > 0)
+    assertEq(detectDestructiveSql("ALTER TABLE users ADD COLUMN plan TEXT DEFAULT 'free'"), "")
+
+    # 2. --dry-run SQL preview & destructive guard blocking without allowDestructive
+    with inMemoryDb(true) as db {
+        m1 = Migration(
+            "20260101_001",
+            "create_items",
+            ["CREATE TABLE \"items\" (\"id\" INTEGER PRIMARY KEY, \"name\" TEXT NOT NULL, \"legacy\" TEXT)"],
+            ["DROP TABLE \"items\""]
+        )
+        m2 = Migration(
+            "20260102_002",
+            "drop_legacy",
+            ["DROP TABLE \"items\""],
+            List<str>(),
+            false
+        )
+        mig = Migrator(db, [m1, m2], "runner-alpha", 30000)
+
+        # Dry-run previews SQL + warnings without applying anything
+        preview = mig.migrateUpSafe(false, true)
+        assertTrue(preview.hasDestructive)
+        assertEq(len(preview.pendingVersions), 2)
+        assertEq(len(preview.destructiveStatements), 1)
+        txt = preview.format()
+        assertTrue(txt.contains("--dry-run preview"))
+        assertTrue(txt.contains("[DESTRUCTIVE]"))
+        assertEq(len(mig.loadApplied()), 0)
+
+        # migrateUpSafe(allowDestructive=false) blocks execution
+        blocked = false
+        try {
+            _ = mig.migrateUpSafe(false, false)
+        } catch e {
+            blocked = e.message().contains("--allow-destructive") && e.message().contains("--dry-run")
+        }
+        assertTrue(blocked)
+        assertEq(len(mig.loadApplied()), 0)
+
+        # Explicit allowDestructive=true succeeds
+        _ = mig.migrateUpSafe(true, false)
+        assertEq(len(mig.loadApplied()), 2)
+
+        # 3. MigrationLock contention defense: runner-B rejected while runner-A holds active lease
+        lkA = MigrationLock(db, "runner-A", 60000)
+        lkB = MigrationLock(db, "runner-B", 60000)
+        lkA.acquire()
+        contended = false
+        try {
+            lkB.acquire()
+        } catch e {
+            contended = e.message().contains("migration lock currently held by 'runner-A'")
+        }
+        assertTrue(contended)
+        lkA.release()
+
+        # After release, runner-B acquires cleanly
+        lkB.acquire()
+        lkB.release()
+
+        # 4. Stale lock takeover after lease expiration
+        staleLock = MigrationLock(db, "crashed-runner", 15)
+        staleLock.acquire()
+        time.sleepMs(30)
+        recoveryLock = MigrationLock(db, "recovery-runner", 30000)
+        recoveryLock.acquire()
+        recoveryLock.release()
+
+        # 5. Lock released deterministically when a migration statement fails
+        badMig = Migrator(db, [
+            m1,
+            m2,
+            Migration("20260103_003", "broken_ddl", ["THIS IS INVALID SQL"])
+        ], "runner-fail", 30000)
+        failedOnce = false
+        try {
+            _ = badMig.migrateUp()
+        } catch e {
+            failedOnce = true
+        }
+        assertTrue(failedOnce)
+        # Lock must not remain stuck after failure
+        afterFailLock = MigrationLock(db, "runner-next", 30000)
+        afterFailLock.acquire()
+        afterFailLock.release()
+        assertTrue(db.ping())
+    }
+
+    # 6. upflow concurrent fibers racing MigrationLock acquire against a shared SQLite WAL file
+    if sqliteIsAvailable() {
+        tmpDb = "uporm_lock_contention_" + str(time.nowMs()) + ".sqlite"
+        with dbSqlite(tmpDb) as hdb {
+            holder = MigrationLock(hdb, "holder-main", 10000)
+            holder.acquire()
+            t1 = up lockContendWorker(tmpDb, "worker-1")
+            t2 = up lockContendWorker(tmpDb, "worker-2")
+            r1 = down t1
+            r2 = down t2
+            holder.release()
+            assertEq(r1, 1)
+            assertEq(r2, 1)
+
+            # After holder releases, worker succeeds cleanly
+            t3 = up lockContendWorker(tmpDb, "worker-3")
+            assertEq(down t3, 0)
+            assertTrue(hdb.ping())
+        }
+        if file.exists(tmpDb) { _ = file.remove(tmpDb) }
+        if file.exists(tmpDb + "-wal") { _ = file.remove(tmpDb + "-wal") }
+        if file.exists(tmpDb + "-shm") { _ = file.remove(tmpDb + "-shm") }
+    }
+}

@@ -1,21 +1,21 @@
 # up.orm API Reference
 
-Complete API reference for `up.orm` covering 1118 exported symbols across 26 modules.
+Complete API reference for `up.orm` covering 1178 exported symbols across 26 modules.
 
 ## Modules
 
 | Module | Source | Symbols | Description |
 | --- | --- | ---: | --- |
 | [Package Entry Point](#mod) | `src/mod.up` | 1 | Unified re-export of all up.orm subsystems and package version metadata. |
-| [Core SQL Types, Values & Cursors](#types) | `src/types.up` | 86 | 12-kind SqlValue type system, OrmError taxonomy, IsolationLevel, LockMode, Row, ResultSet columnar cursor, ExecResult, and HydratedRow. |
+| [Core SQL Types, Values & Cursors](#types) | `src/types.up` | 95 | 12-kind SqlValue type system, OrmError taxonomy, IsolationLevel, LockMode, Row, ResultSet columnar cursor, ExecResult, and HydratedRow. |
 | [Declarative Schema & Compile-Time Reflection](#schema) | `src/schema.up` | 68 | Compile-time @ annotation reflection via reflect, TableMeta/ColumnMeta/IndexMeta/ForeignKeyMeta/RelationMeta builders, validation, and AEAD field encryption. |
-| [Query AST, Fluent QueryBuilder & upquery Pushdown](#query) | `src/query.up` | 134 | Compositional Expr AST, QuerySpec IR, left-to-right QueryBuilder, UpQueryProvider/QueryableTable pushdown protocol, and in-memory expression/aggregate evaluators. |
-| [SQL Dialect Compiler Core](#dialect) | `src/dialect.up` | 43 | Abstract SqlDialect base class compiling parameterized SELECT, JOIN, CTE, Window, Subquery, INSERT, UPSERT, UPDATE, DELETE, and DDL statements. |
-| [SQLite 3 Dialect](#dialects-sqlite) | `src/dialects/sqlite.up` | 12 | SQLite 3 SQL dialect (? placeholders, double-quote escaping, ON CONFLICT, RETURNING, JSON1). |
-| [PostgreSQL Dialect](#dialects-postgres) | `src/dialects/postgres.up` | 10 | PostgreSQL SQL dialect ($1..$n placeholders, DISTINCT ON, ON CONFLICT, RETURNING, JSONB, SKIP LOCKED). |
-| [MySQL 8 & MariaDB Dialects](#dialects-mysql) | `src/dialects/mysql.up` | 16 | MySQL 8 and MariaDB SQL dialects (? placeholders, backtick quoting, ON DUPLICATE KEY UPDATE, MariaDB RETURNING). |
-| [Microsoft SQL Server Dialect](#dialects-mssql) | `src/dialects/mssql.up` | 18 | T-SQL dialect ([ident] quoting, @p1..@pn parameters, OFFSET/FETCH, OUTPUT INSERTED, MERGE INTO, UPDLOCK/READPAST). |
-| [Oracle Database Dialect](#dialects-oracle) | `src/dialects/oracle.up` | 13 | Oracle SQL dialect (:1..:n placeholders, FETCH FIRST, MERGE INTO, IDENTITY/NUMBER/VARCHAR2/CLOB/RAW). |
+| [Query AST, Fluent QueryBuilder & upquery Pushdown](#query) | `src/query.up` | 135 | Compositional Expr AST, QuerySpec IR, left-to-right QueryBuilder, UpQueryProvider/QueryableTable pushdown protocol, and in-memory expression/aggregate evaluators. |
+| [SQL Dialect Compiler Core](#dialect) | `src/dialect.up` | 45 | Abstract SqlDialect base class compiling parameterized SELECT, JOIN, CTE, Window, Subquery, INSERT, UPSERT, UPDATE, DELETE, and DDL statements. |
+| [SQLite 3 Dialect](#dialects-sqlite) | `src/dialects/sqlite.up` | 14 | SQLite 3 SQL dialect (? placeholders, double-quote escaping, ON CONFLICT, RETURNING, JSON1). |
+| [PostgreSQL Dialect](#dialects-postgres) | `src/dialects/postgres.up` | 12 | PostgreSQL SQL dialect ($1..$n placeholders, DISTINCT ON, ON CONFLICT, RETURNING, JSONB, SKIP LOCKED). |
+| [MySQL 8 & MariaDB Dialects](#dialects-mysql) | `src/dialects/mysql.up` | 17 | MySQL 8 and MariaDB SQL dialects (? placeholders, backtick quoting, ON DUPLICATE KEY UPDATE, MariaDB RETURNING). |
+| [Microsoft SQL Server Dialect](#dialects-mssql) | `src/dialects/mssql.up` | 20 | T-SQL dialect ([ident] quoting, @p1..@pn parameters, OFFSET/FETCH, OUTPUT INSERTED, MERGE INTO, UPDLOCK/READPAST). |
+| [Oracle Database Dialect](#dialects-oracle) | `src/dialects/oracle.up` | 14 | Oracle SQL dialect (:1..:n placeholders, FETCH FIRST, MERGE INTO, IDENTITY/NUMBER/VARCHAR2/CLOB/RAW). |
 | [DuckDB, CockroachDB, LibSQL & Memory Dialects](#dialects-extras) | `src/dialects/extras.up` | 22 | OLAP DuckDB, CockroachDB, LibSQL/Turso, and Pure-up Memory SQL dialects plus unified dialectFor factory. |
 | [Driver Contract & DSN Parser](#driver) | `src/driver.up` | 41 | Abstract DbDriver interface, structured execution hooks, introspection hook, and URI DSN parser. |
 | [Pure-up In-Memory Driver](#drivers-memory) | `src/drivers/memory.up` | 42 | Zero-dependency in-memory relational engine with full JOIN, GROUP BY, HAVING, Window, CTE, Subquery, and Transaction/Savepoint support. |
@@ -25,12 +25,12 @@ Complete API reference for `up.orm` covering 1118 exported symbols across 26 mod
 | [MSSQL TDS / ODBC Driver](#drivers-mssql) | `src/drivers/mssql.up` | 32 | Microsoft SQL Server TDS 7.4 packet framing utilities and lazy @c.extern ODBC driver. |
 | [Oracle EZConnect / ODPI-C Driver](#drivers-oracle) | `src/drivers/oracle.up` | 24 | Oracle EZConnect URI builder and lazy @c.extern ODPI-C / OCI driver. |
 | [DuckDB, CockroachDB & LibSQL Drivers](#drivers-duckdb) | `src/drivers/duckdb.up` | 35 | DuckDB @c.extern OLAP driver, CockroachDB driver with SQLSTATE 40001 serializable retry, and LibSQL/Turso driver. |
-| [Lifecycle Hooks & Structured Query Logger](#hooks) | `src/hooks.up` | 26 | before/after Insert/Update/Delete hooks with cancellation plus JSON QueryLogger with slow-query tracing. |
-| [Connection Pool, Statement LRU & Replica Router](#pool) | `src/pool.up` | 30 | upflow-safe ConnectionPool with RAII PoolLease, idle eviction, health checks, PreparedStmtLru cache, and read/write ReplicaRouter. |
-| [High-Level Database, Transactions & DbQuery](#database) | `src/database.up` | 128 | Unified Database facade, RAII Transaction/SavepointScope, fluent DbQuery, bulk insertMany, upsert, optimistic locking, soft delete, and N+1-free preloading. |
+| [Lifecycle Hooks & Structured Query Logger](#hooks) | `src/hooks.up` | 43 | before/after Insert/Update/Delete hooks with cancellation plus JSON QueryLogger with slow-query tracing. |
+| [Connection Pool, Statement LRU & Replica Router](#pool) | `src/pool.up` | 31 | upflow-safe ConnectionPool with RAII PoolLease, idle eviction, health checks, PreparedStmtLru cache, and read/write ReplicaRouter. |
+| [High-Level Database, Transactions & DbQuery](#database) | `src/database.up` | 144 | Unified Database facade, RAII Transaction/SavepointScope, fluent DbQuery, bulk insertMany, upsert, optimistic locking, soft delete, and N+1-free preloading. |
 | [Native upquery SQL Pushdown](#upquery) | `src/upquery.up` | 34 | First-class @upqueryProvider SQL pushdown compiler lowering native up v0.4.2 upquery clauses into parameterized multi-dialect DbQuery pipelines. |
 | [Schema Snapshots, AST Diff & All-Dialect DDL](#migrations-graph) | `src/migrations/graph.up` | 39 | Normalized SchemaGraph (JSON/TOML), structural AST Diff with destructive safety guards and Expand-Contract guidance, and multi-dialect UP/DOWN DDL compiler including SQLite table recreation. |
-| [Migrator, Locking, Introspection & ERD Export](#migrations-migrator) | `src/migrations/migrator.up` | 45 | Versioned Migrator with SHA-256 checksum verification, distributed locking, rollback/squash, live DB introspection, .up model codegen, and Mermaid/DOT ERD exporters. |
+| [Migrator, Locking, Introspection & ERD Export](#migrations-migrator) | `src/migrations/migrator.up` | 51 | Versioned Migrator with SHA-256 checksum verification, distributed locking, rollback/squash, live DB introspection, .up model codegen, and Mermaid/DOT ERD exporters. |
 | [Testing Toolkit (Sandbox, Factories, QuerySpy, Faults)](#testing-toolkit) | `src/testing/toolkit.up` | 54 | Zero-setup inMemoryDb, IsolatedTx rollback sandbox, deterministic ModelFactory/Seeder/Fixtures, QuerySpy + N+1 detector, Fault Injection, and Migration Roundtrip tester. |
 
 <a id="mod"></a>
@@ -114,7 +114,7 @@ Returns: Canonical error category label.
 class OrmError
 ```
 
-Rich structured error context produced by ORM operations.
+Rich structured error context produced by ORM operations, including SQL snippet, bind caret, and fix hint.
 
 Fields:
 - `kind: int`
@@ -122,11 +122,17 @@ Fields:
 - `sqlState: str`
 - `sql: str`
 - `detail: str`
+- `hint: str`
+- `position: int`
+- `expectedParams: int`
+- `actualParams: int`
+- `kind: int,`
+- `message: str,`
 
 ### `OrmError.init`
 
 ```up
-func OrmError.init(kind: int, message: str, sqlState: str = "", sql: str = "", detail: str = "") -> OrmError
+func OrmError.init(kind: int, message: str, sqlState: str = "", sql: str = "", detail: str = "", hint: str = "", position: int = -1, expectedParams: int = -1, actualParams: int = -1) -> OrmError
 ```
 
 Create a new OrmError descriptor.
@@ -137,6 +143,20 @@ Parameters:
 - `sqlState`: Optional ANSI SQLSTATE code (for example "23505" or "40001").
 - `sql`: Optional SQL statement associated with the failure.
 - `detail`: Optional additional diagnostic detail.
+- `hint`: Optional actionable fix suggestion.
+- `position`: Optional zero-based byte offset inside `sql` for caret annotation (-1 if unset).
+- `expectedParams`: Expected bind parameter count (-1 if not a bind mismatch).
+- `actualParams`: Actual bind parameter count supplied (-1 if not a bind mismatch).
+
+### `OrmError.formatDiagnostic`
+
+```up
+func OrmError.formatDiagnostic() -> str
+```
+
+Format the error into a multi-line developer diagnostic including SQL snippet, caret marker, binding counts, and fix hint.
+
+Returns: Rich human-readable diagnostic text.
 
 ### `OrmError.format`
 
@@ -144,9 +164,9 @@ Parameters:
 func OrmError.format() -> str
 ```
 
-Format the error into a single diagnostic string.
+Format the error into a diagnostic string suitable for thrown runtime Errors.
 
-Returns: Formatted error string including category, SQLSTATE, and detail.
+Returns: Formatted error string including category, SQLSTATE, SQL snippet, and fix hint.
 
 ### `OrmError.toError`
 
@@ -173,6 +193,51 @@ Parameters:
 - `sql`: Optional SQL text for diagnostics.
 
 Returns: Runtime Error ready to be thrown.
+
+### `ormDiagnosticErr`
+
+```up
+func ormDiagnosticErr(kind: int, message: str, sql: str = "", hint: str = "", position: int = -1, expectedParams: int = -1, actualParams: int = -1, sqlState: str = "") -> Error
+```
+
+Build a rich diagnostic runtime Error including SQL snippet, caret offset, parameter counts, and actionable fix hint.
+
+Parameters:
+- `kind`: OrmErrorKind variant.
+- `message`: Primary error message.
+- `sql`: SQL statement associated with the error.
+- `hint`: Recommended fix hint for developers.
+- `position`: Byte offset inside `sql` where the issue occurs (-1 if unavailable).
+- `expectedParams`: Expected bind count (-1 if not applicable).
+- `actualParams`: Actual bind count (-1 if not applicable).
+- `sqlState`: Optional ANSI SQLSTATE code.
+
+Returns: Throwable runtime Error carrying formatted diagnostic context.
+
+### `findSqlPlaceholderPositions`
+
+```up
+func findSqlPlaceholderPositions(sql: str) -> List<int>
+```
+
+Locate byte offsets of all unquoted SQL parameter placeholders (`?`, `$1`, `@p1`, `:1`), skipping literals and comments.
+
+Parameters:
+- `sql`: SQL text to inspect.
+
+Returns: Ordered list of byte offsets for each placeholder token.
+
+### `validateParamBindings`
+
+```up
+func validateParamBindings(sql: str, params: List<SqlValue>) -> nil
+```
+
+Validate that the number of bound parameters matches the SQL placeholders, throwing BindMismatchError with caret and fix hint on mismatch.
+
+Parameters:
+- `sql`: Parameterized SQL statement.
+- `params`: Bound SqlValue list.
 
 ### `IsolationLevel`
 
@@ -1081,6 +1146,76 @@ Parameters:
 - `name`: Relation name.
 
 Returns: List of related rows.
+
+### `ExplainPlan`
+
+```up
+class ExplainPlan
+```
+
+Structured SQL execution plan returned by `query.explain()`, `query.explainAnalyze()`, and `db.explainRaw()`.
+
+Fields:
+- `sql: str`
+- `explainSql: str`
+- `dialect: str`
+- `analyzed: bool`
+- `durationUs: int`
+- `lines: List<str>`
+- `rows: ResultSet`
+- `sql: str,`
+- `explainSql: str,`
+- `dialect: str,`
+- `analyzed: bool,`
+- `durationUs: int,`
+- `lines: List<str>,`
+
+### `ExplainPlan.init`
+
+```up
+func ExplainPlan.init(sql: str, explainSql: str, dialect: str, analyzed: bool, durationUs: int, lines: List<str>, rows: ResultSet = emptyResultSet()) -> ExplainPlan
+```
+
+Create an ExplainPlan summary for a compiled query.
+
+Parameters:
+- `sql`: Original compiled SQL query.
+- `explainSql`: Dialect EXPLAIN / EXPLAIN QUERY PLAN / EXPLAIN ANALYZE statement executed.
+- `dialect`: Active dialect name.
+- `analyzed`: True when `EXPLAIN ANALYZE` (with live execution timing) was run.
+- `durationUs`: Measured execution duration in microseconds.
+- `lines`: Human-readable execution plan lines.
+- `rows`: Raw ResultSet returned by the database planner.
+
+### `ExplainPlan.usesFullTableScan`
+
+```up
+func ExplainPlan.usesFullTableScan() -> bool
+```
+
+Return true when any plan step performs a full table / sequential scan without an index.
+
+Returns: True if a full scan is detected.
+
+### `ExplainPlan.usesIndex`
+
+```up
+func ExplainPlan.usesIndex() -> bool
+```
+
+Return true when any plan step leverages an index lookup or primary-key search.
+
+Returns: True if index usage is detected.
+
+### `ExplainPlan.summary`
+
+```up
+func ExplainPlan.summary() -> str
+```
+
+Format the execution plan as a multi-line human-readable report.
+
+Returns: Formatted plan report including dialect, mode, timing, and plan steps.
 
 <a id="schema"></a>
 ## Declarative Schema & Compile-Time Reflection
@@ -2909,6 +3044,7 @@ Fields:
 - `includes: List<IncludeSpec>`
 - `includeSoftDeleted: bool`
 - `subqueries: List<QuerySpec>`
+- `timeoutMs: int`
 
 ### `QuerySpec.init`
 
@@ -3494,6 +3630,19 @@ Include soft-deleted rows when querying tables with `@softDelete`.
 
 Returns: Self QueryBuilder.
 
+### `QueryBuilder.timeout`
+
+```up
+func QueryBuilder.timeout(ms: int) -> QueryBuilder
+```
+
+Set a per-query execution timeout in milliseconds (0 inherits the Database default timeout).
+
+Parameters:
+- `ms`: Maximum query execution time in milliseconds.
+
+Returns: Self QueryBuilder.
+
 ### `QueryBuilder.clone`
 
 ```up
@@ -4025,6 +4174,33 @@ func SqlDialect.compileRollbackToSavepoint(name: str) -> str
 
 Compile a `ROLLBACK TO SAVEPOINT name` statement.
 
+### `SqlDialect.compileExplain`
+
+```up
+func SqlDialect.compileExplain(sql: str, analyze: bool = false) -> str
+```
+
+Compile a dialect-specific `EXPLAIN` or `EXPLAIN ANALYZE` statement wrapping `sql`.
+
+Parameters:
+- `sql`: Compiled SQL query to explain.
+- `analyze`: When true, emit an `EXPLAIN ANALYZE` variant where supported.
+
+Returns: Executable EXPLAIN SQL string.
+
+### `SqlDialect.compileStatementTimeoutSql`
+
+```up
+func SqlDialect.compileStatementTimeoutSql(timeoutMs: int) -> str
+```
+
+Compile a dialect-specific statement/lock timeout configuration SQL command, or empty string if handled out-of-band.
+
+Parameters:
+- `timeoutMs`: Timeout threshold in milliseconds (0 disables timeout).
+
+Returns: Dialect timeout SQL statement or "".
+
 ### `SqlDialect.bindParam`
 
 ```up
@@ -4304,6 +4480,22 @@ func SqliteDialect.compileBeginTx(isolation: int) -> List<str>
 
 Map IsolationLevel to SQLite BEGIN DEFERRED / IMMEDIATE / EXCLUSIVE.
 
+### `SqliteDialect.compileExplain`
+
+```up
+func SqliteDialect.compileExplain(sql: str, analyze: bool = false) -> str
+```
+
+Compile SQLite `EXPLAIN QUERY PLAN` statement.
+
+### `SqliteDialect.compileStatementTimeoutSql`
+
+```up
+func SqliteDialect.compileStatementTimeoutSql(timeoutMs: int) -> str
+```
+
+Compile SQLite `PRAGMA busy_timeout = <ms>` statement.
+
 <a id="dialects-postgres"></a>
 ## PostgreSQL Dialect
 
@@ -4388,6 +4580,22 @@ func PostgresDialect.supportsOnConflict() -> bool
 ```
 
 PostgreSQL supports ON CONFLICT DO UPDATE.
+
+### `PostgresDialect.compileExplain`
+
+```up
+func PostgresDialect.compileExplain(sql: str, analyze: bool = false) -> str
+```
+
+Compile PostgreSQL `EXPLAIN` or `EXPLAIN (ANALYZE, BUFFERS)` statement.
+
+### `PostgresDialect.compileStatementTimeoutSql`
+
+```up
+func PostgresDialect.compileStatementTimeoutSql(timeoutMs: int) -> str
+```
+
+Compile PostgreSQL `SET statement_timeout = <ms>` command.
 
 <a id="dialects-mysql"></a>
 ## MySQL 8 & MariaDB Dialects
@@ -4489,6 +4697,14 @@ func MysqlDialect.compileBeginTx(isolation: int) -> List<str>
 ```
 
 MySQL requires SET TRANSACTION ISOLATION LEVEL prior to START TRANSACTION.
+
+### `MysqlDialect.compileStatementTimeoutSql`
+
+```up
+func MysqlDialect.compileStatementTimeoutSql(timeoutMs: int) -> str
+```
+
+Compile MySQL `SET SESSION max_execution_time = <ms>` command.
 
 ### `MariaDbDialect`
 
@@ -4671,6 +4887,22 @@ func MssqlDialect.compileRollbackToSavepoint(name: str) -> str
 
 Compile T-SQL `ROLLBACK TRANSACTION name`.
 
+### `MssqlDialect.compileExplain`
+
+```up
+func MssqlDialect.compileExplain(sql: str, analyze: bool = false) -> str
+```
+
+Compile T-SQL SHOWPLAN / STATISTICS PROFILE execution plan statement.
+
+### `MssqlDialect.compileStatementTimeoutSql`
+
+```up
+func MssqlDialect.compileStatementTimeoutSql(timeoutMs: int) -> str
+```
+
+Compile T-SQL `SET LOCK_TIMEOUT <ms>` command.
+
 <a id="dialects-oracle"></a>
 ## Oracle Database Dialect
 
@@ -4779,6 +5011,14 @@ func OracleDialect.compileBeginTx(isolation: int) -> List<str>
 ```
 
 Oracle transaction isolation syntax (`SET TRANSACTION ISOLATION LEVEL ...`).
+
+### `OracleDialect.compileExplain`
+
+```up
+func OracleDialect.compileExplain(sql: str, analyze: bool = false) -> str
+```
+
+Compile Oracle `EXPLAIN PLAN FOR <sql>` statement.
 
 <a id="dialects-extras"></a>
 ## DuckDB, CockroachDB, LibSQL & Memory Dialects
@@ -8221,6 +8461,146 @@ Execute a parameterized DML/DDL statement.
 
 before/after Insert/Update/Delete hooks with cancellation plus JSON QueryLogger with slow-query tracing.
 
+### `MASKED_PARAM_VALUE`
+
+```up
+const MASKED_PARAM_VALUE: str = "[REDACTED]"
+```
+
+Replacement placeholder emitted when sensitive SQL parameters are redacted from logs.
+
+### `isSensitiveSqlColumn`
+
+```up
+func isSensitiveSqlColumn(colName: str, extraSensitive: List<str> = List<str>()) -> bool
+```
+
+Return true when a SQL column name matches known sensitive PII/credential patterns or caller-supplied redaction fields.
+
+Parameters:
+- `colName`: SQL column or field name (case-insensitive).
+- `extraSensitive`: Additional column names configured for redaction.
+
+Returns: True if values bound to this column should be masked.
+
+### `inferColumnBeforePos`
+
+```up
+func inferColumnBeforePos(sql: str, pos: int) -> str
+```
+
+Extract the preceding SQL identifier token immediately before a byte offset (used to infer sensitive column bindings).
+
+Parameters:
+- `sql`: SQL statement text.
+- `pos`: Byte offset of a bind placeholder.
+
+Returns: Inferred identifier name, or "" if none could be determined.
+
+### `extractInsertColumns`
+
+```up
+func extractInsertColumns(sql: str) -> List<str>
+```
+
+Extract column names from an `INSERT INTO tbl (col1, col2, ...) VALUES (...)` header if present.
+
+Parameters:
+- `sql`: SQL statement text.
+
+Returns: Ordered list of column names from the INSERT column list (empty if not an INSERT with column list).
+
+### `maskSqlParams`
+
+```up
+func maskSqlParams(sql: str, params: List<SqlValue>, maskAll: bool = false, extraSensitive: List<str> = List<str>()) -> List<str>
+```
+
+Format SQL bind parameters for safe logging, redacting either all values or values bound to sensitive columns.
+
+Parameters:
+- `sql`: Parameterized SQL statement.
+- `params`: Ordered bound SqlValue parameters.
+- `maskAll`: When true, masks every non-NULL parameter value.
+- `extraSensitive`: Additional column names whose bound values must be redacted.
+
+Returns: List of display strings safe to emit into logs and slow-query hooks.
+
+### `SlowQueryEvent`
+
+```up
+class SlowQueryEvent
+```
+
+Structured event delivered to `onSlowQuery(thresholdMs, cb)` callbacks when query latency exceeds the configured threshold.
+
+Fields:
+- `sql: str`
+- `params: List<str>`
+- `dialect: str`
+- `durationUs: int`
+- `durationMs: float`
+- `thresholdMs: int`
+- `rowCount: int`
+- `traceId: str`
+- `sql: str,`
+- `params: List<str>,`
+- `dialect: str,`
+- `durationUs: int,`
+- `thresholdMs: int,`
+- `rowCount: int,`
+
+### `SlowQueryEvent.init`
+
+```up
+func SlowQueryEvent.init(sql: str, params: List<str>, dialect: str, durationUs: int, thresholdMs: int, rowCount: int, traceId: str = "") -> SlowQueryEvent
+```
+
+Create a SlowQueryEvent payload.
+
+Parameters:
+- `sql`: Executed SQL statement.
+- `params`: Safe (masked) parameter display strings.
+- `dialect`: Active dialect name.
+- `durationUs`: Measured latency in microseconds.
+- `thresholdMs`: Configured slow-query threshold in milliseconds.
+- `rowCount`: Returned or affected row count.
+- `traceId`: Optional trace correlation ID.
+
+### `SlowQueryEvent.toJson`
+
+```up
+func SlowQueryEvent.toJson() -> str
+```
+
+Serialize this SlowQueryEvent as a compact JSON line for alerting/telemetry pipelines.
+
+Returns: Compact JSON string.
+
+### `SlowQueryHook`
+
+```up
+class SlowQueryHook
+```
+
+Registered slow-query observer binding a millisecond latency threshold to a callback closure.
+
+Fields:
+- `thresholdMs: int`
+- `callback: (SlowQueryEvent) -> nil`
+
+### `SlowQueryHook.init`
+
+```up
+func SlowQueryHook.init(thresholdMs: int, callback: (SlowQueryEvent) -> nil) -> SlowQueryHook
+```
+
+Construct a SlowQueryHook.
+
+Parameters:
+- `thresholdMs`: Latency threshold in milliseconds (0 fires for every query).
+- `callback`: Observer closure invoked with SlowQueryEvent.
+
 ### `HookEvent`
 
 ```up
@@ -8491,7 +8871,7 @@ Returns: Compact JSON string.
 class QueryLogger
 ```
 
-Structured query logger and latency tracer with bounded history and slow-query detection.
+Structured query logger and latency tracer with bounded history, sensitive parameter masking, and slow-query hooks.
 
 Fields:
 - `enabled: bool`
@@ -8503,6 +8883,10 @@ Fields:
 - `slowQueries: int`
 - `failedQueries: int`
 - `currentTraceId: str`
+- `maskParams: bool`
+- `maskSensitive: bool`
+- `sensitiveFields: List<str>`
+- `slowHooks: List<SlowQueryHook>`
 - `sql: str,`
 - `params: List<SqlValue>,`
 - `dialect: str,`
@@ -8524,13 +8908,90 @@ Parameters:
 - `slowThresholdUs`: Slow-query alert threshold in microseconds (default 100000 = 100ms).
 - `echoStdout`: Print JSON log lines to stdout when true.
 
+### `QueryLogger.setMaskParams`
+
+```up
+func QueryLogger.setMaskParams(maskAll: bool) -> nil
+```
+
+Enable or disable full parameter redaction (masks every non-NULL bound parameter when true).
+
+Parameters:
+- `maskAll`: True to redact all bound parameters in logs and slow-query events.
+
+### `QueryLogger.setMaskSensitive`
+
+```up
+func QueryLogger.setMaskSensitive(enabled: bool) -> nil
+```
+
+Enable or disable automatic redaction of sensitive columns (password, token, secret, api_key, ssn, etc.).
+
+Parameters:
+- `enabled`: True to redact sensitive column bindings (default true).
+
+### `QueryLogger.addSensitiveField`
+
+```up
+func QueryLogger.addSensitiveField(fieldName: str) -> nil
+```
+
+Register an additional sensitive column or field substring whose bound values will be masked in logs.
+
+Parameters:
+- `fieldName`: Column name or substring to redact (for example "tax_id").
+
+### `QueryLogger.onSlowQuery`
+
+```up
+func QueryLogger.onSlowQuery(thresholdMs: int, cb: (SlowQueryEvent) -> nil) -> nil
+```
+
+Register a slow-query callback invoked whenever a query takes at least `thresholdMs` milliseconds.
+
+Parameters:
+- `thresholdMs`: Minimum latency in milliseconds to trigger the callback (0 fires on every query).
+- `cb`: Callback receiving SlowQueryEvent with redacted parameters.
+
+### `QueryLogger.clearSlowQueryHooks`
+
+```up
+func QueryLogger.clearSlowQueryHooks() -> nil
+```
+
+Remove all registered slow-query callbacks.
+
+### `QueryLogger.needsTiming`
+
+```up
+func QueryLogger.needsTiming() -> bool
+```
+
+Return true when either structured logging or at least one slow-query observer is active.
+
+Returns: True when query timing should be captured.
+
+### `QueryLogger.formatParams`
+
+```up
+func QueryLogger.formatParams(sql: str, params: List<SqlValue>) -> List<str>
+```
+
+Format bound parameters according to the active redaction policy.
+
+Parameters:
+- `sql`: Executed SQL statement.
+- `params`: Bound SqlValue list.
+
+Returns: List of display strings safe for logs and diagnostics.
+
 ### `QueryLogger.record`
 
 ```up
 func QueryLogger.record(sql: str, params: List<SqlValue>, dialect: str, durationUs: int, rowCount: int, ok: bool, errorMsg: str = "") -> nil
 ```
 
-Record a completed query execution.
+Record a completed query execution and dispatch any matching `onSlowQuery` callbacks.
 
 Parameters:
 - `sql`: SQL statement.
@@ -8806,6 +9267,16 @@ Evict idle connections exceeding `idleTimeoutMs` while preserving `minConns`.
 
 Returns: Number of evicted connections.
 
+### `ConnectionPool.healthCheckAll`
+
+```up
+func ConnectionPool.healthCheckAll() -> int
+```
+
+Proactively ping all idle pooled connections, closing dead ones and replenishing up to `minConns`.
+
+Returns: Number of unhealthy idle connections removed.
+
 ### `ConnectionPool.stats`
 
 ```up
@@ -9013,6 +9484,7 @@ Fields:
 - `sqlTemplates: Map<str, str>`
 - `lastPkTable: str`
 - `lastPkSql: str`
+- `queryTimeoutMs: int`
 - `table: str,`
 - `values: Map<str, SqlValue>,`
 - `conflictCols: List<str>,`
@@ -9041,7 +9513,7 @@ Construct a Database wrapping a primary DbDriver and optional configuration.
 
 Parameters:
 - `primary`: Primary read-write DbDriver.
-- `config`: Optional PoolConfig settings (stmt cache capacity, strictLazyMode).
+- `config`: Optional PoolConfig settings (stmt cache capacity, strictLazyMode, queryTimeoutMs).
 - `encryptionKey`: Optional secret key for `@encrypted` columns.
 
 ### `Database.dialect`
@@ -9095,6 +9567,121 @@ Attach a cooperative cancellation token handle (`cancel.new()` / `cancel.withTim
 
 Parameters:
 - `token`: Cancel handle (0 to clear).
+
+### `Database.setQueryTimeoutMs`
+
+```up
+func Database.setQueryTimeoutMs(ms: int) -> nil
+```
+
+Configure the default per-query execution timeout in milliseconds (0 disables timeout enforcement).
+
+Parameters:
+- `ms`: Maximum query execution time in milliseconds.
+
+### `Database.queryTimeout`
+
+```up
+func Database.queryTimeout() -> int
+```
+
+Return the active default per-query timeout in milliseconds.
+
+Returns: Default query timeout in milliseconds (0 when disabled).
+
+### `Database.onSlowQuery`
+
+```up
+func Database.onSlowQuery(thresholdMs: int, cb: (SlowQueryEvent) -> nil) -> nil
+```
+
+Register a slow-query callback fired whenever a query takes at least `thresholdMs` milliseconds.
+
+Parameters:
+- `thresholdMs`: Latency threshold in milliseconds (0 fires on every query).
+- `cb`: Callback receiving SlowQueryEvent with redacted parameters.
+
+### `Database.clearSlowQueryHooks`
+
+```up
+func Database.clearSlowQueryHooks() -> nil
+```
+
+Remove all registered slow-query callbacks.
+
+### `Database.setMaskParams`
+
+```up
+func Database.setMaskParams(maskAll: bool) -> nil
+```
+
+Enable or disable full parameter redaction in structured query logs and slow-query hooks.
+
+Parameters:
+- `maskAll`: True to mask every non-NULL bound parameter as `[REDACTED]`.
+
+### `Database.setMaskSensitiveParams`
+
+```up
+func Database.setMaskSensitiveParams(enabled: bool) -> nil
+```
+
+Enable or disable automatic sensitive-column parameter masking (password, token, secret, api_key, etc.).
+
+Parameters:
+- `enabled`: True to redact sensitive column values automatically.
+
+### `Database.addSensitiveField`
+
+```up
+func Database.addSensitiveField(colName: str) -> nil
+```
+
+Register an additional sensitive column name or substring whose bound parameters are redacted from logs.
+
+Parameters:
+- `colName`: Column name or substring to redact.
+
+### `Database.resolveTimeoutMs`
+
+```up
+func Database.resolveTimeoutMs(overrideMs: int) -> int
+```
+
+Resolve the effective timeout in milliseconds for a single query (per-query override takes precedence over Database default).
+
+Parameters:
+- `overrideMs`: Per-query timeout override (0 inherits Database default).
+
+Returns: Effective timeout in milliseconds (0 disables timeout check).
+
+### `Database.enforceQueryTimeout`
+
+```up
+func Database.enforceQueryTimeout(sql: str, elapsedUs: int, timeoutMs: int) -> nil
+```
+
+Enforce the configured query timeout against measured execution latency, throwing QueryTimeoutError with fix hint on breach.
+
+Parameters:
+- `sql`: SQL statement that executed.
+- `elapsedUs`: Measured elapsed latency in microseconds.
+- `timeoutMs`: Effective timeout threshold in milliseconds.
+
+### `Database.wrapQueryError`
+
+```up
+func Database.wrapQueryError(e: Error, sql: str, params: List<SqlValue>) -> Error
+```
+
+Enrich a raw driver Error with the executed SQL snippet, masked parameter count, and actionable fix hint.
+
+Parameters:
+- `e`: Original thrown Error.
+- `sql`: SQL statement associated with the failure.
+- `params`: Bound parameters (used only for safe count/hint context).
+
+Returns: Enriched diagnostic Error.
 
 ### `Database.queueFault`
 
@@ -9276,12 +9863,54 @@ Decrypt any `@encrypted` columns across all rows in a ResultSet.
 func Database.executeQuerySpec(spec: QuerySpec) -> ResultSet
 ```
 
-Execute a QuerySpec IR, routing reads to replicas (unless in transaction or locked), caching prepared SQL, and logging latency.
+Execute a QuerySpec IR, routing reads to replicas (unless in transaction or locked), caching prepared SQL, enforcing timeouts, and logging latency.
 
 Parameters:
 - `spec`: QuerySpec IR to execute.
 
 Returns: ResultSet.
+
+### `Database.extractExplainLines`
+
+```up
+func Database.extractExplainLines(rs: ResultSet) -> List<str>
+```
+
+Format execution plan rows returned by a SQL driver into clean human-readable plan lines.
+
+Parameters:
+- `rs`: ResultSet returned by an EXPLAIN / EXPLAIN QUERY PLAN statement.
+
+Returns: List of formatted plan step lines.
+
+### `Database.explainSpec`
+
+```up
+func Database.explainSpec(spec: QuerySpec, analyze: bool = false) -> ExplainPlan
+```
+
+Inspect the execution plan (`EXPLAIN` or `EXPLAIN ANALYZE`) for a QuerySpec on the active driver.
+
+Parameters:
+- `spec`: QuerySpec IR to explain.
+- `analyze`: When true, runs `EXPLAIN ANALYZE` (and captures real execution timing/row count).
+
+Returns: Structured ExplainPlan object.
+
+### `Database.explainRaw`
+
+```up
+func Database.explainRaw(sql: str, params: List<SqlValue> = List<SqlValue>(), analyze: bool = false) -> ExplainPlan
+```
+
+Inspect the execution plan (`EXPLAIN` or `EXPLAIN ANALYZE`) for a parameterized raw SQL query.
+
+Parameters:
+- `sql`: Raw SQL SELECT statement with dialect placeholders.
+- `params`: Ordered bound SqlValue list (validated against placeholders).
+- `analyze`: When true, runs `EXPLAIN ANALYZE` with execution timing.
+
+Returns: Structured ExplainPlan object.
 
 ### `Database.resolvePkSql`
 
@@ -9587,28 +10216,30 @@ Returns: ExecResult.
 ### `Database.rawQuery`
 
 ```up
-func Database.rawQuery(sql: str, params: List<SqlValue>) -> ResultSet
+func Database.rawQuery(sql: str, params: List<SqlValue>, timeoutMs: int = 0) -> ResultSet
 ```
 
-Execute a parameterized raw SQL SELECT escape hatch (parameter list is mandatory for SQL injection safety).
+Execute a parameterized raw SQL SELECT escape hatch (validates parameter binding count and enforces timeout).
 
 Parameters:
 - `sql`: Raw SQL query with dialect placeholders.
 - `params`: Ordered bound SqlValue list.
+- `timeoutMs`: Optional per-query timeout override in milliseconds (0 inherits Database default).
 
 Returns: ResultSet.
 
 ### `Database.rawExec`
 
 ```up
-func Database.rawExec(sql: str, params: List<SqlValue>) -> ExecResult
+func Database.rawExec(sql: str, params: List<SqlValue>, timeoutMs: int = 0) -> ExecResult
 ```
 
-Execute a parameterized raw SQL DML/DDL escape hatch (parameter list is mandatory).
+Execute a parameterized raw SQL DML/DDL escape hatch (validates parameter binding count and enforces timeout).
 
 Parameters:
 - `sql`: Raw SQL statement with dialect placeholders.
 - `params`: Ordered bound SqlValue list.
+- `timeoutMs`: Optional per-query timeout override in milliseconds (0 inherits Database default).
 
 Returns: ExecResult.
 
@@ -10107,6 +10738,14 @@ func DbQuery.withTrashed() -> DbQuery
 
 Include soft-deleted rows.
 
+### `DbQuery.timeout`
+
+```up
+func DbQuery.timeout(ms: int) -> DbQuery
+```
+
+Set a per-query timeout in milliseconds (0 inherits Database default).
+
 ### `DbQuery.toSql`
 
 ```up
@@ -10116,6 +10755,26 @@ func DbQuery.toSql() -> CompiledSql
 Compile this query to SQL + bound parameters without executing.
 
 Returns: CompiledSql for the active Database dialect.
+
+### `DbQuery.explain`
+
+```up
+func DbQuery.explain() -> ExplainPlan
+```
+
+Inspect the database execution plan (`EXPLAIN` / `EXPLAIN QUERY PLAN`) for this query without mutating data.
+
+Returns: Structured ExplainPlan containing scan/index detection and planner lines.
+
+### `DbQuery.explainAnalyze`
+
+```up
+func DbQuery.explainAnalyze() -> ExplainPlan
+```
+
+Execute `EXPLAIN ANALYZE` (capturing live execution timing and row count) for this query.
+
+Returns: Structured ExplainPlan with actual execution timing.
 
 ### `DbQuery.all`
 
@@ -11505,6 +12164,62 @@ Return true when all registered migrations are applied and zero checksum drift e
 
 Returns: True when database schema is completely up to date and verified.
 
+### `detectDestructiveSql`
+
+```up
+func detectDestructiveSql(sql: str) -> str
+```
+
+Inspect a raw DDL SQL statement and return a destructive-change warning if it drops tables/columns, truncates data, or alters column types.
+
+Parameters:
+- `sql`: Raw DDL statement to inspect.
+
+Returns: Non-empty Expand-Contract warning string when destructive, or "" when safe.
+
+### `DryRunPreview`
+
+```up
+class DryRunPreview
+```
+
+Non-mutating `--dry-run` migration SQL preview reporting pending versions, SQL statements, and destructive change warnings.
+
+Fields:
+- `pendingVersions: List<str>`
+- `statements: List<str>`
+- `destructiveStatements: List<str>`
+- `warnings: List<str>`
+- `hasDestructive: bool`
+- `pendingVersions: List<str>,`
+- `statements: List<str>,`
+- `destructiveStatements: List<str>,`
+- `warnings: List<str>`
+
+### `DryRunPreview.init`
+
+```up
+func DryRunPreview.init(pendingVersions: List<str>, statements: List<str>, destructiveStatements: List<str>, warnings: List<str>) -> DryRunPreview
+```
+
+Create a DryRunPreview summary.
+
+Parameters:
+- `pendingVersions`: Ordered pending migration version strings.
+- `statements`: All pending UP SQL statements that would execute.
+- `destructiveStatements`: Subset of SQL statements flagged as destructive.
+- `warnings`: Human-readable destructive pre-warnings and Expand-Contract guidance.
+
+### `DryRunPreview.format`
+
+```up
+func DryRunPreview.format() -> str
+```
+
+Format the `--dry-run` preview into readable SQL output with destructive annotations.
+
+Returns: Formatted multi-line dry-run preview text.
+
 ### `migrationHistoryTableMeta`
 
 ```up
@@ -11704,6 +12419,30 @@ func Migrator.plan() -> List<str>
 Preview all SQL statements that `migrateUp()` would execute without mutating the database.
 
 Returns: Flat list of pending UP SQL statements.
+
+### `Migrator.dryRun`
+
+```up
+func Migrator.dryRun() -> DryRunPreview
+```
+
+Build a complete `--dry-run` SQL preview with destructive-change detection and Expand-Contract warnings without mutating the database.
+
+Returns: DryRunPreview containing pending versions, statements, and warnings.
+
+### `Migrator.migrateUpSafe`
+
+```up
+func Migrator.migrateUpSafe(allowDestructive: bool = false, dryRun: bool = false) -> DryRunPreview
+```
+
+Safely preview or apply pending migrations, blocking destructive SQL unless `allowDestructive` is true or `dryRun` is requested.
+
+Parameters:
+- `allowDestructive`: Permit destructive SQL operations when true (default false).
+- `dryRun`: When true, return the SQL preview without executing any statements.
+
+Returns: DryRunPreview describing the pending migration plan.
 
 ### `Migrator.execStatement`
 

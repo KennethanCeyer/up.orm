@@ -308,9 +308,14 @@ class ConnectionPool {
     ##
     ## @return Number of evicted connections.
     func evictIdle() -> int {
+        if this.closed { return 0 }
         now = time.nowMs()
         evicted = List<PooledConn>()
         lock.lock(this.mu)
+        if this.closed {
+            lock.unlock(this.mu)
+            return 0
+        }
         kept = List<PooledConn>()
         for i in range(len(this.idle)) {
             pc = this.idle[i]
@@ -328,6 +333,55 @@ class ConnectionPool {
             try { evicted[i].driver.close() } catch e { _ = 0 }
         }
         return len(evicted)
+    }
+
+    ## Proactively ping all idle pooled connections, closing dead ones and replenishing up to `minConns`.
+    ##
+    ## @return Number of unhealthy idle connections removed.
+    func healthCheckAll() -> int {
+        if this.closed { return 0 }
+        dead = List<PooledConn>()
+        needRefill = 0
+        lock.lock(this.mu)
+        if this.closed {
+            lock.unlock(this.mu)
+            return 0
+        }
+        healthy = List<PooledConn>()
+        for i in range(len(this.idle)) {
+            pc = this.idle[i]
+            ok = pc.driver.isOpen() && pc.driver.ping()
+            if ok {
+                healthy.push(pc)
+            } else {
+                dead.push(pc)
+                this.healthFailures += 1
+            }
+        }
+        this.idle = healthy
+        totalAlive = len(this.idle) + this.activeCount
+        if totalAlive < this.config.minConns {
+            needRefill = this.config.minConns - totalAlive
+        }
+        lock.unlock(this.mu)
+
+        for i in range(len(dead)) {
+            try { dead[i].driver.close() } catch e { _ = 0 }
+        }
+        for _ in range(needRefill) {
+            f = this.factory
+            drv = f()
+            lock.lock(this.mu)
+            if this.closed {
+                lock.unlock(this.mu)
+                try { drv.close() } catch e { _ = 0 }
+                break
+            }
+            this.totalCreated += 1
+            this.idle.push(PooledConn(this.totalCreated, drv))
+            lock.unlock(this.mu)
+        }
+        return len(dead)
     }
 
     ## Return a consistent snapshot of pool statistics.
