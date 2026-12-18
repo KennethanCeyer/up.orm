@@ -201,10 +201,14 @@ func main() {
 	}
 
 	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{
-		Logger:      logger.Default.LogMode(logger.Silent),
-		PrepareStmt: true,
+		Logger:                 logger.Default.LogMode(logger.Silent),
+		PrepareStmt:            true,
+		SkipDefaultTransaction: true,
 	})
 	must(err)
+	sqlDB, err := db.DB()
+	must(err)
+	sqlDB.SetMaxOpenConns(1)
 
 	if mode == "cold" {
 		var one int64
@@ -257,7 +261,17 @@ func main() {
 		}
 	}
 	must(db.Transaction(func(tx *gorm.DB) error {
-		return tx.CreateInBatches(&seedUsers, 150).Error
+		for i := 0; i < len(seedUsers); i += 150 {
+			end := i + 150
+			if end > len(seedUsers) {
+				end = len(seedUsers)
+			}
+			batch := seedUsers[i:end]
+			if err := tx.Create(&batch).Error; err != nil {
+				return err
+			}
+		}
+		return nil
 	}))
 
 	seedEo := make([]EagerOrder, 20000)
@@ -271,7 +285,17 @@ func main() {
 		}
 	}
 	must(db.Transaction(func(tx *gorm.DB) error {
-		return tx.CreateInBatches(&seedEo, 200).Error
+		for i := 0; i < len(seedEo); i += 200 {
+			end := i + 200
+			if end > len(seedEo) {
+				end = len(seedEo)
+			}
+			batch := seedEo[i:end]
+			if err := tx.Create(&batch).Error; err != nil {
+				return err
+			}
+		}
+		return nil
 	}))
 
 	// --- Workload 1: PK Point Lookup (100,000 ops) ---
@@ -298,7 +322,17 @@ func main() {
 	}
 	t2 := time.Now()
 	must(db.Transaction(func(tx *gorm.DB) error {
-		return tx.CreateInBatches(&orderRows, 150).Error
+		for i := 0; i < len(orderRows); i += 150 {
+			end := i + 150
+			if end > len(orderRows) {
+				end = len(orderRows)
+			}
+			batch := orderRows[i:end]
+			if err := tx.Create(&batch).Error; err != nil {
+				return err
+			}
+		}
+		return nil
 	}))
 	w2Ms := float64(time.Since(t2).Nanoseconds()) / 1e6
 	var w2Row struct {
@@ -321,7 +355,17 @@ func main() {
 		}
 	}
 	must(db.Transaction(func(tx *gorm.DB) error {
-		return tx.CreateInBatches(&payRows, 200).Error
+		for i := 0; i < len(payRows); i += 200 {
+			end := i + 200
+			if end > len(payRows) {
+				end = len(payRows)
+			}
+			batch := payRows[i:end]
+			if err := tx.Create(&batch).Error; err != nil {
+				return err
+			}
+		}
+		return nil
 	}))
 
 	// --- Workload 3: 3-Way JOIN + GROUP BY + HAVING + Aggregation (20 iterations) ---

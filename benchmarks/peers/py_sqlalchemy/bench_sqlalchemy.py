@@ -11,6 +11,7 @@ from sqlalchemy import (
     MetaData,
     String,
     Table,
+    bindparam,
     create_engine,
     desc,
     func,
@@ -190,13 +191,13 @@ def main():
         s.commit()
 
     # --- Workload 1: PK Point Lookup (100,000 ops) ---
-    stmt_pk = select(User).where(User.id == text(":uid")).limit(1)
+    stmt_pk = select(User).where(User.id == bindparam("uid")).limit(1)
     t1 = time.perf_counter()
     w1_checksum = 0
     with Session(engine, autoflush=False) as s:
         for i in range(100000):
             uid = ((i * 48271 + 17) % 2000) + 1
-            u = s.scalars(stmt_pk.params(uid=uid), execution_options={"populate_existing": True}).one()
+            u = s.scalars(stmt_pk, {"uid": uid}, execution_options={"populate_existing": True}).one()
             w1_checksum += u.id + u.active * 7 + len(u.name) + u.version
     w1_ms = (time.perf_counter() - t1) * 1000.0
 
