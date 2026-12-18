@@ -202,13 +202,14 @@ func main() {
 
 	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{
 		Logger:                 logger.Default.LogMode(logger.Silent),
-		PrepareStmt:            true,
+		PrepareStmt:            false,
 		SkipDefaultTransaction: true,
 	})
 	must(err)
 	sqlDB, err := db.DB()
 	must(err)
 	sqlDB.SetMaxOpenConns(1)
+	readDB := db.Session(&gorm.Session{PrepareStmt: true})
 
 	if mode == "cold" {
 		var one int64
@@ -304,7 +305,7 @@ func main() {
 	for i := int64(0); i < 100000; i++ {
 		uid := ((i*48271 + 17) % 2000) + 1
 		var u User
-		must(db.First(&u, uid).Error)
+		must(readDB.First(&u, uid).Error)
 		w1Checksum += u.ID + u.Active*7 + int64(len(u.Name)) + u.Version
 	}
 	w1Ms := float64(time.Since(t1).Nanoseconds()) / 1e6
@@ -373,7 +374,7 @@ func main() {
 	var w3Checksum int64
 	for iter := 0; iter < 20; iter++ {
 		var rows []RegionAgg
-		must(db.Table("users u").
+		must(readDB.Table("users u").
 			Select("u.region AS region, COUNT(o.id) AS order_cnt, SUM(o.amount_cents) AS gross_cents, COALESCE(SUM(p.settled_cents), 0) AS settled_cents").
 			Joins("INNER JOIN orders o ON u.id = o.user_id").
 			Joins("LEFT JOIN payments p ON o.id = p.order_id").
@@ -393,7 +394,7 @@ func main() {
 	// --- Workload 4: 1:N Eager Loading Relation Graph (2,000 Users + 20,000 Orders, 0 N+1) ---
 	t4 := time.Now()
 	var loadedUsers []User
-	must(db.Preload("Orders").Order("id ASC").Find(&loadedUsers).Error)
+	must(readDB.Preload("Orders").Order("id ASC").Find(&loadedUsers).Error)
 	var w4Checksum int64
 	for _, u := range loadedUsers {
 		w4Checksum += u.ID + int64(len(u.Orders))*13
