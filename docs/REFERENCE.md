@@ -9174,7 +9174,7 @@ Parameters:
 func Database.syncSchema() -> nil
 ```
 
-Materialize all registered tables in the database (`CREATE TABLE IF NOT EXISTS`).
+Materialize all registered tables in the database (`CREATE TABLE IF NOT EXISTS`) in foreign-key dependency order.
 
 ### `Database.dropTable`
 

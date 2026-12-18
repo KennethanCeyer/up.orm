@@ -259,11 +259,41 @@ class Database {
         }
     }
 
-    ## Materialize all registered tables in the database (`CREATE TABLE IF NOT EXISTS`).
+    ## Materialize all registered tables in the database (`CREATE TABLE IF NOT EXISTS`) in foreign-key dependency order.
     func syncSchema() {
         allT = this.schema.allTables()
-        for i in range(len(allT)) {
-            this.createTable(allT[i], true)
+        created = Map<str, bool>()
+        remaining = List<TableMeta>()
+        for i in range(len(allT)) { remaining.push(allT[i]) }
+        while len(remaining) > 0 {
+            nextRem = List<TableMeta>()
+            progressed = false
+            for i in range(len(remaining)) {
+                t = remaining[i]
+                depsReady = true
+                for j in range(len(t.foreignKeys)) {
+                    refT = t.foreignKeys[j].refTable
+                    if refT != t.tableName && this.schema.has(refT) && !created.has(refT) {
+                        depsReady = false
+                        break
+                    }
+                }
+                if depsReady {
+                    this.createTable(t, true)
+                    created[t.tableName] = true
+                    progressed = true
+                } else {
+                    nextRem.push(t)
+                }
+            }
+            if !progressed {
+                for i in range(len(nextRem)) {
+                    this.createTable(nextRem[i], true)
+                    created[nextRem[i].tableName] = true
+                }
+                break
+            }
+            remaining = nextRem
         }
     }
 

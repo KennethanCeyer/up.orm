@@ -212,7 +212,7 @@ async function launchChrome(chromeBin) {
     close: () => {
       cdp.close();
       try { proc.kill("SIGKILL"); } catch {}
-      fs.rmSync(userDataDir, { recursive: true, force: true });
+      try { fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
     }
   };
 }
