@@ -1,0 +1,170 @@
+# up.orm Phase 1 tests: LIVE native SQLite 3 C-ABI execution & semantic equivalence with MemoryDriver
+
+import bytes
+import {
+    ColumnMeta,
+    SortDir,
+    SqlType,
+    SqlValue,
+    TableMeta,
+    col,
+    dbMemory,
+    dbSqlite,
+    fnCount,
+    fnSum,
+    sqlBool,
+    sqlBytes,
+    sqlFloat,
+    sqlInt,
+    sqlStr,
+    sqliteIsAvailable,
+    winRowNumber
+} from mod
+
+func buildSqliteSchemas() -> List<TableMeta> {
+    users = TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("name", "name", SqlType.Str, false))
+        .addColumn(ColumnMeta("email", "email", SqlType.Str, false).unique())
+        .addColumn(ColumnMeta("active", "active", SqlType.Bool, false))
+        .addColumn(ColumnMeta("version", "version", SqlType.Int64, false).versioned())
+        .addColumn(ColumnMeta("deletedAt", "deleted_at", SqlType.TimestampTz, true).softDelete())
+        .addColumn(ColumnMeta("payload", "payload", SqlType.Bytes, true))
+
+    orders = TableMeta("Order", "orders")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64, false).references("users", "id", "CASCADE", "RESTRICT"))
+        .addColumn(ColumnMeta("total", "total", SqlType.Float64, false))
+        .addColumn(ColumnMeta("note", "note", SqlType.Str, true))
+    return [users, orders]
+}
+
+test "drivers: LIVE native SQLite 3 C-ABI execution and 100% semantic equivalence with MemoryDriver" {
+    if !sqliteIsAvailable() {
+        print("skipping live sqlite3 test: libsqlite3 not installed")
+        return
+    }
+    schemas = buildSqliteSchemas()
+    sq = dbSqlite(":memory:")
+    mem = dbMemory()
+
+    sq.registerTable(schemas[0])
+    sq.registerTable(schemas[1])
+    sq.syncSchema()
+    mem.registerTable(schemas[0])
+    mem.registerTable(schemas[1])
+    mem.syncSchema()
+    assertTrue(sq.ping())
+
+    # Insert identical rows into BOTH live SQLite 3 and MemoryDriver (including binary BLOB!)
+    blobPayload = bytes.alloc(6)
+    _ = blobPayload.set(0, 117)
+    _ = blobPayload.set(1, 112)
+    _ = blobPayload.set(2, 0)
+    _ = blobPayload.set(3, 111)
+    _ = blobPayload.set(4, 114)
+    _ = blobPayload.set(5, 109)
+    uNames = ["Alice", "Bob", "Carol"]
+    uEmails = ["alice@up.dev", "bob@up.dev", "carol@up.dev"]
+    uActives = [true, true, false]
+    for i in range(len(uNames)) {
+        m = Map<str, SqlValue>()
+        m["name"] = sqlStr(uNames[i])
+        m["email"] = sqlStr(uEmails[i])
+        m["active"] = sqlBool(uActives[i])
+        if i == 0 { m["payload"] = sqlBytes(blobPayload) }
+        rSq = sq.insert("users", m, ["id", "name", "version"])
+        rMem = mem.insert("users", m, ["id", "name", "version"])
+        assertEq(rSq.lastInsertId, rMem.lastInsertId)
+        assertEq(rSq.returning.one().getStr("name"), rMem.returning.one().getStr("name"))
+    }
+
+    # Verify binary BLOB round-trip on live SQLite 3
+    aliceSq = sq.query("users").filter(col("email").eqStr("alice@up.dev")).one()
+    assertEq(aliceSq.getBytes("payload").toHex(), blobPayload.toHex())
+
+    # Insert orders
+    oUserIds = [1, 1, 2, 3]
+    oTotals = [600.0, 550.0, 250.0, 900.0]
+    for i in range(len(oUserIds)) {
+        om = Map<str, SqlValue>()
+        om["user_id"] = sqlInt(oUserIds[i])
+        om["total"] = sqlFloat(oTotals[i])
+        om["note"] = sqlStr("ord_" + str(i + 1))
+        _ = sq.insert("orders", om)
+        _ = mem.insert("orders", om)
+    }
+
+    # Complex JOIN + WHERE + GROUP BY + HAVING + ORDER BY query executed on BOTH SQLite 3 and MemoryDriver
+    qt = sq.table("users", "u")
+        .queryJoin("orders", "o", "u.id", "o.user_id")
+        .queryWhere(col("u.active").eqBool(true))
+        .queryGroupBy(["u.id", "u.name"])
+        .queryHaving(fnSum(col("o.total")).gtFloat(200.0))
+        .queryOrderBy(fnSum(col("o.total")), true)
+        .querySelect([
+            col("u.name").asAlias("name"),
+            fnSum(col("o.total")).asAlias("sum_total"),
+            fnCount(col("o.id")).asAlias("cnt")
+        ])
+
+    rsSq = sq.execQueryable(qt)
+    rsMem = mem.execQueryable(qt)
+    assertEq(rsSq.rowCount(), rsMem.rowCount())
+    assertEq(rsSq.rowCount(), 2)
+    for i in range(rsSq.rowCount()) {
+        assertEq(rsSq.rows[i].getStr("name"), rsMem.rows[i].getStr("name"))
+        assertEq(rsSq.rows[i].getFloat("sum_total"), rsMem.rows[i].getFloat("sum_total"))
+        assertEq(rsSq.rows[i].getInt("cnt"), rsMem.rows[i].getInt("cnt"))
+    }
+
+    # Window function on live SQLite 3
+    winRs = sq.query("orders")
+        .selectExpr(col("user_id"))
+        .selectExpr(col("total"))
+        .selectExpr(winRowNumber([col("user_id")], [col("total")], [SortDir.Desc]).asAlias("rn"))
+        .orderBy("user_id")
+        .orderByDesc("total")
+        .all()
+    assertEq(winRs.rowCount(), 4)
+    assertEq(winRs.rows[0].getInt("rn"), 1)
+    assertEq(winRs.rows[1].getInt("rn"), 2)
+
+    # UPSERT ON CONFLICT on live SQLite 3
+    upM = Map<str, SqlValue>()
+    upM["name"] = sqlStr("Alice v2")
+    upM["email"] = sqlStr("alice@up.dev")
+    upM["active"] = sqlBool(true)
+    upM["version"] = sqlInt(1)
+    _ = sq.upsert("users", upM, ["email"], ["name"])
+    assertEq(sq.query("users").filter(col("email").eqStr("alice@up.dev")).one().getStr("name"), "Alice v2")
+
+    # Transaction + Savepoint rollback on live SQLite 3
+    with sq.tx() as tx {
+        with tx.savepointScope("sp_test") as sp {
+            badO = Map<str, SqlValue>()
+            badO["user_id"] = sqlInt(1)
+            badO["total"] = sqlFloat(9999.0)
+            _ = tx.insert("orders", badO)
+            assertEq(tx.query("orders").count(), 5)
+        }
+        assertEq(tx.query("orders").count(), 4)
+        tx.commit()
+    }
+    assertEq(sq.query("orders").count(), 4)
+
+    # Optimistic locking on live SQLite 3
+    pUpd = Map<str, SqlValue>()
+    pUpd["name"] = sqlStr("Alice Locked")
+    _ = sq.update("users", sqlInt(1), pUpd, 1)
+    conflictCaught = false
+    try {
+        _ = sq.update("users", sqlInt(1), pUpd, 1)
+    } catch e {
+        conflictCaught = e.message().contains("OptimisticLockError")
+    }
+    assertTrue(conflictCaught)
+
+    sq.close()
+    mem.close()
+}

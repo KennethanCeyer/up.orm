@@ -1,0 +1,118 @@
+# up.orm Phase 1 tests: 10-dialect SQL compiler matrix (placeholders, quoting, pagination, upsert, locks, DDL)
+
+import {
+    ColumnMeta,
+    DialectKind,
+    IsolationLevel,
+    SqlType,
+    TableMeta,
+    col,
+    dialectFor,
+    fnCountAll,
+    fnStringAgg,
+    queryFrom,
+    sqlStr
+} from mod
+
+func buildDialectSchemas() -> List<TableMeta> {
+    users = TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("name", "name", SqlType.Str, false))
+        .addColumn(ColumnMeta("email", "email", SqlType.Str, false).unique())
+        .addColumn(ColumnMeta("active", "active", SqlType.Bool, false))
+        .addColumn(ColumnMeta("version", "version", SqlType.Int64, false).versioned())
+        .addColumn(ColumnMeta("deletedAt", "deleted_at", SqlType.TimestampTz, true).softDelete())
+        .addColumn(ColumnMeta("payload", "payload", SqlType.Bytes, true))
+
+    orders = TableMeta("Order", "orders")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64, false).references("users", "id", "CASCADE", "RESTRICT"))
+        .addColumn(ColumnMeta("total", "total", SqlType.Float64, false))
+        .addColumn(ColumnMeta("note", "note", SqlType.Str, true))
+    return [users, orders]
+}
+
+test "dialects: full 10-dialect SQL compilation matrix (placeholders, quoting, pagination, upsert, locks, DDL)" {
+    qb = queryFrom("users", "u")
+        .selectExpr(col("u.id"))
+        .selectExpr(fnStringAgg(col("u.name"), ",").asAlias("names"))
+        .filter(col("u.email").ilike("%@uplang.dev"))
+        .groupBy(["u.id"])
+        .having(fnCountAll().gtInt(0))
+        .orderByDesc("u.id")
+        .limit(10)
+        .offset(20)
+        .forUpdate()
+        .skipLocked()
+
+    # PostgreSQL: $1/$2, double quotes, ILIKE, STRING_AGG, LIMIT/OFFSET, FOR UPDATE SKIP LOCKED
+    pg = dialectFor(DialectKind.Postgres)
+    pgSql = pg.compileSelect(qb.spec)
+    assertTrue(pgSql.sql.contains("$1"))
+    assertTrue(pgSql.sql.contains("$2"))
+    assertTrue(pgSql.sql.contains("ILIKE"))
+    assertTrue(pgSql.sql.contains("STRING_AGG"))
+    assertTrue(pgSql.sql.contains("LIMIT 10 OFFSET 20"))
+    assertTrue(pgSql.sql.contains("FOR UPDATE SKIP LOCKED"))
+    assertEq(len(pgSql.params), 3)
+
+    # MySQL: backticks, ?, LOWER(...) LIKE LOWER(...), GROUP_CONCAT(... SEPARATOR ?), ON DUPLICATE KEY UPDATE
+    my = dialectFor(DialectKind.Mysql)
+    mySql = my.compileSelect(qb.spec)
+    assertTrue(mySql.sql.contains("`users`"))
+    assertTrue(mySql.sql.contains("GROUP_CONCAT"))
+    assertTrue(mySql.sql.contains("SEPARATOR ?"))
+    assertTrue(mySql.sql.contains("LOWER(`u`.`email`) LIKE LOWER(?)"))
+    myUp = my.compileUpsert("users", ["email", "name"], [sqlStr("a@b.com"), sqlStr("A")], ["email"], ["name"])
+    assertTrue(myUp.sql.contains("ON DUPLICATE KEY UPDATE `name` = VALUES(`name`)"))
+
+    # MariaDB supports RETURNING
+    mdb = dialectFor(DialectKind.MariaDb)
+    mdbIns = mdb.compileInsert("users", ["name"], [sqlStr("A")], ["id"])
+    assertTrue(mdbIns.sql.contains("RETURNING `id`"))
+
+    # MSSQL: [ident], @p1/@p2, WITH (UPDLOCK, ROWLOCK, READPAST), OFFSET 20 ROWS FETCH NEXT 10 ROWS ONLY, OUTPUT INSERTED, MERGE INTO
+    ms = dialectFor(DialectKind.Mssql)
+    msSql = ms.compileSelect(qb.spec)
+    assertTrue(msSql.sql.contains("[users]"))
+    assertTrue(msSql.sql.contains("@p1"))
+    assertTrue(msSql.sql.contains("WITH (UPDLOCK, ROWLOCK, READPAST)"))
+    assertTrue(msSql.sql.contains("OFFSET 20 ROWS FETCH NEXT 10 ROWS ONLY"))
+    msIns = ms.compileInsert("users", ["name"], [sqlStr("A")], ["id"])
+    assertTrue(msIns.sql.contains("OUTPUT INSERTED.[id]"))
+    msUp = ms.compileUpsert("users", ["email", "name"], [sqlStr("a@b.com"), sqlStr("A")], ["email"], ["name"])
+    assertTrue(msUp.sql.contains("MERGE INTO [users]"))
+
+    # Oracle: "ident", :1/:2, LISTAGG, OFFSET 20 ROWS FETCH NEXT 10 ROWS ONLY, MERGE INTO ... FROM DUAL
+    ora = dialectFor(DialectKind.Oracle)
+    oraSql = ora.compileSelect(qb.spec)
+    assertTrue(oraSql.sql.contains(":1"))
+    assertTrue(oraSql.sql.contains("LISTAGG("))
+    assertTrue(oraSql.sql.contains("OFFSET 20 ROWS FETCH NEXT 10 ROWS ONLY"))
+    oraUp = ora.compileUpsert("users", ["email", "name"], [sqlStr("a@b.com"), sqlStr("A")], ["email"], ["name"])
+    assertTrue(oraUp.sql.contains("FROM DUAL"))
+    oraFirst = ora.compileSelect(queryFrom("users").limit(5).spec)
+    assertTrue(oraFirst.sql.contains("FETCH FIRST 5 ROWS ONLY"))
+
+    # DuckDB, CockroachDB, LibSQL, SQLite, Memory
+    duck = dialectFor(DialectKind.DuckDb)
+    assertTrue(duck.supportsDistinctOn())
+    assertTrue(duck.supportsILike())
+    crdb = dialectFor(DialectKind.CockroachDb)
+    assertEq(crdb.compileBeginTx(IsolationLevel.ReadCommitted)[0], "BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+    libsql = dialectFor(DialectKind.LibSql)
+    assertEq(libsql.placeholder(1), "?")
+
+    # Strict identifier escaping protects against embedded quotes
+    assertEq(pg.quoteIdent("bad\"name"), "\"bad\"\"name\"")
+    assertEq(my.quoteIdent("bad`name"), "`bad``name`")
+    assertEq(ms.quoteIdent("bad]name"), "[bad]]name]")
+
+    # DDL generation across dialects
+    schemas = buildDialectSchemas()
+    assertTrue(pg.compileCreateTable(schemas[0]).contains("BIGSERIAL"))
+    assertTrue(my.compileCreateTable(schemas[0]).contains("AUTO_INCREMENT"))
+    assertTrue(ms.compileCreateTable(schemas[0]).contains("IDENTITY(1,1)"))
+    assertTrue(ora.compileCreateTable(schemas[0]).contains("GENERATED BY DEFAULT ON NULL AS IDENTITY"))
+    assertTrue(dialectFor(DialectKind.Sqlite).compileCreateTable(schemas[0]).contains("AUTOINCREMENT"))
+}

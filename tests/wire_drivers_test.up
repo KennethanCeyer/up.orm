@@ -1,0 +1,206 @@
+# up.orm Phase 1 tests: Wire protocol codecs (Postgres v3, MySQL 8, SCRAM-SHA-256, TDS 7.4, Oracle EZConnect) & LIVE TCP round-trips
+
+import bytes
+import crypto
+import net
+import tcp
+import {
+    SqlValue,
+    mssqlBuildOdbcConnStr,
+    mysqlCachingSha2Scramble,
+    mysqlFramePacket,
+    mysqlNativePasswordScramble,
+    MysqlDriver,
+    oracleBuildEzConnect,
+    parseDsn,
+    pgEncodeCopyData,
+    pgEncodeCopyDone,
+    pgEncodeExtendedQuery,
+    pgEncodeSslRequest,
+    pgEncodeStartup,
+    pgParseCommandTag,
+    pgScramClientFinal,
+    PostgresDriver,
+    sqlInt,
+    tdsEncodeSqlBatch
+} from mod
+
+## Helper: build a framed PostgreSQL backend message for mock wire server testing.
+func mockPgFrame(msgType: int, body: List<int>) -> str {
+    n = len(body) + 4
+    out = bytes.alloc(5 + len(body))
+    _ = out.set(0, msgType)
+    _ = out.set(1, (n >> 24) & 255)
+    _ = out.set(2, (n >> 16) & 255)
+    _ = out.set(3, (n >> 8) & 255)
+    _ = out.set(4, n & 255)
+    for i in range(len(body)) {
+        _ = out.set(5 + i, body[i] & 255)
+    }
+    return out.toStr()
+}
+
+## Minimal in-process mock PostgreSQL v3 server running on an `upflow` fiber to test PostgresDriver over real TCP.
+func runMockPostgresServer(lfd: int) -> int {
+    cfd = net.accept(lfd)
+    if cfd < 0 { return 0 }
+    # 1. Read StartupMessage
+    _ = net.readFd(cfd, 1024)
+    # Send AuthenticationOk ('R', 0) + BackendKeyData ('K') + ReadyForQuery ('Z', 'I')
+    authOk = mockPgFrame(82, [0, 0, 0, 0])
+    bkData = mockPgFrame(75, [0, 0, 0, 7, 0, 0, 0, 99])
+    ready = mockPgFrame(90, [73])
+    _ = net.writeAllFd(cfd, authOk + bkData + ready)
+
+    # 2. Read Simple Query ('Q') for SELECT 42
+    _ = net.readFd(cfd, 1024)
+    # RowDescription ('T'): 1 col "val", OID=23 (int4)
+    rd = [0, 1, 118, 97, 108, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 23, 0, 4, 255, 255, 255, 255, 0, 0]
+    # DataRow ('D'): 1 col, len=2, "42"
+    dr = [0, 1, 0, 0, 0, 2, 52, 50]
+    # CommandComplete ('C'): "SELECT 1\0"
+    cc = [83, 69, 76, 69, 67, 84, 32, 49, 0]
+    # NotificationResponse ('A'): pid=7, channel="events\0", payload="ok\0"
+    ntf = [0, 0, 0, 7, 101, 118, 101, 110, 116, 115, 0, 111, 107, 0]
+    _ = net.writeAllFd(cfd, mockPgFrame(84, rd) + mockPgFrame(68, dr) + mockPgFrame(65, ntf) + mockPgFrame(67, cc) + ready)
+
+    # 3. Read Terminate ('X')
+    _ = net.readFd(cfd, 64)
+    _ = net.closeFd(cfd)
+    return 1
+}
+
+## Minimal in-process mock MySQL 8 server running on an `upflow` fiber to test MysqlDriver over real TCP.
+func runMockMysqlServer(lfd: int) -> int {
+    cfd = net.accept(lfd)
+    if cfd < 0 { return 0 }
+    # 1. Send Initial Handshake v10
+    hs = List<int>()
+    hs.push(10)
+    ver = "8.0.36-upmock"
+    for i in range(len(ver)) { hs.push(ver.byteAt(i)) }
+    hs.push(0)
+    # conn id (4)
+    hs.push(1)
+    hs.push(0)
+    hs.push(0)
+    hs.push(0)
+    # salt1 (8) + filler (1)
+    for i in range(8) { hs.push(65 + i) }
+    hs.push(0)
+    # capLo (2) + charset (1) + status (2) + capHi (2) + authLen (1) + reserved (10)
+    hs.push(255)
+    hs.push(247)
+    hs.push(45)
+    hs.push(2)
+    hs.push(0)
+    hs.push(255)
+    hs.push(129)
+    hs.push(21)
+    for i in range(10) { hs.push(0) }
+    # salt2 (12) + NUL
+    for i in range(12) { hs.push(73 + i) }
+    hs.push(0)
+    plug = "caching_sha2_password"
+    for i in range(len(plug)) { hs.push(plug.byteAt(i)) }
+    hs.push(0)
+    hsBuf = bytes.alloc(len(hs))
+    for i in range(len(hs)) { _ = hsBuf.set(i, hs[i]) }
+    _ = net.writeAllFd(cfd, mysqlFramePacket(0, hsBuf).toStr())
+
+    # 2. Read HandshakeResponse41 and reply OK
+    _ = net.readFd(cfd, 1024)
+    okBody = bytes.alloc(7)
+    _ = okBody.set(0, 0)
+    _ = net.writeAllFd(cfd, mysqlFramePacket(2, okBody).toStr())
+
+    # 3. Read COM_PING and reply OK
+    _ = net.readFd(cfd, 64)
+    _ = net.writeAllFd(cfd, mysqlFramePacket(1, okBody).toStr())
+
+    # 4. Read COM_QUERY ("INSERT ...") and reply OK (affected=1, lastInsertId=9)
+    _ = net.readFd(cfd, 512)
+    okIns = bytes.alloc(7)
+    _ = okIns.set(0, 0)
+    _ = okIns.set(1, 1)
+    _ = okIns.set(2, 9)
+    _ = net.writeAllFd(cfd, mysqlFramePacket(1, okIns).toStr())
+
+    # 5. Read COM_QUIT
+    _ = net.readFd(cfd, 64)
+    _ = net.closeFd(cfd)
+    return 1
+}
+
+test "wire: DSN parser, Postgres v3 / MySQL 8 / SCRAM-SHA-256 / TDS 7.4 / Oracle EZConnect encoders" {
+    dsn = parseDsn("postgres://admin:secret@127.0.0.1:5432/appdb?sslmode=disable", 5432)
+    assertEq(dsn.scheme, "postgres")
+    assertEq(dsn.user, "admin")
+    assertEq(dsn.password, "secret")
+    assertEq(dsn.host, "127.0.0.1")
+    assertEq(dsn.port, 5432)
+    assertEq(dsn.database, "appdb")
+    assertEq(dsn.option("sslmode"), "disable")
+
+    assertTrue(pgEncodeStartup("u", "db").len() > 20)
+    assertEq(pgEncodeSslRequest().len(), 8)
+    assertTrue(pgEncodeExtendedQuery("", "SELECT $1", [sqlInt(7)]).len() > 30)
+    assertTrue(pgEncodeCopyData("1\talice\n").len() > 5)
+    assertEq(pgEncodeCopyDone().len(), 5)
+    assertEq(pgParseCommandTag("INSERT 0 5"), 5)
+    assertEq(pgParseCommandTag("UPDATE 3"), 3)
+
+    # SCRAM-SHA-256 client-final proof generation
+    saltB64 = crypto.b64Enc("saltsalt12345678")
+    scramFinal = pgScramClientFinal("n=,r=cnonce123", "r=cnonce123snonce456,s=" + saltB64 + ",i=16", "my-password")
+    assertTrue(scramFinal.contains("c=biws,r=cnonce123snonce456,p="))
+
+    # MySQL auth scrambles
+    salt20 = bytes.fromStr("12345678901234567890")
+    assertEq(mysqlCachingSha2Scramble("secret", salt20).len(), 32)
+    assertEq(mysqlNativePasswordScramble("secret", salt20).len(), 20)
+
+    # MSSQL ODBC conn string + TDS 7.4 packet framing + Oracle EZConnect
+    odbcStr = mssqlBuildOdbcConnStr("mssql://sa:P@ss@db.local:1433/sales")
+    assertTrue(odbcStr.contains("SERVER=db.local,1433"))
+    assertTrue(odbcStr.contains("DATABASE=sales"))
+    tdsPkt = tdsEncodeSqlBatch("SELECT 1")
+    assertEq(tdsPkt.get(0), 1)
+    assertTrue(tdsPkt.len() == 8 + 22 + 16)
+    assertEq(oracleBuildEzConnect("oracle://app:pw@ora.local:1521/ORCLPDB1"), "ora.local:1521/ORCLPDB1")
+}
+
+test "wire: LIVE TCP loopback round-trip for PostgreSQL v3 and MySQL 8 drivers" {
+    # 1. LIVE PostgreSQL v3 TCP wire round-trip
+    pgLst = tcp.listen("127.0.0.1", 0, 4)
+    assertTrue(pgLst.isValid())
+    pgPort = pgLst.port()
+    pgSrv = up runMockPostgresServer(pgLst.fd())
+    pgDrv = PostgresDriver("postgres://testuser@127.0.0.1:" + str(pgPort) + "/testdb")
+    assertEq(pgDrv.backendPid, 7)
+    pgRs = pgDrv.query("SELECT 42 AS val", List<SqlValue>())
+    assertEq(pgRs.rowCount(), 1)
+    assertEq(pgRs.one().getInt("val"), 42)
+    notifs = pgDrv.drainNotifications()
+    assertEq(len(notifs), 1)
+    assertEq(notifs[0].channel, "events")
+    assertEq(notifs[0].payload, "ok")
+    pgDrv.close()
+    assertEq(down pgSrv, 1)
+    _ = pgLst.close()
+
+    # 2. LIVE MySQL 8 TCP wire round-trip
+    myLst = tcp.listen("127.0.0.1", 0, 4)
+    assertTrue(myLst.isValid())
+    myPort = myLst.port()
+    mySrv = up runMockMysqlServer(myLst.fd())
+    myDrv = MysqlDriver("mysql://root:pass@127.0.0.1:" + str(myPort) + "/appdb")
+    assertEq(myDrv.serverVersion, "8.0.36-upmock")
+    assertTrue(myDrv.ping())
+    insRes = myDrv.execute("INSERT INTO t VALUES (?)", [sqlInt(10)])
+    assertEq(insRes.affectedRows, 1)
+    assertEq(insRes.lastInsertId, 9)
+    myDrv.close()
+    assertEq(down mySrv, 1)
+    _ = myLst.close()
+}
