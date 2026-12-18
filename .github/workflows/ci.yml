@@ -35,12 +35,12 @@ jobs:
         with:
           path: pkg
 
-      - name: Checkout up v0.4.1 leak harness (Linux)
+      - name: Checkout up v0.4.2 leak harness (Linux)
         if: matrix.linux_gate
         uses: actions/checkout@v4
         with:
           repository: KennethanCeyer/up
-          ref: v0.4.1
+          ref: v0.4.2
           path: up
 
       - name: Setup Node.js 22 for reference doc gate (Linux)
@@ -49,17 +49,17 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Install up v0.4.1 toolchain (Unix)
+      - name: Install up v0.4.2 toolchain (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/up/v0.4.1/install.sh | UP_VERSION=v0.4.1 sh
+          curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/up/v0.4.2/install.sh | UP_VERSION=v0.4.2 sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.local/bin:$PATH"
           VER_OUT="$(up version --verbose)"
           printf '%s\n' "$VER_OUT"
-          printf '%s\n' "$VER_OUT" | grep -q "up 0.4.1"
+          printf '%s\n' "$VER_OUT" | grep -q "up 0.4.2"
           if printf '%s\n' "$VER_OUT" | grep -q "libLLVM 18 in-process"; then
             echo "UP_BACKEND=embedded" >> "$GITHUB_ENV"
           elif [ "${{ runner.os }}" = "macOS" ]; then
@@ -68,16 +68,16 @@ jobs:
             ln -sf "$HOME/.local/opt/zig-macos-aarch64-0.13.0/zig" "$HOME/.local/bin/zig"
           fi
 
-      - name: Install up v0.4.1 toolchain (Windows)
+      - name: Install up v0.4.2 toolchain (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          UP_VERSION: v0.4.1
+          UP_VERSION: v0.4.2
         run: |
           $ErrorActionPreference = "Stop"
           $Script = Join-Path $env:RUNNER_TEMP "install-up.ps1"
-          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/KennethanCeyer/up/v0.4.1/install.ps1" -OutFile $Script -UseBasicParsing
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/KennethanCeyer/up/v0.4.2/install.ps1" -OutFile $Script -UseBasicParsing
           pwsh -NoProfile -File $Script
           $UpBinDir = Join-Path $env:LOCALAPPDATA "up\bin"
           Add-Content -Path $env:GITHUB_PATH -Value $UpBinDir

@@ -1,0 +1,623 @@
+# Native `up v0.4.2` `@upqueryProvider` 1st-class SQL pushdown and 100% in-memory equivalence tests
+
+import json
+import {
+    OrmErrorKind,
+    SqlType,
+    SqlValue,
+    sqlBool,
+    sqlFloat,
+    sqlInt,
+    sqlNull,
+    sqlStr
+} from types
+import { ColumnMeta, TableMeta } from schema
+import { PostgresDialect } from dialects.postgres
+import { MysqlDialect } from dialects.mysql
+import { MssqlDialect } from dialects.mssql
+import { OracleDialect } from dialects.oracle
+import { Database, dbMemory, dbSqlite } from database
+import {
+    DbTable,
+    NativeUpQueryBuilder,
+    SingleShotTable,
+    UpQueryTranslator,
+    compileUpQueryPlanJson,
+    parseUpQueryParam
+} from upquery
+import { spy } from testing.toolkit
+
+class NqUser {
+    id: int
+    name: str
+    dept: str
+    active: bool
+    age: int
+
+    func init(id: int, name: str, dept: str, active: bool, age: int) {
+        this.id = id
+        this.name = name
+        this.dept = dept
+        this.active = active
+        this.age = age
+    }
+}
+
+class NqOrder {
+    id: int
+    userId: int
+    total: int
+    price: float
+    year: int
+    note: str?
+
+    func init(id: int, userId: int, total: int, price: float, year: int, note: str? = nil) {
+        this.id = id
+        this.userId = userId
+        this.total = total
+        this.price = price
+        this.year = year
+        this.note = note
+    }
+}
+
+class NqPayment {
+    id: int
+    orderId: int
+    paid: int
+    method: str
+
+    func init(id: int, orderId: int, paid: int, method: str) {
+        this.id = id
+        this.orderId = orderId
+        this.paid = paid
+        this.method = method
+    }
+}
+
+class NqTag {
+    code: str
+
+    func init(code: str) {
+        this.code = code
+    }
+}
+
+class NqSummary {
+    dept: str
+    total: int
+
+    func init(dept: str, total: int) {
+        this.dept = dept
+        this.total = total
+    }
+}
+
+func pkCol(fieldName: str, colName: str, sqlType: int) -> ColumnMeta {
+    c = ColumnMeta(fieldName, colName, sqlType, false)
+    c.isPrimaryKey = true
+    return c
+}
+
+func seedNativeFixture(db: Database, users: List<NqUser>, orders: List<NqOrder>, payments: List<NqPayment>, tags: List<NqTag>) {
+    # Register snake_case column mappings to verify automatic camelCase -> snake_case pushdown!
+    uMeta = TableMeta("NqUser", "users")
+        .addColumn(pkCol("id", "id", SqlType.Int64))
+        .addColumn(ColumnMeta("name", "name", SqlType.Str, false))
+        .addColumn(ColumnMeta("dept", "dept", SqlType.Str, false))
+        .addColumn(ColumnMeta("active", "active", SqlType.Bool, false))
+        .addColumn(ColumnMeta("age", "age", SqlType.Int64, false))
+
+    oMeta = TableMeta("NqOrder", "orders")
+        .addColumn(pkCol("id", "id", SqlType.Int64))
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64, false))
+        .addColumn(ColumnMeta("total", "total", SqlType.Int64, false))
+        .addColumn(ColumnMeta("price", "price", SqlType.Float64, false))
+        .addColumn(ColumnMeta("year", "year", SqlType.Int64, false))
+        .addColumn(ColumnMeta("note", "note", SqlType.Str, true))
+
+    pMeta = TableMeta("NqPayment", "payments")
+        .addColumn(pkCol("id", "id", SqlType.Int64))
+        .addColumn(ColumnMeta("orderId", "order_id", SqlType.Int64, false))
+        .addColumn(ColumnMeta("paid", "paid", SqlType.Int64, false))
+        .addColumn(ColumnMeta("method", "method", SqlType.Str, false))
+
+    tMeta = TableMeta("NqTag", "tags")
+        .addColumn(pkCol("code", "code", SqlType.Str))
+
+    db.registerTable(uMeta)
+    db.registerTable(oMeta)
+    db.registerTable(pMeta)
+    db.registerTable(tMeta)
+    db.syncSchema()
+
+    for i in range(len(users)) {
+        u = users[i]
+        m = Map<str, SqlValue>()
+        m["id"] = sqlInt(u.id)
+        m["name"] = sqlStr(u.name)
+        m["dept"] = sqlStr(u.dept)
+        m["active"] = sqlBool(u.active)
+        m["age"] = sqlInt(u.age)
+        _ = db.insert("users", m)
+    }
+
+    for i in range(len(orders)) {
+        o = orders[i]
+        m = Map<str, SqlValue>()
+        m["id"] = sqlInt(o.id)
+        m["user_id"] = sqlInt(o.userId)
+        m["total"] = sqlInt(o.total)
+        m["price"] = sqlFloat(o.price)
+        m["year"] = sqlInt(o.year)
+        if o.note == nil {
+            m["note"] = sqlNull()
+        } else {
+            m["note"] = sqlStr(o.note as str)
+        }
+        _ = db.insert("orders", m)
+    }
+
+    for i in range(len(payments)) {
+        p = payments[i]
+        m = Map<str, SqlValue>()
+        m["id"] = sqlInt(p.id)
+        m["order_id"] = sqlInt(p.orderId)
+        m["paid"] = sqlInt(p.paid)
+        m["method"] = sqlStr(p.method)
+        _ = db.insert("payments", m)
+    }
+
+    for i in range(len(tags)) {
+        m = Map<str, SqlValue>()
+        m["code"] = sqlStr(tags[i].code)
+        _ = db.insert("tags", m)
+    }
+}
+
+func makeFixtureUsers() -> List<NqUser> {
+    return [
+        NqUser(1, "Alice", "eng", true, 31),
+        NqUser(2, "Bob", "eng", true, 27),
+        NqUser(3, "Carol", "sales", true, 35),
+        NqUser(4, "Dave", "sales", false, 41),
+        NqUser(5, "Eve", "ops", true, 29)
+    ]
+}
+
+func makeFixtureOrders() -> List<NqOrder> {
+    return [
+        NqOrder(101, 1, 700, 70.5, 2025, "vip"),
+        NqOrder(102, 1, 600, 60.0, 2026, nil),
+        NqOrder(103, 2, 1200, 120.25, 2025, "rush"),
+        NqOrder(104, 2, 300, 30.75, 2025, nil),
+        NqOrder(105, 3, 450, 45.0, 2026, "std"),
+        NqOrder(106, 4, 2500, 250.0, 2025, "inactive-user")
+    ]
+}
+
+func makeFixturePayments() -> List<NqPayment> {
+    return [
+        NqPayment(201, 101, 700, "card"),
+        NqPayment(202, 103, 1200, "wire"),
+        NqPayment(203, 105, 450, "card")
+    ]
+}
+
+func makeFixtureTags() -> List<NqTag> {
+    return [NqTag("alpha"), NqTag("beta")]
+}
+
+test "upquery native: 3-way JOIN + LEFT JOIN + GROUP BY + HAVING + ORDER BY + SKIP/TAKE SQLite vs in-memory 100% parity" {
+    usersMem = makeFixtureUsers()
+    ordersMem = makeFixtureOrders()
+    paymentsMem = makeFixturePayments()
+    tagsMem = makeFixtureTags()
+
+    db = dbSqlite(":memory:")
+    seedNativeFixture(db, usersMem, ordersMem, paymentsMem, tagsMem)
+
+    usersT = DbTable<NqUser>(db, "users")
+    ordersT = DbTable<NqOrder>(db, "orders")
+    paymentsT = DbTable<NqPayment>(db, "payments")
+
+    minSpend = 1000
+    skipN = 0
+    takeN = 20
+
+    # Pushdown SQL query using exact native upquery syntax
+    q = from u in usersT
+        join o in ordersT on u.id == o.userId
+        left join p in paymentsT on o.id == p.orderId
+        where u.active == true
+        group o by u.id into g
+        having g.sum(x => x.total) > minSpend
+        orderby g.sum(x => x.total) desc, g.key asc
+        skip skipN
+        take takeN
+        select (g.key, g.count(), g.sum(x => x.total), g.avg(x => x.price), g.min(x => x.total), g.max(x => x.total))
+
+    compiled = q.toSql()
+    assertTrue(compiled.sql.contains("FROM \"users\" AS \"u\""))
+    assertTrue(compiled.sql.contains("INNER JOIN \"orders\" AS \"o\" ON \"u\".\"id\" = \"o\".\"user_id\""))
+    assertTrue(compiled.sql.contains("LEFT JOIN \"payments\" AS \"p\" ON \"o\".\"id\" = \"p\".\"order_id\""))
+    assertTrue(compiled.sql.contains("WHERE \"u\".\"active\" = ?"))
+    assertTrue(compiled.sql.contains("GROUP BY \"u\".\"id\""))
+    assertTrue(compiled.sql.contains("HAVING SUM(\"o\".\"total\") > ?"))
+    assertTrue(compiled.sql.contains("ORDER BY SUM(\"o\".\"total\") DESC, \"u\".\"id\" ASC"))
+    assertTrue(compiled.sql.contains("LIMIT 20 OFFSET 0"))
+    assertEq(len(compiled.params), 2)
+    assertEq(compiled.params[0].asBool(), true)
+    assertEq(compiled.params[1].asInt(), 1000)
+
+    # Verify cross-dialect compilation of the exact same native upquery IR!
+    pgSql = PostgresDialect().compileSelect(q.qb.spec)
+    assertTrue(pgSql.sql.contains("$1"))
+    assertTrue(pgSql.sql.contains("$2"))
+    mySql = MysqlDialect().compileSelect(q.qb.spec)
+    assertTrue(mySql.sql.contains("`orders` AS `o`"))
+    msSql = MssqlDialect().compileSelect(q.qb.spec)
+    assertTrue(msSql.sql.contains("@p1"))
+    assertTrue(msSql.sql.contains("FETCH NEXT 20 ROWS ONLY"))
+    oraSql = OracleDialect().compileSelect(q.qb.spec)
+    assertTrue(oraSql.sql.contains(":1"))
+
+    # Execute on live SQLite 3 under QuerySpy (single parameterized query, zero N+1!)
+    sqlRs = q.all()
+    with spy(db) as s {
+        _ = q.all()
+        s.expectQueryCount(1)
+        s.expectParameterized()
+        s.expectNoNPlusOne()
+    }
+
+    # Identical query executed natively in-memory over List<T>
+    memRes = from u in usersMem
+             join o in ordersMem on u.id == o.userId
+             left join p in paymentsMem on o.id == p.orderId
+             where u.active == true
+             group o by u.id into g
+             having g.sum(x => x.total) > minSpend
+             orderby g.sum(x => x.total) desc, g.key asc
+             skip skipN
+             take takeN
+             select (g.key, g.count(), g.sum(x => x.total), g.avg(x => x.price), g.min(x => x.total), g.max(x => x.total))
+
+    assertEq(sqlRs.rowCount(), len(memRes))
+    assertEq(sqlRs.rowCount(), 2)
+    for i in range(len(memRes)) {
+        row = sqlRs.rows[i]
+        exp = memRes[i]
+        assertEq(row.at(0).asInt(), exp.0)
+        assertEq(row.at(1).asInt(), exp.1)
+        assertEq(row.at(2).asInt(), exp.2)
+        diff = row.at(3).asFloat() - exp.3
+        if diff < 0.0 { diff = -diff }
+        assertTrue(diff < 0.0001)
+        assertEq(row.at(4).asInt(), exp.4)
+        assertEq(row.at(5).asInt(), exp.5)
+    }
+
+    # Verify DbTable.query() interoperability
+    assertEq(usersT.query().count(), 5)
+    db.close()
+}
+
+test "upquery native: LEFT JOIN COALESCE/IS NULL, CROSS JOIN, composite GROUP BY, filtered count, DISTINCT & skip/take parity" {
+    usersMem = makeFixtureUsers()
+    ordersMem = makeFixtureOrders()
+    paymentsMem = makeFixturePayments()
+    tagsMem = makeFixtureTags()
+
+    db = dbSqlite(":memory:")
+    seedNativeFixture(db, usersMem, ordersMem, paymentsMem, tagsMem)
+
+    usersT = DbTable<NqUser>(db, "users")
+    ordersT = DbTable<NqOrder>(db, "orders")
+    paymentsT = DbTable<NqPayment>(db, "payments")
+    tagsT = DbTable<NqTag>(db, "tags")
+
+    # 1. LEFT JOIN + optional coalescing (o?.total ?? -1) + multi-key orderby
+    ljSql = (from u in usersT
+             left join o in ordersT on u.id == o.userId
+             orderby u.dept asc, u.id asc, o?.total ?? -1 desc
+             select (u.name, o?.total ?? -1)).all()
+    ljMem = from u in usersMem
+            left join o in ordersMem on u.id == o.userId
+            orderby u.dept asc, u.id asc, o?.total ?? -1 desc
+            select (u.name, o?.total ?? -1)
+    assertEq(ljSql.rowCount(), len(ljMem))
+    for i in range(len(ljMem)) {
+        assertEq(ljSql.rows[i].at(0).asStr(), ljMem[i].0)
+        assertEq(ljSql.rows[i].at(1).asInt(), ljMem[i].1)
+    }
+
+    # 2. Anti-join via `== nil` (`IS NULL`) and `!= nil` (`IS NOT NULL`)
+    unpaidSql = (from o in ordersT
+                 left join p in paymentsT on o.id == p.orderId
+                 where p?.id == nil && nil != o.note || (p?.id == nil && o.note == nil)
+                 orderby o.id asc
+                 select o.id).all()
+    unpaidMem = from o in ordersMem
+                left join p in paymentsMem on o.id == p.orderId
+                where p?.id == nil && nil != o.note || (p?.id == nil && o.note == nil)
+                orderby o.id asc
+                select o.id
+    assertEq(unpaidSql.rowCount(), len(unpaidMem))
+    for i in range(len(unpaidMem)) {
+        assertEq(unpaidSql.rows[i].at(0).asInt(), unpaidMem[i])
+    }
+
+    # Verify `nil == o.note` (reversed nil equality) and `!= nil`
+    notedSql = (from o in ordersT where o.note != nil orderby o.id asc select o.id).all()
+    notedMem = from o in ordersMem where o.note != nil orderby o.id asc select o.id
+    assertEq(notedSql.rowCount(), len(notedMem))
+    for i in range(len(notedMem)) {
+        assertEq(notedSql.rows[i].at(0).asInt(), notedMem[i])
+    }
+    nilLeftSql = (from o in ordersT where nil == o.note orderby o.id asc select o.id).all()
+    assertEq(nilLeftSql.rowCount(), 2)
+
+    # 3. CROSS JOIN parity
+    cjSql = (from u in usersT
+             cross join t in tagsT
+             where u.id <= 2
+             orderby u.id asc, t.code asc
+             select (u.name, t.code)).all()
+    cjMem = from u in usersMem
+            cross join t in tagsMem
+            where u.id <= 2
+            orderby u.id asc, t.code asc
+            select (u.name, t.code)
+    assertEq(cjSql.rowCount(), len(cjMem))
+    assertEq(cjSql.rowCount(), 4)
+    for i in range(len(cjMem)) {
+        assertEq(cjSql.rows[i].at(0).asStr(), cjMem[i].0)
+        assertEq(cjSql.rows[i].at(1).asStr(), cjMem[i].1)
+    }
+
+    # 4. Composite tuple GROUP BY + g.key.0 / g.key.1 + filtered count(it => pred)
+    highCut = 500
+    compSql = (from u in usersT
+               join o in ordersT on u.id == o.userId
+               group o by (u.dept, o.year) into g
+               having g.count() >= 1
+               orderby g.key.0 asc, g.key.1 asc
+               select (g.key.0, g.key.1, g.count(), g.count(it => it.total >= highCut), g.sum(it => it.total))).all()
+    compMem = from u in usersMem
+              join o in ordersMem on u.id == o.userId
+              group o by (u.dept, o.year) into g
+              having g.count() >= 1
+              orderby g.key.0 asc, g.key.1 asc
+              select (g.key.0, g.key.1, g.count(), g.count(it => it.total >= highCut), g.sum(it => it.total))
+    assertEq(compSql.rowCount(), len(compMem))
+    for i in range(len(compMem)) {
+        assertEq(compSql.rows[i].at(0).asStr(), compMem[i].0)
+        assertEq(compSql.rows[i].at(1).asInt(), compMem[i].1)
+        assertEq(compSql.rows[i].at(2).asInt(), compMem[i].2)
+        assertEq(compSql.rows[i].at(3).asInt(), compMem[i].3)
+        assertEq(compSql.rows[i].at(4).asInt(), compMem[i].4)
+    }
+
+    # Tuple group key direct projection (`select g.key` and `select (g.key, g.count())`)
+    gkDirect = (from u in usersT join o in ordersT on u.id == o.userId group o by (u.dept, o.year) into g orderby g.key.0 asc, g.key.1 asc select g.key).all()
+    assertEq(gkDirect.rowCount(), len(compMem))
+    gkTuple = (from u in usersT join o in ordersT on u.id == o.userId group o by (u.dept, o.year) into g orderby g.key.0 asc, g.key.1 asc select (g.key, g.count())).all()
+    assertEq(gkTuple.rowCount(), len(compMem))
+    assertEq(gkTuple.rows[0].at(2).asInt(), compMem[0].2)
+
+    # 5. Scalar grouped item (`group o.total by u.dept into g`, `g.sum(it => it)`)
+    scalarSql = (from u in usersT
+                 join o in ordersT on u.id == o.userId
+                 group o.total by u.dept into g
+                 orderby g.key asc
+                 select (g.key, g.sum(it => it))).all()
+    scalarMem = from u in usersMem
+                join o in ordersMem on u.id == o.userId
+                group o.total by u.dept into g
+                orderby g.key asc
+                select (g.key, g.sum(it => it))
+    assertEq(scalarSql.rowCount(), len(scalarMem))
+    for i in range(len(scalarMem)) {
+        assertEq(scalarSql.rows[i].at(0).asStr(), scalarMem[i].0)
+        assertEq(scalarSql.rows[i].at(1).asInt(), scalarMem[i].1)
+    }
+
+    # 6. DISTINCT + multi-key orderby + skip + take parity
+    distSql = (from u in usersT
+               distinct
+               orderby u.dept asc
+               skip 1
+               take 2
+               select u.dept).all()
+    distMem = from u in usersMem
+              distinct
+              orderby u.dept asc
+              skip 1
+              take 2
+              select u.dept
+    assertEq(distSql.rowCount(), len(distMem))
+    assertEq(distSql.rowCount(), 2)
+    for i in range(len(distMem)) {
+        assertEq(distSql.rows[i].at(0).asStr(), distMem[i])
+    }
+
+    db.close()
+}
+
+test "upquery native: captured param types, SQL injection safety, unary/ternary/string pushdown, construct & SingleShotTable" {
+    usersMem = makeFixtureUsers()
+    ordersMem = makeFixtureOrders()
+    paymentsMem = makeFixturePayments()
+    tagsMem = makeFixtureTags()
+
+    db = dbSqlite(":memory:")
+    seedNativeFixture(db, usersMem, ordersMem, paymentsMem, tagsMem)
+
+    usersT = DbTable<NqUser>(db, "users")
+    ordersT = DbTable<NqOrder>(db, "orders")
+
+    # 1. Captured parameters of all types (int, float, bool, str) + SQL injection payload safely parameterized
+    injName = "Alice' OR '1'='1'; DROP TABLE users; --"
+    injQ = from u in usersT where u.name == injName select u.id
+    injSql = injQ.toSql()
+    assertTrue(!injSql.sql.contains("DROP TABLE"))
+    assertEq(len(injSql.params), 1)
+    assertEq(injSql.params[0].asStr(), injName)
+    assertEq(injQ.all().rowCount(), 0)
+    assertEq(db.query("users").count(), 5)
+
+    minPrice = 50.0
+    onlyActive = true
+    targetDept = "eng"
+    typedSql = (from u in usersT
+                join o in ordersT on u.id == o.userId
+                where u.active == onlyActive && u.dept == targetDept && o.price >= minPrice
+                orderby o.id asc
+                select (u.name, o.price)).all()
+    typedMem = from u in usersMem
+               join o in ordersMem on u.id == o.userId
+               where u.active == onlyActive && u.dept == targetDept && o.price >= minPrice
+               orderby o.id asc
+               select (u.name, o.price)
+    assertEq(typedSql.rowCount(), len(typedMem))
+    for i in range(len(typedMem)) {
+        assertEq(typedSql.rows[i].at(0).asStr(), typedMem[i].0)
+    }
+
+    # 2. Unary (!, -), ternary (CASE WHEN), string methods (.toLower, .toUpper, .trim, .contains, .startsWith, .endsWith)
+    sub = "li"
+    pref = "A"
+    suf = "ce"
+    strQ = from u in usersT
+           where !(!u.active) && u.name.contains(sub) && u.name.startsWith(pref) && u.name.endsWith(suf)
+           select (u.name.toLower(), u.name.toUpper(), u.name.trim(), -u.age, u.age >= 30 ? 1 : 0)
+    strRs = strQ.all()
+    assertEq(strRs.rowCount(), 1)
+    assertEq(strRs.rows[0].at(0).asStr(), "alice")
+    assertEq(strRs.rows[0].at(1).asStr(), "ALICE")
+    assertEq(strRs.rows[0].at(2).asStr(), "Alice")
+    assertEq(strRs.rows[0].at(3).asInt(), -31)
+    assertEq(strRs.rows[0].at(4).asInt(), 1)
+
+    # 3. Constructor projection (`select NqSummary(u.dept, g.sum(...))`) + `select u` (`alias` star projection)
+    ctorRs = (from u in usersT
+              join o in ordersT on u.id == o.userId
+              group o by u.dept into g
+              orderby g.key asc
+              select NqSummary(g.key, g.sum(it => it.total))).all()
+    assertEq(ctorRs.rowCount(), 2)
+    assertEq(ctorRs.rows[0].at(0).asStr(), "eng")
+    assertEq(ctorRs.rows[0].at(1).asInt(), 2800)
+
+    starRs = (from u in usersT where u.id == 1 select u).all()
+    assertEq(starRs.rowCount(), 1)
+    assertEq(starRs.rows[0].get("name").asStr(), "Alice")
+
+    # 4. SingleShotTable (`upqueryPlan(planJson, params)`) with JOIN, WHERE, GROUP BY, HAVING, ORDER BY, DISTINCT
+    am = Map<str, str>()
+    am["o"] = "orders"
+    spUsers = SingleShotTable<NqUser>(db, "users", am)
+    spOrders = SingleShotTable<NqOrder>(db, "orders", Map<str, str>())
+    assertEq(spUsers.upquerySource(), "users")
+    minAmt = 500
+    spQ = from u in spUsers
+          join o in spOrders on u.id == o.userId
+          where u.active == true && o.total >= minAmt
+          group o by u.dept into g
+          having g.count() >= 1
+          orderby g.sum(it => it.total) desc
+          distinct
+          select (g.key, g.sum(it => it.total))
+    spRs = spQ.all()
+    assertEq(spRs.rowCount(), 1)
+    assertEq(spRs.rows[0].at(0).asStr(), "eng")
+    assertEq(spRs.rows[0].at(1).asInt(), 2500)
+
+    # Verify MemoryDriver also executes the exact same native upquery pushdown!
+    memDb = dbMemory()
+    seedNativeFixture(memDb, usersMem, ordersMem, paymentsMem, tagsMem)
+    mUsers = DbTable<NqUser>(memDb, "users")
+    mOrders = DbTable<NqOrder>(memDb, "orders")
+    memPushRs = (from u in mUsers
+                 join o in mOrders on u.id == o.userId
+                 where u.active == true
+                 group o by u.id into g
+                 having g.sum(x => x.total) > 1000
+                 orderby g.sum(x => x.total) desc
+                 select (g.key, g.sum(x => x.total))).all()
+    assertEq(memPushRs.rowCount(), 2)
+    assertEq(memPushRs.rows[0].at(0).asInt(), 2)
+    assertEq(memPushRs.rows[0].at(1).asInt(), 1500)
+    assertEq(memPushRs.rows[1].at(0).asInt(), 1)
+    assertEq(memPushRs.rows[1].at(1).asInt(), 1300)
+
+    memDb.close()
+    db.close()
+}
+
+test "upquery native: translator edge cases, parameter parsers, and invalid AST error guards" {
+    assertTrue(parseUpQueryParam("nil", "").isNull())
+    assertEq(parseUpQueryParam("bool?", "true").asBool(), true)
+    assertEq(parseUpQueryParam("bool", "false").asBool(), false)
+    assertTrue(parseUpQueryParam("float", "3.5").asFloat() > 3.4)
+    assertEq(parseUpQueryParam("int64", "42").asInt(), 42)
+    assertEq(parseUpQueryParam("str?", "abc").asStr(), "abc")
+
+    db = dbMemory()
+    am = Map<str, str>()
+    am["u"] = "users"
+    tr = UpQueryTranslator(db, am, ["hello"], ["str"])
+
+    # Unregistered table falls back to raw field name; snake_case fallback when fieldName != columnName
+    assertEq(tr.resolveColumn("u", "rawCol"), "rawCol")
+    assertEq(tr.resolveColumn("missing", "x"), "x")
+
+    uMeta = TableMeta("T", "users")
+        .addColumn(pkCol("id", "id", SqlType.Int64))
+        .addColumn(ColumnMeta("created_at", "created_at", SqlType.Str, false))
+    db.registerTable(uMeta)
+    assertEq(tr.resolveColumn("u", "createdAt"), "created_at")
+
+    # AST node branches: field on alias, plain field fallback, unary unknown, generic call, construct scalar & single-arg
+    e1 = tr.translateExpr(json.parse("{\"op\":\"field\",\"obj\":{\"op\":\"alias\",\"alias\":\"u\"},\"field\":\"id\"}"))
+    assertEq(e1.colName, "id")
+    e2 = tr.translateExpr(json.parse("{\"op\":\"field\",\"obj\":{\"op\":\"lit\",\"type\":\"int\",\"val\":1},\"field\":\"x\"}"))
+    assertEq(e2.colName, "x")
+    e3 = tr.translateExpr(json.parse("{\"op\":\"un\",\"fn\":\"+\",\"expr\":{\"op\":\"lit\",\"type\":\"int\",\"val\":5}}"))
+    assertEq(e3.val.asInt(), 5)
+    e4 = tr.translateExpr(json.parse("{\"op\":\"call\",\"obj\":{\"op\":\"col\",\"alias\":\"u\",\"field\":\"id\"},\"method\":\"coalesce\",\"args\":[{\"op\":\"lit\",\"type\":\"int\",\"val\":0}]}"))
+    assertEq(e4.op, "COALESCE")
+    e5 = tr.translateExpr(json.parse("{\"op\":\"construct\",\"name\":\"abs\",\"args\":[{\"op\":\"lit\",\"type\":\"int\",\"val\":-7}]}"))
+    assertEq(e5.op, "ABS")
+    e6 = tr.translateExpr(json.parse("{\"op\":\"construct\",\"name\":\"wrap\",\"args\":[{\"op\":\"lit\",\"type\":\"int\",\"val\":9}]}"))
+    assertEq(e6.val.asInt(), 9)
+    assertEq(tr.extractStrArg(json.parse("{\"op\":\"lit\",\"type\":\"str\",\"val\":\"hi\"}")), "hi")
+    assertEq(tr.extractStrArg(json.parse("{\"op\":\"param\",\"idx\":0,\"type\":\"str\"}")), "hello")
+    assertTrue(!tr.isNilLit(json.parse("{}")))
+
+    # Error guards: missing op, out-of-range param, group_key without group, unsupported agg, non-str LIKE arg, unsupported op
+    caught = 0
+    try { _ = tr.translateExpr(json.parse("{}")) } catch e { caught += 1 }
+    try { _ = tr.resolveParam(99, "int") } catch e { caught += 1 }
+    try { _ = tr.translateExpr(json.parse("{\"op\":\"group_key\",\"alias\":\"g\"}")) } catch e { caught += 1 }
+    try { _ = tr.translateExpr(json.parse("{\"op\":\"agg\",\"fn\":\"median\",\"expr\":{\"op\":\"lit\",\"type\":\"int\",\"val\":1}}")) } catch e { caught += 1 }
+    try { _ = tr.extractStrArg(json.parse("{\"op\":\"lit\",\"type\":\"int\",\"val\":1}")) } catch e { caught += 1 }
+    try { _ = tr.translateExpr(json.parse("{\"op\":\"unknown_op\"}")) } catch e { caught += 1 }
+    assertEq(caught, 6)
+
+    # Single-shot plan with LEFT JOIN + CROSS JOIN + fallback alias table name
+    planJson = "{\"from\":\"u\",\"joins\":[{\"kind\":\"left\",\"alias\":\"p\",\"on\":{\"op\":\"bin\",\"fn\":\"==\",\"left\":{\"op\":\"col\",\"alias\":\"u\",\"field\":\"id\"},\"right\":{\"op\":\"col\",\"alias\":\"p\",\"field\":\"id\"}}},{\"kind\":\"cross\",\"alias\":\"t\",\"on\":null}],\"where\":null,\"group\":null,\"having\":null,\"orderby\":[{\"expr\":{\"op\":\"col\",\"alias\":\"u\",\"field\":\"id\"},\"dir\":\"asc\"}],\"distinct\":false,\"select\":{\"op\":\"col\",\"alias\":\"u\",\"field\":\"id\"}}"
+    pq = compileUpQueryPlanJson(db, "users", planJson, List<str>())
+    ps = pq.toSql()
+    assertTrue(ps.sql.contains("LEFT JOIN"))
+    assertTrue(ps.sql.contains("CROSS JOIN"))
+
+    # Builder upqueryParam with out-of-order idx padding
+    nb = NativeUpQueryBuilder(db, "users", "u")
+    _ = nb.upqueryParam(1, "int", "7")
+    assertEq(len(nb.paramVals), 2)
+    assertEq(nb.paramVals[1], "7")
+
+    db.close()
+}

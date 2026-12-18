@@ -153,6 +153,12 @@ const MODULE_META = [
     summary: "Unified Database facade, RAII Transaction/SavepointScope, fluent DbQuery, bulk insertMany, upsert, optimistic locking, soft delete, and N+1-free preloading."
   },
   {
+    id: "upquery",
+    file: "upquery.up",
+    title: "Native upquery SQL Pushdown",
+    summary: "First-class @upqueryProvider SQL pushdown compiler lowering native up v0.4.2 upquery clauses into parameterized multi-dialect DbQuery pipelines."
+  },
+  {
     id: "migrations-graph",
     file: "migrations/graph.up",
     title: "Schema Snapshots, AST Diff & All-Dialect DDL",
@@ -234,8 +240,8 @@ function parseDocLines(rawLines) {
 function parseFuncHeader(lines, startIdx, isMethod) {
   const raw = lines[startIdx];
   const prefix = isMethod
-    ? /^\s+(?:(?:pub|abstract|virtual|override)\s+)*func\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/
-    : /^(?:(?:pub|extern)\s+)*func\s+((?:\[*[A-Za-z_][A-Za-z0-9_]*\]*\.)?[A-Za-z_][A-Za-z0-9_.]*)\s*\(/;
+    ? /^\s+(?:(?:pub|abstract|virtual|override)\s+)*func\s+([A-Za-z_][A-Za-z0-9_]*)(?:<[^>]+>)?\s*\(/
+    : /^(?:(?:pub|extern)\s+)*func\s+((?:\[*[A-Za-z_][A-Za-z0-9_]*\]*\.)?[A-Za-z_][A-Za-z0-9_.]*)(?:<[^>]+>)?\s*\(/;
   const m = raw.match(prefix);
   if (!m) return null;
   const name = m[1];

@@ -1,6 +1,6 @@
 # up.orm API Reference
 
-Complete API reference for `up.orm` covering 1082 exported symbols across 25 modules.
+Complete API reference for `up.orm` covering 1116 exported symbols across 26 modules.
 
 ## Modules
 
@@ -28,6 +28,7 @@ Complete API reference for `up.orm` covering 1082 exported symbols across 25 mod
 | [Lifecycle Hooks & Structured Query Logger](#hooks) | `src/hooks.up` | 26 | before/after Insert/Update/Delete hooks with cancellation plus JSON QueryLogger with slow-query tracing. |
 | [Connection Pool, Statement LRU & Replica Router](#pool) | `src/pool.up` | 30 | upflow-safe ConnectionPool with RAII PoolLease, idle eviction, health checks, PreparedStmtLru cache, and read/write ReplicaRouter. |
 | [High-Level Database, Transactions & DbQuery](#database) | `src/database.up` | 128 | Unified Database facade, RAII Transaction/SavepointScope, fluent DbQuery, bulk insertMany, upsert, optimistic locking, soft delete, and N+1-free preloading. |
+| [Native upquery SQL Pushdown](#upquery) | `src/upquery.up` | 34 | First-class @upqueryProvider SQL pushdown compiler lowering native up v0.4.2 upquery clauses into parameterized multi-dialect DbQuery pipelines. |
 | [Schema Snapshots, AST Diff & All-Dialect DDL](#migrations-graph) | `src/migrations/graph.up` | 39 | Normalized SchemaGraph (JSON/TOML), structural AST Diff with destructive safety guards and Expand-Contract guidance, and multi-dialect UP/DOWN DDL compiler including SQLite table recreation. |
 | [Migrator, Locking, Introspection & ERD Export](#migrations-migrator) | `src/migrations/migrator.up` | 45 | Versioned Migrator with SHA-256 checksum verification, distributed locking, rollback/squash, live DB introspection, .up model codegen, and Mermaid/DOT ERD exporters. |
 | [Testing Toolkit (Sandbox, Factories, QuerySpy, Faults)](#testing-toolkit) | `src/testing/toolkit.up` | 54 | Zero-setup inMemoryDb, IsolatedTx rollback sandbox, deterministic ModelFactory/Seeder/Fixtures, QuerySpy + N+1 detector, Fault Injection, and Migration Roundtrip tester. |
@@ -10318,6 +10319,495 @@ Parameters:
 - `config`: Optional PoolConfig.
 
 Returns: Database bound to `drv`.
+
+<a id="upquery"></a>
+## Native upquery SQL Pushdown
+
+First-class @upqueryProvider SQL pushdown compiler lowering native up v0.4.2 upquery clauses into parameterized multi-dialect DbQuery pipelines.
+
+### `parseUpQueryParam`
+
+```up
+func parseUpQueryParam(ty: str, raw: str) -> SqlValue
+```
+
+Convert a captured `upquery` runtime parameter string and type tag into a typed SqlValue.
+
+Parameters:
+- `ty`: Parameter type string emitted by the compiler (`int`, `float`, `bool`, `str`, `nil`, or optional variants).
+- `raw`: String representation of the captured parameter value.
+
+Returns: Strongly typed SqlValue ready for parameterized SQL binding.
+
+### `UpQueryJoinClause`
+
+```up
+class UpQueryJoinClause
+```
+
+Deferred JOIN clause captured during `upquery` builder-chain lowering before parameter binding completes.
+
+Fields:
+- `kind: str`
+- `alias: str`
+- `targetTable: str`
+- `onJson: str`
+
+### `UpQueryJoinClause.init`
+
+```up
+func UpQueryJoinClause.init(kind: str, alias: str, targetTable: str, onJson: str) -> UpQueryJoinClause
+```
+
+Create an UpQueryJoinClause record.
+
+Parameters:
+- `kind`: Join kind (`inner`, `left`, or `cross`).
+- `alias`: Query alias bound to the joined source.
+- `targetTable`: Target SQL table name resolved via `upquerySource()`.
+- `onJson`: Serialized JSON AST for the ON predicate (or `"null"` for cross join).
+
+### `UpQueryTranslator`
+
+```up
+class UpQueryTranslator
+```
+
+Translates `up v0.4.2` `@upqueryProvider` JSON expression AST nodes into parameterized `up.orm` Expr nodes.
+
+Fields:
+- `db: Database`
+- `aliasToTable: Map<str, str>`
+- `paramVals: List<str>`
+- `paramTypes: List<str>`
+- `hasGroupKey: bool`
+- `groupKeyJson: str`
+- `hasGroupItem: bool`
+- `groupItemJson: str`
+- `db: Database,`
+- `aliasToTable: Map<str, str>,`
+- `paramVals: List<str>,`
+- `paramTypes: List<str>,`
+
+### `UpQueryTranslator.init`
+
+```up
+func UpQueryTranslator.init(db: Database, aliasToTable: Map<str, str>, paramVals: List<str>, paramTypes: List<str>, groupKeyJson: str = "", groupItemJson: str = "") -> UpQueryTranslator
+```
+
+Create an UpQueryTranslator bound to a Database, alias map, captured parameters, and optional group metadata.
+
+Parameters:
+- `db`: Target Database (used for optional schema column-name mapping).
+- `aliasToTable`: Map from query alias (`u`, `o`, `p`) to SQL table name (`users`, `orders`, `payments`).
+- `paramVals`: Captured runtime parameter string values in index order.
+- `paramTypes`: Captured runtime parameter type tags in index order.
+- `groupKeyJson`: Serialized JSON AST of the GROUP BY key expression, or empty string.
+- `groupItemJson`: Serialized JSON AST of the grouped item expression, or empty string.
+
+### `UpQueryTranslator.resolveColumn`
+
+```up
+func UpQueryTranslator.resolveColumn(alias: str, field: str) -> str
+```
+
+Resolve a model field name on a query alias into its SQL column name using registered TableMeta when present.
+
+Parameters:
+- `alias`: Query table alias.
+- `field`: Model field name from the `upquery` AST.
+
+Returns: Physical SQL column name.
+
+### `UpQueryTranslator.isNilLit`
+
+```up
+func UpQueryTranslator.isNilLit(node: Json) -> bool
+```
+
+Return true when a JSON AST node represents the `nil` literal.
+
+Parameters:
+- `node`: Parsed JSON AST node.
+
+Returns: True when node is `{"op":"lit","type":"nil"}`.
+
+### `UpQueryTranslator.resolveParam`
+
+```up
+func UpQueryTranslator.resolveParam(idx: int, fallbackType: str) -> SqlValue
+```
+
+Resolve a captured parameter index into its typed SqlValue.
+
+Parameters:
+- `idx`: Zero-based parameter index.
+- `fallbackType`: Type tag embedded in the JSON AST node when paramTypes is empty.
+
+Returns: Typed SqlValue.
+
+### `UpQueryTranslator.extractStrArg`
+
+```up
+func UpQueryTranslator.extractStrArg(node: Json) -> str
+```
+
+Extract a plain string value from a literal or bound parameter node for SQL LIKE pattern pushdown.
+
+Parameters:
+- `node`: JSON AST node.
+
+Returns: Underlying string value.
+
+### `UpQueryTranslator.translateExpr`
+
+```up
+func UpQueryTranslator.translateExpr(node: Json, lamArg: str = "") -> Expr
+```
+
+Translate a parsed JSON AST node into a parameterized `up.orm` Expr.
+
+Parameters:
+- `node`: Parsed JSON AST node emitted by `up v0.4.2`.
+- `lamArg`: Active aggregate lambda parameter name (empty outside aggregate lambdas).
+
+Returns: Translated Expr node.
+
+### `UpQueryTranslator.expandSelect`
+
+```up
+func UpQueryTranslator.expandSelect(selNode: Json) -> List<Expr>
+```
+
+Expand a SELECT projection AST node (single expression, tuple, or constructor) into SQL SELECT expressions.
+
+Parameters:
+- `selNode`: Parsed SELECT JSON AST node.
+
+Returns: Ordered list of projected Expr nodes.
+
+### `UpQueryTranslator.expandGroupBy`
+
+```up
+func UpQueryTranslator.expandGroupBy(gkNode: Json) -> List<Expr>
+```
+
+Expand a GROUP BY key AST node (single key or composite tuple) into SQL GROUP BY expressions.
+
+Parameters:
+- `gkNode`: Parsed GROUP BY key JSON AST node.
+
+Returns: Ordered list of grouping Expr nodes.
+
+### `NativeUpQueryBuilder`
+
+```up
+class NativeUpQueryBuilder
+```
+
+First-class `up v0.4.2` `@upqueryProvider` builder chain that lowers native `upquery` clauses into a parameterized DbQuery.
+
+Fields:
+- `db: Database`
+- `baseTable: str`
+- `baseAlias: str`
+- `joins: List<UpQueryJoinClause>`
+- `paramVals: List<str>`
+- `paramTypes: List<str>`
+- `whereJson: str`
+- `groupAlias: str`
+- `groupKeyJson: str`
+- `groupItemJson: str`
+- `havingJson: str`
+- `orderJsons: List<str>`
+- `orderDirs: List<str>`
+- `distinctFlag: bool`
+- `skipVal: int`
+- `takeVal: int`
+
+### `NativeUpQueryBuilder.init`
+
+```up
+func NativeUpQueryBuilder.init(db: Database, baseTable: str, baseAlias: str) -> NativeUpQueryBuilder
+```
+
+Construct a NativeUpQueryBuilder for a primary table and query alias.
+
+Parameters:
+- `db`: Owning Database instance.
+- `baseTable`: Primary SQL table name.
+- `baseAlias`: Alias bound in the `from <alias> in ...` clause.
+
+### `NativeUpQueryBuilder.upqueryJoin`
+
+```up
+func NativeUpQueryBuilder.upqueryJoin(kind: str, alias: str, targetTable: str, onJson: str) -> NativeUpQueryBuilder
+```
+
+Record a `join`, `left join`, or `cross join` clause emitted by the compiler.
+
+Parameters:
+- `kind`: Join kind (`inner`, `left`, `cross`).
+- `alias`: Joined source alias.
+- `targetTable`: Target SQL table name returned by `upquerySource()`.
+- `onJson`: Serialized ON predicate JSON AST (or `"null"`).
+
+Returns: Self NativeUpQueryBuilder.
+
+### `NativeUpQueryBuilder.upqueryParam`
+
+```up
+func NativeUpQueryBuilder.upqueryParam(idx: int, ty: str, val: str) -> NativeUpQueryBuilder
+```
+
+Bind an indexed runtime parameter captured from outer scope variables.
+
+Parameters:
+- `idx`: Zero-based parameter index.
+- `ty`: Compiler type tag (`int`, `float`, `bool`, `str`, `nil`).
+- `val`: Stringified parameter value.
+
+Returns: Self NativeUpQueryBuilder.
+
+### `NativeUpQueryBuilder.upqueryWhere`
+
+```up
+func NativeUpQueryBuilder.upqueryWhere(exprJson: str) -> NativeUpQueryBuilder
+```
+
+Record the WHERE predicate JSON AST.
+
+Parameters:
+- `exprJson`: Serialized WHERE predicate JSON AST.
+
+Returns: Self NativeUpQueryBuilder.
+
+### `NativeUpQueryBuilder.upqueryGroupBy`
+
+```up
+func NativeUpQueryBuilder.upqueryGroupBy(gAlias: str, keyJson: str, itemJson: str) -> NativeUpQueryBuilder
+```
+
+Record the GROUP BY key and grouped item JSON AST.
+
+Parameters:
+- `gAlias`: Group handle alias (`into g`).
+- `keyJson`: Serialized grouping key JSON AST.
+- `itemJson`: Serialized grouped item JSON AST.
+
+Returns: Self NativeUpQueryBuilder.
+
+### `NativeUpQueryBuilder.upqueryHaving`
+
+```up
+func NativeUpQueryBuilder.upqueryHaving(exprJson: str) -> NativeUpQueryBuilder
+```
+
+Record the HAVING predicate JSON AST.
+
+Parameters:
+- `exprJson`: Serialized HAVING predicate JSON AST.
+
+Returns: Self NativeUpQueryBuilder.
+
+### `NativeUpQueryBuilder.upqueryOrderBy`
+
+```up
+func NativeUpQueryBuilder.upqueryOrderBy(exprJson: str, dir: str) -> NativeUpQueryBuilder
+```
+
+Append an ORDER BY sort key and direction (`asc` or `desc`).
+
+Parameters:
+- `exprJson`: Serialized sort key JSON AST.
+- `dir`: Sort direction string (`asc` or `desc`).
+
+Returns: Self NativeUpQueryBuilder.
+
+### `NativeUpQueryBuilder.upqueryDistinct`
+
+```up
+func NativeUpQueryBuilder.upqueryDistinct() -> NativeUpQueryBuilder
+```
+
+Enable SQL DISTINCT projection.
+
+Returns: Self NativeUpQueryBuilder.
+
+### `NativeUpQueryBuilder.upquerySkip`
+
+```up
+func NativeUpQueryBuilder.upquerySkip(n: int) -> NativeUpQueryBuilder
+```
+
+Set SQL OFFSET (`skip`).
+
+Parameters:
+- `n`: Number of rows to skip.
+
+Returns: Self NativeUpQueryBuilder.
+
+### `NativeUpQueryBuilder.upqueryTake`
+
+```up
+func NativeUpQueryBuilder.upqueryTake(n: int) -> NativeUpQueryBuilder
+```
+
+Set SQL LIMIT (`take`).
+
+Parameters:
+- `n`: Maximum number of rows to return.
+
+Returns: Self NativeUpQueryBuilder.
+
+### `NativeUpQueryBuilder.upquerySelect`
+
+```up
+func NativeUpQueryBuilder.upquerySelect(selJson: str, selType: str) -> DbQuery
+```
+
+Finalize the accumulated `upquery` AST into a parameterized, dialect-aware DbQuery ready for `.toSql()` or `.all()`.
+
+Parameters:
+- `selJson`: Serialized SELECT projection JSON AST.
+- `selType`: Compiler-inferred `up` result type string.
+
+Returns: Parameterized DbQuery bound to the active Database.
+
+### `compileUpQueryPlanJson`
+
+```up
+func compileUpQueryPlanJson(db: Database, baseTable: str, planJson: str, params: List<str>, aliasTables: Map<str, str> = Map<str, str>()) -> DbQuery
+```
+
+Compile a single-shot `upqueryPlan(planJson, params)` payload into a parameterized DbQuery.
+
+Parameters:
+- `db`: Target Database instance.
+- `baseTable`: Primary SQL table name.
+- `planJson`: Full query plan JSON emitted by `up v0.4.2` single-shot `@upqueryProvider`.
+- `params`: Captured runtime parameter string values in index order.
+- `aliasTables`: Optional map from join aliases to physical SQL table names.
+
+Returns: Parameterized DbQuery bound to `db`.
+
+### `DbTable`
+
+```up
+class DbTable
+```
+
+Typed `@upqueryProvider` table source enabling native `from u in users ... select ...` SQL pushdown with compile-time field checking.
+
+Fields:
+- `db: Database`
+- `tableName: str`
+
+```up
+```up
+users = DbTable<User>(db, "users")
+orders = DbTable<Order>(db, "orders")
+rs = (from u in users join o in orders on u.id == o.userId where u.active == true select (u.name, o.total)).all()
+```
+```
+
+### `DbTable.init`
+
+```up
+func DbTable.init(db: Database, tableName: str) -> DbTable
+```
+
+Bind a typed `@upqueryProvider` table handle to a Database and SQL table name.
+
+Parameters:
+- `db`: Target Database instance.
+- `tableName`: Physical SQL table name.
+
+### `DbTable.upquerySource`
+
+```up
+func DbTable.upquerySource() -> str
+```
+
+Return the physical SQL table name when this DbTable appears in a JOIN target position.
+
+Returns: Physical SQL table name.
+
+### `DbTable.upqueryBegin`
+
+```up
+func DbTable.upqueryBegin(alias: str) -> NativeUpQueryBuilder
+```
+
+Begin a native `upquery` SQL pushdown builder chain for this table.
+
+Parameters:
+- `alias`: Query alias bound by `from <alias> in <table>`.
+
+Returns: NativeUpQueryBuilder bound to this Database and table.
+
+### `DbTable.query`
+
+```up
+func DbTable.query(alias: str = "") -> DbQuery
+```
+
+Open a fluent DbQuery for this table when mixing native `upquery` and builder-style queries.
+
+Parameters:
+- `alias`: Optional SQL table alias.
+
+Returns: Fluent DbQuery targeting this table.
+
+### `SingleShotTable`
+
+```up
+class SingleShotTable
+```
+
+Single-shot `@upqueryProvider` table source implementing the `upqueryPlan(planJson, params)` compiler protocol.
+
+Fields:
+- `db: Database`
+- `tableName: str`
+- `aliasTables: Map<str, str>`
+
+### `SingleShotTable.init`
+
+```up
+func SingleShotTable.init(db: Database, tableName: str, aliasTables: Map<str, str> = Map<str, str>()) -> SingleShotTable
+```
+
+Create a SingleShotTable bound to a Database, SQL table name, and optional join alias-to-table map.
+
+Parameters:
+- `db`: Target Database instance.
+- `tableName`: Physical SQL table name.
+- `aliasTables`: Optional map of join aliases to SQL table names.
+
+### `SingleShotTable.upquerySource`
+
+```up
+func SingleShotTable.upquerySource() -> str
+```
+
+Return the physical SQL table name.
+
+Returns: Physical SQL table name.
+
+### `SingleShotTable.upqueryPlan`
+
+```up
+func SingleShotTable.upqueryPlan(planJson: str, params: List<str>) -> DbQuery
+```
+
+Compile a compiler-emitted single-shot `upqueryPlan` JSON payload into a parameterized DbQuery.
+
+Parameters:
+- `planJson`: Full query plan JSON emitted by `up v0.4.2`.
+- `params`: Captured runtime parameters as strings.
+
+Returns: Parameterized DbQuery bound to the active Database.
 
 <a id="migrations-graph"></a>
 ## Schema Snapshots, AST Diff & All-Dialect DDL

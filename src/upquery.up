@@ -1,0 +1,839 @@
+# up.orm: Native `up v0.4.2` `@upqueryProvider` 1st-class SQL pushdown compiler and typed DbTable<T> sources
+
+import json
+import {
+    OrmErrorKind,
+    SqlValue,
+    ormErr,
+    sqlBool,
+    sqlFloat,
+    sqlInt,
+    sqlNull,
+    sqlStr
+} from types
+import { ColumnMeta, TableMeta, camelToSnake } from schema
+import {
+    Expr,
+    ExprKind,
+    JoinKind,
+    JoinSpec,
+    OrderSpec,
+    QuerySpec,
+    SortDir,
+    binExpr,
+    caseWhen,
+    col,
+    fnAvg,
+    fnCoalesce,
+    fnCount,
+    fnCountAll,
+    fnExpr,
+    fnMax,
+    fnMin,
+    fnSum,
+    paramExpr,
+    starExpr,
+    tcol
+} from query
+import { Database, DbQuery } from database
+
+## Convert a captured `upquery` runtime parameter string and type tag into a typed SqlValue.
+##
+## @param ty Parameter type string emitted by the compiler (`int`, `float`, `bool`, `str`, `nil`, or optional variants).
+## @param raw String representation of the captured parameter value.
+## @return Strongly typed SqlValue ready for parameterized SQL binding.
+func parseUpQueryParam(ty: str, raw: str) -> SqlValue {
+    base = ty
+    if len(base) > 1 && base.endsWith("?") {
+        base = base.readN(0, len(base) - 1).toStr()
+    }
+    if base == "nil" {
+        return sqlNull()
+    }
+    if base == "bool" {
+        return sqlBool(raw == "true")
+    }
+    if base == "float" || base == "float32" || base == "float64" {
+        return sqlFloat(raw.toFloat())
+    }
+    if base == "int" || base == "int8" || base == "int16" || base == "int32" || base == "int64" || base == "uint8" || base == "uint16" || base == "uint32" || base == "uint64" {
+        return sqlInt(raw.toInt())
+    }
+    return sqlStr(raw)
+}
+
+## Deferred JOIN clause captured during `upquery` builder-chain lowering before parameter binding completes.
+class UpQueryJoinClause {
+    kind: str
+    alias: str
+    targetTable: str
+    onJson: str
+
+    ## Create an UpQueryJoinClause record.
+    ##
+    ## @param kind Join kind (`inner`, `left`, or `cross`).
+    ## @param alias Query alias bound to the joined source.
+    ## @param targetTable Target SQL table name resolved via `upquerySource()`.
+    ## @param onJson Serialized JSON AST for the ON predicate (or `"null"` for cross join).
+    func init(kind: str, alias: str, targetTable: str, onJson: str) {
+        this.kind = kind
+        this.alias = alias
+        this.targetTable = targetTable
+        this.onJson = onJson
+    }
+}
+
+## Translates `up v0.4.2` `@upqueryProvider` JSON expression AST nodes into parameterized `up.orm` Expr nodes.
+class UpQueryTranslator {
+    db: Database
+    aliasToTable: Map<str, str>
+    paramVals: List<str>
+    paramTypes: List<str>
+    hasGroupKey: bool
+    groupKeyJson: str
+    hasGroupItem: bool
+    groupItemJson: str
+
+    ## Create an UpQueryTranslator bound to a Database, alias map, captured parameters, and optional group metadata.
+    ##
+    ## @param db Target Database (used for optional schema column-name mapping).
+    ## @param aliasToTable Map from query alias (`u`, `o`, `p`) to SQL table name (`users`, `orders`, `payments`).
+    ## @param paramVals Captured runtime parameter string values in index order.
+    ## @param paramTypes Captured runtime parameter type tags in index order.
+    ## @param groupKeyJson Serialized JSON AST of the GROUP BY key expression, or empty string.
+    ## @param groupItemJson Serialized JSON AST of the grouped item expression, or empty string.
+    func init(
+        db: Database,
+        aliasToTable: Map<str, str>,
+        paramVals: List<str>,
+        paramTypes: List<str>,
+        groupKeyJson: str = "",
+        groupItemJson: str = ""
+    ) {
+        this.db = db
+        this.aliasToTable = aliasToTable
+        this.paramVals = paramVals
+        this.paramTypes = paramTypes
+        this.hasGroupKey = len(groupKeyJson) > 0 && groupKeyJson != "null"
+        this.groupKeyJson = groupKeyJson
+        this.hasGroupItem = len(groupItemJson) > 0 && groupItemJson != "null"
+        this.groupItemJson = groupItemJson
+    }
+
+    ## Resolve a model field name on a query alias into its SQL column name using registered TableMeta when present.
+    ##
+    ## @param alias Query table alias.
+    ## @param field Model field name from the `upquery` AST.
+    ## @return Physical SQL column name.
+    func resolveColumn(alias: str, field: str) -> str {
+        if this.aliasToTable.has(alias) {
+            tblName = this.aliasToTable[alias]
+            meta = this.db.schema.get(tblName)
+            if meta != nil {
+                m = meta as TableMeta
+                found = m.findColumn(field)
+                if found != nil {
+                    return (found as ColumnMeta).columnName
+                }
+                snake = camelToSnake(field)
+                foundSnake = m.findColumn(snake)
+                if foundSnake != nil {
+                    return (foundSnake as ColumnMeta).columnName
+                }
+            }
+        }
+        return field
+    }
+
+    ## Return true when a JSON AST node represents the `nil` literal.
+    ##
+    ## @param node Parsed JSON AST node.
+    ## @return True when node is `{"op":"lit","type":"nil"}`.
+    func isNilLit(node: Json) -> bool {
+        if !node.has("op") { return false }
+        if (node["op"] as str) != "lit" { return false }
+        return node.has("type") && (node["type"] as str) == "nil"
+    }
+
+    ## Resolve a captured parameter index into its typed SqlValue.
+    ##
+    ## @param idx Zero-based parameter index.
+    ## @param fallbackType Type tag embedded in the JSON AST node when paramTypes is empty.
+    ## @return Typed SqlValue.
+    func resolveParam(idx: int, fallbackType: str) -> SqlValue {
+        if idx < 0 || idx >= len(this.paramVals) {
+            throw ormErr(OrmErrorKind.Syntax, "upquery parameter index out of range: " + str(idx))
+        }
+        ty = fallbackType
+        if idx < len(this.paramTypes) && len(this.paramTypes[idx]) > 0 {
+            ty = this.paramTypes[idx]
+        }
+        return parseUpQueryParam(ty, this.paramVals[idx])
+    }
+
+    ## Extract a plain string value from a literal or bound parameter node for SQL LIKE pattern pushdown.
+    ##
+    ## @param node JSON AST node.
+    ## @return Underlying string value.
+    func extractStrArg(node: Json) -> str {
+        op = node["op"] as str
+        if op == "lit" && (node["type"] as str) == "str" {
+            return node["val"] as str
+        }
+        if op == "param" {
+            idx = node["idx"] as int
+            fty = "str"
+            if node.has("type") { fty = node["type"] as str }
+            return this.resolveParam(idx, fty).asStr()
+        }
+        throw ormErr(OrmErrorKind.Syntax, "string predicate method requires string literal or bound parameter")
+    }
+
+    ## Translate a parsed JSON AST node into a parameterized `up.orm` Expr.
+    ##
+    ## @param node Parsed JSON AST node emitted by `up v0.4.2`.
+    ## @param lamArg Active aggregate lambda parameter name (empty outside aggregate lambdas).
+    ## @return Translated Expr node.
+    func translateExpr(node: Json, lamArg: str = "") -> Expr {
+        if !node.has("op") {
+            throw ormErr(OrmErrorKind.Syntax, "malformed upquery AST node missing 'op'")
+        }
+        op = node["op"] as str
+
+        if op == "lit" {
+            ty = node["type"] as str
+            if ty == "nil" { return paramExpr(sqlNull()) }
+            if ty == "bool" { return paramExpr(sqlBool(node["val"] as bool)) }
+            if ty == "float" { return paramExpr(sqlFloat(node["val"] as float)) }
+            if ty == "str" { return paramExpr(sqlStr(node["val"] as str)) }
+            return paramExpr(sqlInt(node["val"] as int))
+        }
+
+        if op == "param" {
+            idx = node["idx"] as int
+            fty = "str"
+            if node.has("type") { fty = node["type"] as str }
+            return paramExpr(this.resolveParam(idx, fty))
+        }
+
+        if op == "col" || op == "opt_col" {
+            al = node["alias"] as str
+            fld = node["field"] as str
+            if len(lamArg) > 0 && al == lamArg && this.hasGroupItem {
+                gi = json.parse(this.groupItemJson)
+                giOp = gi["op"] as str
+                if giOp == "alias" {
+                    al = gi["alias"] as str
+                } else {
+                    return this.translateExpr(gi, "")
+                }
+            }
+            return tcol(al, this.resolveColumn(al, fld))
+        }
+
+        if op == "alias" {
+            al = node["alias"] as str
+            if len(lamArg) > 0 && al == lamArg && this.hasGroupItem {
+                return this.translateExpr(json.parse(this.groupItemJson), "")
+            }
+            return starExpr(al)
+        }
+
+        if op == "group_key" {
+            if !this.hasGroupKey {
+                throw ormErr(OrmErrorKind.Syntax, "upquery group_key referenced without GROUP BY")
+            }
+            return this.translateExpr(json.parse(this.groupKeyJson), "")
+        }
+
+        if op == "field" || op == "opt_field" {
+            obj = node["obj"]
+            fld = node["field"] as str
+            objOp = obj["op"] as str
+            if objOp == "group_key" && this.hasGroupKey {
+                gk = json.parse(this.groupKeyJson)
+                if (gk["op"] as str) == "tuple" {
+                    items = gk["items"]
+                    idxStr = fld
+                    if len(idxStr) > 1 && idxStr.startsWith("_") {
+                        idxStr = idxStr.readN(1, len(idxStr) - 1).toStr()
+                    }
+                    tIdx = idxStr.toInt()
+                    if tIdx >= 0 && tIdx < items.len() {
+                        return this.translateExpr(items[tIdx], "")
+                    }
+                }
+            }
+            if objOp == "alias" {
+                al = obj["alias"] as str
+                return tcol(al, this.resolveColumn(al, fld))
+            }
+            return col(fld)
+        }
+
+        if op == "un" {
+            fnName = node["fn"] as str
+            sub = this.translateExpr(node["expr"], lamArg)
+            if fnName == "!" {
+                return sub.notExpr()
+            }
+            if fnName == "-" {
+                e = Expr(ExprKind.Unary)
+                e.op = "-"
+                e.left = sub
+                return e
+            }
+            return sub
+        }
+
+        if op == "bin" {
+            fnName = node["fn"] as str
+            lNode = node["left"]
+            rNode = node["right"]
+            if fnName == "==" {
+                if this.isNilLit(rNode) { return this.translateExpr(lNode, lamArg).isNull() }
+                if this.isNilLit(lNode) { return this.translateExpr(rNode, lamArg).isNull() }
+                return binExpr("=", this.translateExpr(lNode, lamArg), this.translateExpr(rNode, lamArg))
+            }
+            if fnName == "!=" {
+                if this.isNilLit(rNode) { return this.translateExpr(lNode, lamArg).isNotNull() }
+                if this.isNilLit(lNode) { return this.translateExpr(rNode, lamArg).isNotNull() }
+                return binExpr("<>", this.translateExpr(lNode, lamArg), this.translateExpr(rNode, lamArg))
+            }
+            le = this.translateExpr(lNode, lamArg)
+            re = this.translateExpr(rNode, lamArg)
+            if fnName == "&&" { return binExpr("AND", le, re) }
+            if fnName == "||" { return binExpr("OR", le, re) }
+            return binExpr(fnName, le, re)
+        }
+
+        if op == "coalesce" {
+            return fnCoalesce(this.translateExpr(node["left"], lamArg), this.translateExpr(node["right"], lamArg))
+        }
+
+        if op == "case" {
+            return caseWhen(
+                this.translateExpr(node["cond"], lamArg),
+                this.translateExpr(node["then"], lamArg),
+                this.translateExpr(node["else"], lamArg)
+            )
+        }
+
+        if op == "agg" {
+            fnName = (node["fn"] as str).toLower()
+            argName = ""
+            if node.has("arg") { argName = node["arg"] as str }
+            if fnName == "count" {
+                if !node.has("expr") {
+                    return fnCountAll()
+                }
+                pred = this.translateExpr(node["expr"], argName)
+                return fnCount(caseWhen(pred, paramExpr(sqlInt(1)), paramExpr(sqlNull())))
+            }
+            inner = this.translateExpr(node["expr"], argName)
+            if fnName == "sum" { return fnSum(inner) }
+            if fnName == "avg" { return fnAvg(inner) }
+            if fnName == "min" { return fnMin(inner) }
+            if fnName == "max" { return fnMax(inner) }
+            throw ormErr(OrmErrorKind.Syntax, "unsupported upquery aggregate: " + fnName)
+        }
+
+        if op == "call" {
+            mName = (node["method"] as str).toLower()
+            objExpr = this.translateExpr(node["obj"], lamArg)
+            args = node["args"]
+            if mName == "tolower" || mName == "to_lower" {
+                return fnExpr("LOWER", [objExpr])
+            }
+            if mName == "toupper" || mName == "to_upper" {
+                return fnExpr("UPPER", [objExpr])
+            }
+            if mName == "trim" {
+                return fnExpr("TRIM", [objExpr])
+            }
+            if mName == "contains" && args.len() == 1 {
+                pat = this.extractStrArg(args[0])
+                return objExpr.like("%" + pat + "%")
+            }
+            if (mName == "startswith" || mName == "starts_with") && args.len() == 1 {
+                pat = this.extractStrArg(args[0])
+                return objExpr.like(pat + "%")
+            }
+            if (mName == "endswith" || mName == "ends_with") && args.len() == 1 {
+                pat = this.extractStrArg(args[0])
+                return objExpr.like("%" + pat)
+            }
+            callArgs = List<Expr>()
+            callArgs.push(objExpr)
+            for ai in range(args.len()) {
+                callArgs.push(this.translateExpr(args[ai], lamArg))
+            }
+            return fnExpr(mName.toUpper(), callArgs)
+        }
+
+        if op == "construct" {
+            cName = (node["name"] as str).toLower()
+            args = node["args"]
+            if cName == "abs" || cName == "lower" || cName == "upper" || cName == "length" || cName == "coalesce" {
+                cArgs = List<Expr>()
+                for ai in range(args.len()) {
+                    cArgs.push(this.translateExpr(args[ai], lamArg))
+                }
+                return fnExpr(cName.toUpper(), cArgs)
+            }
+            if args.len() == 1 {
+                return this.translateExpr(args[0], lamArg)
+            }
+        }
+
+        throw ormErr(OrmErrorKind.Syntax, "unsupported upquery AST node op: " + op)
+    }
+
+    ## Expand a SELECT projection AST node (single expression, tuple, or constructor) into SQL SELECT expressions.
+    ##
+    ## @param selNode Parsed SELECT JSON AST node.
+    ## @return Ordered list of projected Expr nodes.
+    func expandSelect(selNode: Json) -> List<Expr> {
+        out = List<Expr>()
+        op = selNode["op"] as str
+        if op == "tuple" {
+            items = selNode["items"]
+            for i in range(items.len()) {
+                it = items[i]
+                if (it["op"] as str) == "group_key" && this.hasGroupKey {
+                    gk = json.parse(this.groupKeyJson)
+                    if (gk["op"] as str) == "tuple" {
+                        gItems = gk["items"]
+                        for gi in range(gItems.len()) {
+                            out.push(this.translateExpr(gItems[gi], ""))
+                        }
+                        continue
+                    }
+                }
+                out.push(this.translateExpr(it, ""))
+            }
+            return out
+        }
+        if op == "construct" {
+            args = selNode["args"]
+            for i in range(args.len()) {
+                out.push(this.translateExpr(args[i], ""))
+            }
+            return out
+        }
+        if op == "group_key" && this.hasGroupKey {
+            gk = json.parse(this.groupKeyJson)
+            if (gk["op"] as str) == "tuple" {
+                gItems = gk["items"]
+                for gi in range(gItems.len()) {
+                    out.push(this.translateExpr(gItems[gi], ""))
+                }
+                return out
+            }
+        }
+        out.push(this.translateExpr(selNode, ""))
+        return out
+    }
+
+    ## Expand a GROUP BY key AST node (single key or composite tuple) into SQL GROUP BY expressions.
+    ##
+    ## @param gkNode Parsed GROUP BY key JSON AST node.
+    ## @return Ordered list of grouping Expr nodes.
+    func expandGroupBy(gkNode: Json) -> List<Expr> {
+        out = List<Expr>()
+        if (gkNode["op"] as str) == "tuple" {
+            items = gkNode["items"]
+            for i in range(items.len()) {
+                out.push(this.translateExpr(items[i], ""))
+            }
+            return out
+        }
+        out.push(this.translateExpr(gkNode, ""))
+        return out
+    }
+}
+
+## First-class `up v0.4.2` `@upqueryProvider` builder chain that lowers native `upquery` clauses into a parameterized DbQuery.
+class NativeUpQueryBuilder {
+    db: Database
+    baseTable: str
+    baseAlias: str
+    joins: List<UpQueryJoinClause>
+    paramVals: List<str>
+    paramTypes: List<str>
+    whereJson: str
+    groupAlias: str
+    groupKeyJson: str
+    groupItemJson: str
+    havingJson: str
+    orderJsons: List<str>
+    orderDirs: List<str>
+    distinctFlag: bool
+    skipVal: int
+    takeVal: int
+
+    ## Construct a NativeUpQueryBuilder for a primary table and query alias.
+    ##
+    ## @param db Owning Database instance.
+    ## @param baseTable Primary SQL table name.
+    ## @param baseAlias Alias bound in the `from <alias> in ...` clause.
+    func init(db: Database, baseTable: str, baseAlias: str) {
+        this.db = db
+        this.baseTable = baseTable
+        this.baseAlias = baseAlias
+        this.joins = List<UpQueryJoinClause>()
+        this.paramVals = List<str>()
+        this.paramTypes = List<str>()
+        this.whereJson = ""
+        this.groupAlias = ""
+        this.groupKeyJson = ""
+        this.groupItemJson = ""
+        this.havingJson = ""
+        this.orderJsons = List<str>()
+        this.orderDirs = List<str>()
+        this.distinctFlag = false
+        this.skipVal = -1
+        this.takeVal = -1
+    }
+
+    ## Record a `join`, `left join`, or `cross join` clause emitted by the compiler.
+    ##
+    ## @param kind Join kind (`inner`, `left`, `cross`).
+    ## @param alias Joined source alias.
+    ## @param targetTable Target SQL table name returned by `upquerySource()`.
+    ## @param onJson Serialized ON predicate JSON AST (or `"null"`).
+    ## @return Self NativeUpQueryBuilder.
+    func upqueryJoin(kind: str, alias: str, targetTable: str, onJson: str) -> NativeUpQueryBuilder {
+        this.joins.push(UpQueryJoinClause(kind, alias, targetTable, onJson))
+        return this
+    }
+
+    ## Bind an indexed runtime parameter captured from outer scope variables.
+    ##
+    ## @param idx Zero-based parameter index.
+    ## @param ty Compiler type tag (`int`, `float`, `bool`, `str`, `nil`).
+    ## @param val Stringified parameter value.
+    ## @return Self NativeUpQueryBuilder.
+    func upqueryParam(idx: int, ty: str, val: str) -> NativeUpQueryBuilder {
+        while len(this.paramVals) <= idx {
+            this.paramVals.push("")
+            this.paramTypes.push("")
+        }
+        this.paramVals[idx] = val
+        this.paramTypes[idx] = ty
+        return this
+    }
+
+    ## Record the WHERE predicate JSON AST.
+    ##
+    ## @param exprJson Serialized WHERE predicate JSON AST.
+    ## @return Self NativeUpQueryBuilder.
+    func upqueryWhere(exprJson: str) -> NativeUpQueryBuilder {
+        this.whereJson = exprJson
+        return this
+    }
+
+    ## Record the GROUP BY key and grouped item JSON AST.
+    ##
+    ## @param gAlias Group handle alias (`into g`).
+    ## @param keyJson Serialized grouping key JSON AST.
+    ## @param itemJson Serialized grouped item JSON AST.
+    ## @return Self NativeUpQueryBuilder.
+    func upqueryGroupBy(gAlias: str, keyJson: str, itemJson: str) -> NativeUpQueryBuilder {
+        this.groupAlias = gAlias
+        this.groupKeyJson = keyJson
+        this.groupItemJson = itemJson
+        return this
+    }
+
+    ## Record the HAVING predicate JSON AST.
+    ##
+    ## @param exprJson Serialized HAVING predicate JSON AST.
+    ## @return Self NativeUpQueryBuilder.
+    func upqueryHaving(exprJson: str) -> NativeUpQueryBuilder {
+        this.havingJson = exprJson
+        return this
+    }
+
+    ## Append an ORDER BY sort key and direction (`asc` or `desc`).
+    ##
+    ## @param exprJson Serialized sort key JSON AST.
+    ## @param dir Sort direction string (`asc` or `desc`).
+    ## @return Self NativeUpQueryBuilder.
+    func upqueryOrderBy(exprJson: str, dir: str) -> NativeUpQueryBuilder {
+        this.orderJsons.push(exprJson)
+        this.orderDirs.push(dir)
+        return this
+    }
+
+    ## Enable SQL DISTINCT projection.
+    ##
+    ## @return Self NativeUpQueryBuilder.
+    func upqueryDistinct() -> NativeUpQueryBuilder {
+        this.distinctFlag = true
+        return this
+    }
+
+    ## Set SQL OFFSET (`skip`).
+    ##
+    ## @param n Number of rows to skip.
+    ## @return Self NativeUpQueryBuilder.
+    func upquerySkip(n: int) -> NativeUpQueryBuilder {
+        this.skipVal = n
+        return this
+    }
+
+    ## Set SQL LIMIT (`take`).
+    ##
+    ## @param n Maximum number of rows to return.
+    ## @return Self NativeUpQueryBuilder.
+    func upqueryTake(n: int) -> NativeUpQueryBuilder {
+        this.takeVal = n
+        return this
+    }
+
+    ## Finalize the accumulated `upquery` AST into a parameterized, dialect-aware DbQuery ready for `.toSql()` or `.all()`.
+    ##
+    ## @param selJson Serialized SELECT projection JSON AST.
+    ## @param selType Compiler-inferred `up` result type string.
+    ## @return Parameterized DbQuery bound to the active Database.
+    func upquerySelect(selJson: str, selType: str) -> DbQuery {
+        _ = selType
+        aliasMap = Map<str, str>()
+        aliasMap[this.baseAlias] = this.baseTable
+        for i in range(len(this.joins)) {
+            aliasMap[this.joins[i].alias] = this.joins[i].targetTable
+        }
+
+        tr = UpQueryTranslator(
+            this.db,
+            aliasMap,
+            this.paramVals,
+            this.paramTypes,
+            this.groupKeyJson,
+            this.groupItemJson
+        )
+
+        spec = QuerySpec(this.baseTable, this.baseAlias)
+        spec.distinct = this.distinctFlag
+        spec.limitVal = this.takeVal
+        spec.offsetVal = this.skipVal
+
+        for i in range(len(this.joins)) {
+            jc = this.joins[i]
+            jKind = JoinKind.Inner
+            if jc.kind == "left" { jKind = JoinKind.Left }
+            else if jc.kind == "cross" { jKind = JoinKind.Cross }
+            onExpr: Expr? = nil
+            if jKind != JoinKind.Cross && len(jc.onJson) > 0 && jc.onJson != "null" {
+                onExpr = tr.translateExpr(json.parse(jc.onJson), "")
+            }
+            spec.joins.push(JoinSpec(jKind, jc.targetTable, jc.alias, onExpr))
+        }
+
+        if len(this.whereJson) > 0 && this.whereJson != "null" {
+            spec.wheres.push(tr.translateExpr(json.parse(this.whereJson), ""))
+        }
+
+        if len(this.groupKeyJson) > 0 && this.groupKeyJson != "null" {
+            gExprs = tr.expandGroupBy(json.parse(this.groupKeyJson))
+            for i in range(len(gExprs)) {
+                spec.groupBy.push(gExprs[i])
+            }
+        }
+
+        if len(this.havingJson) > 0 && this.havingJson != "null" {
+            spec.havings.push(tr.translateExpr(json.parse(this.havingJson), ""))
+        }
+
+        for i in range(len(this.orderJsons)) {
+            dir = SortDir.Asc
+            if this.orderDirs[i].toLower() == "desc" {
+                dir = SortDir.Desc
+            }
+            spec.orderBy.push(OrderSpec(tr.translateExpr(json.parse(this.orderJsons[i]), ""), dir))
+        }
+
+        selExprs = tr.expandSelect(json.parse(selJson))
+        for i in range(len(selExprs)) {
+            spec.selects.push(selExprs[i])
+        }
+
+        dq = DbQuery(this.db, this.baseTable, this.baseAlias)
+        dq.qb.spec = spec
+        return dq
+    }
+}
+
+## Compile a single-shot `upqueryPlan(planJson, params)` payload into a parameterized DbQuery.
+##
+## @param db Target Database instance.
+## @param baseTable Primary SQL table name.
+## @param planJson Full query plan JSON emitted by `up v0.4.2` single-shot `@upqueryProvider`.
+## @param params Captured runtime parameter string values in index order.
+## @param aliasTables Optional map from join aliases to physical SQL table names.
+## @return Parameterized DbQuery bound to `db`.
+func compileUpQueryPlanJson(
+    db: Database,
+    baseTable: str,
+    planJson: str,
+    params: List<str>,
+    aliasTables: Map<str, str> = Map<str, str>()
+) -> DbQuery {
+    plan = json.parse(planJson)
+    baseAlias = plan["from"] as str
+    aliasMap = Map<str, str>()
+    aliasMap[baseAlias] = baseTable
+
+    joinsArr = plan["joins"]
+    for i in range(joinsArr.len()) {
+        jn = joinsArr[i]
+        al = jn["alias"] as str
+        if aliasTables.has(al) {
+            aliasMap[al] = aliasTables[al]
+        } else {
+            aliasMap[al] = al
+        }
+    }
+
+    gkJson = ""
+    giJson = ""
+    if plan.has("group") && !plan["group"].isNull() {
+        grp = plan["group"]
+        gkJson = grp["key"].stringify()
+        giJson = grp["item"].stringify()
+    }
+
+    tr = UpQueryTranslator(db, aliasMap, params, List<str>(), gkJson, giJson)
+    spec = QuerySpec(baseTable, baseAlias)
+    if plan.has("distinct") && (plan["distinct"] as bool) {
+        spec.distinct = true
+    }
+
+    for i in range(joinsArr.len()) {
+        jn = joinsArr[i]
+        jkStr = jn["kind"] as str
+        al = jn["alias"] as str
+        jKind = JoinKind.Inner
+        if jkStr == "left" { jKind = JoinKind.Left }
+        else if jkStr == "cross" { jKind = JoinKind.Cross }
+        onExpr: Expr? = nil
+        if jKind != JoinKind.Cross && jn.has("on") && !jn["on"].isNull() {
+            onExpr = tr.translateExpr(jn["on"], "")
+        }
+        spec.joins.push(JoinSpec(jKind, aliasMap[al], al, onExpr))
+    }
+
+    if plan.has("where") && !plan["where"].isNull() {
+        spec.wheres.push(tr.translateExpr(plan["where"], ""))
+    }
+    if len(gkJson) > 0 {
+        gExprs = tr.expandGroupBy(json.parse(gkJson))
+        for i in range(len(gExprs)) {
+            spec.groupBy.push(gExprs[i])
+        }
+    }
+    if plan.has("having") && !plan["having"].isNull() {
+        spec.havings.push(tr.translateExpr(plan["having"], ""))
+    }
+    if plan.has("orderby") {
+        ords = plan["orderby"]
+        for i in range(ords.len()) {
+            od = ords[i]
+            dir = SortDir.Asc
+            if (od["dir"] as str).toLower() == "desc" {
+                dir = SortDir.Desc
+            }
+            spec.orderBy.push(OrderSpec(tr.translateExpr(od["expr"], ""), dir))
+        }
+    }
+    selExprs = tr.expandSelect(plan["select"])
+    for i in range(len(selExprs)) {
+        spec.selects.push(selExprs[i])
+    }
+
+    dq = DbQuery(db, baseTable, baseAlias)
+    dq.qb.spec = spec
+    return dq
+}
+
+## Typed `@upqueryProvider` table source enabling native `from u in users ... select ...` SQL pushdown with compile-time field checking.
+##
+## Example:
+## ```up
+## users = DbTable<User>(db, "users")
+## orders = DbTable<Order>(db, "orders")
+## rs = (from u in users join o in orders on u.id == o.userId where u.active == true select (u.name, o.total)).all()
+## ```
+@upqueryProvider
+class DbTable<T> {
+    db: Database
+    tableName: str
+
+    ## Bind a typed `@upqueryProvider` table handle to a Database and SQL table name.
+    ##
+    ## @param db Target Database instance.
+    ## @param tableName Physical SQL table name.
+    func init(db: Database, tableName: str) {
+        this.db = db
+        this.tableName = tableName
+    }
+
+    ## Return the physical SQL table name when this DbTable appears in a JOIN target position.
+    ##
+    ## @return Physical SQL table name.
+    func upquerySource() -> str {
+        return this.tableName
+    }
+
+    ## Begin a native `upquery` SQL pushdown builder chain for this table.
+    ##
+    ## @param alias Query alias bound by `from <alias> in <table>`.
+    ## @return NativeUpQueryBuilder bound to this Database and table.
+    func upqueryBegin(alias: str) -> NativeUpQueryBuilder {
+        return NativeUpQueryBuilder(this.db, this.tableName, alias)
+    }
+
+    ## Open a fluent DbQuery for this table when mixing native `upquery` and builder-style queries.
+    ##
+    ## @param alias Optional SQL table alias.
+    ## @return Fluent DbQuery targeting this table.
+    func query(alias: str = "") -> DbQuery {
+        return this.db.query(this.tableName, alias)
+    }
+}
+
+## Single-shot `@upqueryProvider` table source implementing the `upqueryPlan(planJson, params)` compiler protocol.
+@upqueryProvider
+class SingleShotTable<T> {
+    db: Database
+    tableName: str
+    aliasTables: Map<str, str>
+
+    ## Create a SingleShotTable bound to a Database, SQL table name, and optional join alias-to-table map.
+    ##
+    ## @param db Target Database instance.
+    ## @param tableName Physical SQL table name.
+    ## @param aliasTables Optional map of join aliases to SQL table names.
+    func init(db: Database, tableName: str, aliasTables: Map<str, str> = Map<str, str>()) {
+        this.db = db
+        this.tableName = tableName
+        this.aliasTables = aliasTables
+    }
+
+    ## Return the physical SQL table name.
+    ##
+    ## @return Physical SQL table name.
+    func upquerySource() -> str {
+        return this.tableName
+    }
+
+    ## Compile a compiler-emitted single-shot `upqueryPlan` JSON payload into a parameterized DbQuery.
+    ##
+    ## @param planJson Full query plan JSON emitted by `up v0.4.2`.
+    ## @param params Captured runtime parameters as strings.
+    ## @return Parameterized DbQuery bound to the active Database.
+    func upqueryPlan(planJson: str, params: List<str>) -> DbQuery {
+        return compileUpQueryPlanJson(this.db, this.tableName, planJson, params, this.aliasTables)
+    }
+}

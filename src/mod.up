@@ -21,6 +21,7 @@ import drivers.duckdb
 import hooks
 import pool
 import database
+import upquery
 import migrations.graph
 import migrations.migrator
 import testing.toolkit
