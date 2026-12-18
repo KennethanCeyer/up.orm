@@ -1,0 +1,200 @@
+# up.orm: CTE, JOIN, ORDER BY, Include, SetOp clause specs and Window function builders
+
+import { SqlValue, sqlInt } from types
+import { Expr, ExprKind, IncludeStrategy, SortDir, paramExpr } from query.expr
+
+## Create a SQL window function expression (`FN(args...) OVER (PARTITION BY ... ORDER BY ...)`).
+##
+## @param name Window function name ("ROW_NUMBER", "RANK", "DENSE_RANK", "LAG", "LEAD", "SUM", "AVG").
+## @param args Function arguments (empty for ROW_NUMBER/RANK/DENSE_RANK).
+## @param partBy Partition-by expressions.
+## @param orderCols Order-by expressions inside OVER().
+## @param orderDirs SortDir values matching orderCols.
+## @return Window Expr.
+func winExpr(name: str, args: List<Expr>, partBy: List<Expr>, orderCols: List<Expr>, orderDirs: List<int>) -> Expr {
+    e = Expr(ExprKind.Window)
+    e.op = name
+    e.args = args
+    e.partBy = partBy
+    e.winOrderCols = orderCols
+    e.winOrderDirs = orderDirs
+    return e
+}
+
+## Create `ROW_NUMBER() OVER (PARTITION BY ... ORDER BY ...)`.
+##
+## @param partBy Partition-by expressions.
+## @param orderCols Order-by expressions.
+## @param orderDirs SortDir values matching orderCols.
+## @return ROW_NUMBER window Expr.
+func winRowNumber(partBy: List<Expr>, orderCols: List<Expr>, orderDirs: List<int>) -> Expr {
+    return winExpr("ROW_NUMBER", List<Expr>(), partBy, orderCols, orderDirs)
+}
+
+## Create `RANK() OVER (PARTITION BY ... ORDER BY ...)`.
+##
+## @param partBy Partition-by expressions.
+## @param orderCols Order-by expressions.
+## @param orderDirs SortDir values matching orderCols.
+## @return RANK window Expr.
+func winRank(partBy: List<Expr>, orderCols: List<Expr>, orderDirs: List<int>) -> Expr {
+    return winExpr("RANK", List<Expr>(), partBy, orderCols, orderDirs)
+}
+
+## Create `DENSE_RANK() OVER (PARTITION BY ... ORDER BY ...)`.
+##
+## @param partBy Partition-by expressions.
+## @param orderCols Order-by expressions.
+## @param orderDirs SortDir values matching orderCols.
+## @return DENSE_RANK window Expr.
+func winDenseRank(partBy: List<Expr>, orderCols: List<Expr>, orderDirs: List<int>) -> Expr {
+    return winExpr("DENSE_RANK", List<Expr>(), partBy, orderCols, orderDirs)
+}
+
+## Create `LAG(expr, offset) OVER (PARTITION BY ... ORDER BY ...)`.
+##
+## @param expr Target expression.
+## @param offset Row lookback offset (default 1).
+## @param partBy Partition-by expressions.
+## @param orderCols Order-by expressions.
+## @param orderDirs SortDir values matching orderCols.
+## @return LAG window Expr.
+func winLag(expr: Expr, offset: int, partBy: List<Expr>, orderCols: List<Expr>, orderDirs: List<int>) -> Expr {
+    return winExpr("LAG", [expr, paramExpr(sqlInt(offset))], partBy, orderCols, orderDirs)
+}
+
+## Create `LEAD(expr, offset) OVER (PARTITION BY ... ORDER BY ...)`.
+##
+## @param expr Target expression.
+## @param offset Row lookahead offset (default 1).
+## @param partBy Partition-by expressions.
+## @param orderCols Order-by expressions.
+## @param orderDirs SortDir values matching orderCols.
+## @return LEAD window Expr.
+func winLead(expr: Expr, offset: int, partBy: List<Expr>, orderCols: List<Expr>, orderDirs: List<int>) -> Expr {
+    return winExpr("LEAD", [expr, paramExpr(sqlInt(offset))], partBy, orderCols, orderDirs)
+}
+
+## Create `SUM(expr) OVER (PARTITION BY ... ORDER BY ...)`.
+##
+## @param expr Target numeric expression.
+## @param partBy Partition-by expressions.
+## @param orderCols Order-by expressions.
+## @param orderDirs SortDir values matching orderCols.
+## @return Running/partition SUM window Expr.
+func winSum(expr: Expr, partBy: List<Expr>, orderCols: List<Expr>, orderDirs: List<int>) -> Expr {
+    return winExpr("SUM", [expr], partBy, orderCols, orderDirs)
+}
+
+## Create `AVG(expr) OVER (PARTITION BY ... ORDER BY ...)`.
+##
+## @param expr Target numeric expression.
+## @param partBy Partition-by expressions.
+## @param orderCols Order-by expressions.
+## @param orderDirs SortDir values matching orderCols.
+## @return Running/partition AVG window Expr.
+func winAvg(expr: Expr, partBy: List<Expr>, orderCols: List<Expr>, orderDirs: List<int>) -> Expr {
+    return winExpr("AVG", [expr], partBy, orderCols, orderDirs)
+}
+
+## SQL JOIN clause specification.
+class JoinSpec {
+    kind: int
+    table: str
+    alias: str
+    onExpr: Expr?
+    subqueryIdx: int
+
+    ## Create a JoinSpec.
+    ##
+    ## @param kind JoinKind discriminant.
+    ## @param table Target table name (empty when joining a LATERAL subquery).
+    ## @param alias Optional alias for the joined table.
+    ## @param onExpr Join ON condition (nil for CROSS JOIN).
+    ## @param subqueryIdx Index into QuerySpec.subqueries for LATERAL/derived joins (-1 if plain table).
+    func init(kind: int, table: str, alias: str, onExpr: Expr?, subqueryIdx: int = -1) {
+        this.kind = kind
+        this.table = table
+        this.alias = alias
+        this.onExpr = onExpr
+        this.subqueryIdx = subqueryIdx
+    }
+}
+
+## SQL ORDER BY item specification.
+class OrderSpec {
+    expr: Expr
+    dir: int
+    nullsFirst: bool
+    hasNullsOrder: bool
+
+    ## Create an OrderSpec.
+    ##
+    ## @param expr Expression to sort by.
+    ## @param dir SortDir.Asc or SortDir.Desc.
+    ## @param hasNullsOrder Whether NULLS FIRST/LAST is explicitly specified.
+    ## @param nullsFirst True for NULLS FIRST, false for NULLS LAST.
+    func init(expr: Expr, dir: int = SortDir.Asc, hasNullsOrder: bool = false, nullsFirst: bool = false) {
+        this.expr = expr
+        this.dir = dir
+        this.hasNullsOrder = hasNullsOrder
+        this.nullsFirst = nullsFirst
+    }
+}
+
+## Common Table Expression (`WITH [RECURSIVE] name AS (...)`) specification.
+class CteSpec {
+    name: str
+    recursive: bool
+    columns: List<str>
+    subqueryIdx: int
+    rawSql: str
+    rawParams: List<SqlValue>
+
+    ## Create a CteSpec referencing a subquery index or raw SQL body.
+    ##
+    ## @param name CTE alias name.
+    ## @param recursive True for `WITH RECURSIVE`.
+    ## @param columns Optional explicit CTE column names.
+    ## @param subqueryIdx Index into QuerySpec.subqueries (-1 when using rawSql).
+    ## @param rawSql Optional raw SQL body (for recursive UNION ALL anchor+step).
+    ## @param rawParams Bound parameters for rawSql.
+    func init(name: str, recursive: bool, columns: List<str>, subqueryIdx: int, rawSql: str = "", rawParams: List<SqlValue> = List<SqlValue>()) {
+        this.name = name
+        this.recursive = recursive
+        this.columns = columns
+        this.subqueryIdx = subqueryIdx
+        this.rawSql = rawSql
+        this.rawParams = rawParams
+    }
+}
+
+## Eager relation include specification attached to a QuerySpec.
+class IncludeSpec {
+    relationName: str
+    strategy: int
+
+    ## Create an IncludeSpec.
+    ##
+    ## @param relationName Declared relation name from TableMeta.
+    ## @param strategy IncludeStrategy.BatchIn or IncludeStrategy.Join.
+    func init(relationName: str, strategy: int = IncludeStrategy.BatchIn) {
+        this.relationName = relationName
+        this.strategy = strategy
+    }
+}
+
+## Compound set operation clause (`UNION`, `UNION ALL`, `INTERSECT`, `EXCEPT`) referencing an embedded subquery index.
+class SetOpSpec {
+    kind: int
+    subqueryIdx: int
+
+    ## Create a SetOpSpec entry.
+    ##
+    ## @param kind SetOpKind discriminant.
+    ## @param subqueryIdx Index into QuerySpec.subqueries for the right-hand SELECT query.
+    func init(kind: int, subqueryIdx: int) {
+        this.kind = kind
+        this.subqueryIdx = subqueryIdx
+    }
+}

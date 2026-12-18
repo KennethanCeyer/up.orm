@@ -1,0 +1,172 @@
+# up.orm: Query timeout enforcement, rich SQL error diagnostics, and EXPLAIN / EXPLAIN ANALYZE helpers
+
+import time
+import {
+    DialectKind,
+    ExplainPlan,
+    OrmErrorKind,
+    ResultSet,
+    SqlValue,
+    classifyConstraintError,
+    emptyResultSet,
+    ormDiagnosticErr,
+    ormErrorCode,
+    validateParamBindings
+} from types
+import { QuerySpec } from query.select
+import { ReplicaRouter } from pool
+
+## Enforce a query timeout against measured microsecond latency, throwing QueryTimeoutError with an actionable hint on breach.
+##
+## @param sql SQL statement that executed.
+## @param elapsedUs Measured execution duration in microseconds.
+## @param timeoutMs Effective timeout threshold in milliseconds (0 disables enforcement).
+func enforceDbQueryTimeout(sql: str, elapsedUs: int, timeoutMs: int) {
+    if timeoutMs > 0 && elapsedUs > timeoutMs * 1000 {
+        throw ormDiagnosticErr(
+            OrmErrorKind.QueryTimeout,
+            "query exceeded timeout of " + str(timeoutMs) + "ms (elapsed " + str(elapsedUs / 1000) + "ms)",
+            sql,
+            "Add an index, inspect the plan with query.explain(), or raise the limit via query.timeout(ms) / db.setQueryTimeoutMs(ms).",
+            -1,
+            -1,
+            -1,
+            "57014"
+        )
+    }
+}
+
+## Enrich a raw driver Error with the executed SQL snippet, parameter count, and a targeted fix hint.
+##
+## @param e Original thrown Error.
+## @param sql SQL statement associated with the failure.
+## @param params Bound parameters (used only for safe count context).
+## @return Enriched diagnostic Error.
+func wrapDbQueryError(e: Error, sql: str, params: List<SqlValue>) -> Error {
+    msg = e.message()
+    if msg.contains("\n  Hint:") {
+        return e
+    }
+    low = msg.toLower()
+    kind = OrmErrorKind.Query
+    hint = "Inspect the SQL snippet and bound parameter types (" + str(len(params)) + " param(s)); run query.explain() to validate table and index resolution."
+    if low.contains("no such table") || low.contains("doesn't exist") || low.contains("does not exist") {
+        hint = "Ensure the table is registered and created via db.syncSchema() or Migrator.migrateUp()."
+    } else if low.contains("no such column") || low.contains("unknown column") {
+        hint = "Check @column names against your TableMeta or run diffSchemaGraphs() to detect schema drift."
+    } else if low.contains("syntax error") || low.contains("near ") {
+        kind = OrmErrorKind.Syntax
+        hint = "Verify dialect quoting, keyword spelling, and bind placeholder syntax (?, $N, @pN, :N)."
+    } else if low.contains("unique") || low.contains("constraint") || low.contains("foreign key") || low.contains("not null") || low.contains("check") {
+        kind = classifyConstraintError(msg)
+        hint = "Use db.upsert(...) for idempotent writes or verify PRIMARY KEY, UNIQUE, FOREIGN KEY, NOT NULL, and CHECK constraints."
+    }
+    if msg.contains("\n  SQL:") {
+        if kind == OrmErrorKind.Syntax && !msg.contains("SyntaxError") {
+            return Error(ormErrorCode(kind), "SyntaxError: " + msg + "\n  Hint: " + hint)
+        }
+        return Error(ormErrorCode(kind), msg + "\n  Hint: " + hint)
+    }
+    return ormDiagnosticErr(kind, msg, sql, hint)
+}
+
+## Format execution plan rows returned by a SQL driver into clean human-readable plan lines.
+##
+## @param rs ResultSet returned by an EXPLAIN / EXPLAIN QUERY PLAN statement.
+## @return List of formatted plan step lines.
+func extractDbExplainLines(rs: ResultSet) -> List<str> {
+    lines = List<str>()
+    for i in range(rs.rowCount()) {
+        r = rs.rows[i]
+        if r.has("detail") {
+            lines.push(r.getStr("detail"))
+        } else if r.has("QUERY PLAN") {
+            lines.push(r.getStr("QUERY PLAN"))
+        } else {
+            sb = StrBuf()
+            for c in range(r.len()) {
+                if c > 0 { sb.append(" | ") }
+                sb.append(r.at(c).toDisplay())
+            }
+            lines.push(sb.str())
+        }
+    }
+    return lines
+}
+
+## Inspect the execution plan (`EXPLAIN` or `EXPLAIN ANALYZE`) for a normalized QuerySpec on `router`.
+##
+## @param router Active ReplicaRouter.
+## @param inTx Whether the caller is inside an active transaction.
+## @param effSpec Effective QuerySpec (already soft-delete filtered).
+## @param analyze When true, runs `EXPLAIN ANALYZE` and captures live timing/row count.
+## @return Structured ExplainPlan.
+func explainSpecOnRouter(router: ReplicaRouter, inTx: bool, effSpec: QuerySpec, analyze: bool) -> ExplainPlan {
+    drv = router.forRead(inTx)
+    d = drv.dialect()
+    compiled = d.compileSelect(effSpec)
+    explainSql = d.compileExplain(compiled.sql, analyze)
+    t0 = time.nowNs()
+    if drv.supportsStructuredExec() {
+        lines = List<str>()
+        lines.push("SCAN TABLE " + effSpec.table)
+        for ji in range(len(effSpec.joins)) {
+            lines.push("JOIN TABLE " + effSpec.joins[ji].table)
+        }
+        if len(effSpec.wheres) > 0 { lines.push("FILTER (" + str(len(effSpec.wheres)) + " predicate(s))") }
+        if len(effSpec.groupBy) > 0 { lines.push("GROUP BY (" + str(len(effSpec.groupBy)) + " key(s))") }
+        if len(effSpec.orderBy) > 0 { lines.push("SORT (" + str(len(effSpec.orderBy)) + " key(s))") }
+        if effSpec.limitVal >= 0 { lines.push("LIMIT " + str(effSpec.limitVal)) }
+        rowCnt = 0
+        if analyze {
+            res = drv.execQuerySpec(effSpec)
+            rowCnt = res.rowCount()
+        }
+        durUs = (time.nowNs() - t0) / 1000
+        if analyze { lines.push("ACTUAL TIME=" + str(durUs) + "us ROWS=" + str(rowCnt)) }
+        return ExplainPlan(compiled.sql, explainSql, d.name(), analyze, durUs, lines, emptyResultSet())
+    }
+    rs = drv.query(explainSql, compiled.params)
+    lines = extractDbExplainLines(rs)
+    dk = drv.dialectKind()
+    if analyze && (dk == DialectKind.Sqlite || dk == DialectKind.LibSql) {
+        tExec = time.nowNs()
+        actualRs = drv.query(compiled.sql, compiled.params)
+        execUs = (time.nowNs() - tExec) / 1000
+        lines.push("ACTUAL TIME=" + str(execUs) + "us ROWS=" + str(actualRs.rowCount()))
+    }
+    durUs = (time.nowNs() - t0) / 1000
+    return ExplainPlan(compiled.sql, explainSql, d.name(), analyze, durUs, lines, rs)
+}
+
+## Inspect the execution plan (`EXPLAIN` or `EXPLAIN ANALYZE`) for a parameterized raw SQL statement on `router`.
+##
+## @param router Active ReplicaRouter.
+## @param inTx Whether the caller is inside an active transaction.
+## @param sql Raw SQL SELECT statement with dialect placeholders.
+## @param params Ordered bound SqlValue list (validated against placeholders).
+## @param analyze When true, runs `EXPLAIN ANALYZE` with execution timing.
+## @return Structured ExplainPlan.
+func explainRawOnRouter(router: ReplicaRouter, inTx: bool, sql: str, params: List<SqlValue>, analyze: bool) -> ExplainPlan {
+    validateParamBindings(sql, params)
+    drv = router.forRead(inTx)
+    d = drv.dialect()
+    explainSql = d.compileExplain(sql, analyze)
+    t0 = time.nowNs()
+    if drv.supportsStructuredExec() {
+        lines = ["MEMORY RAW PLAN: " + sql]
+        durUs = (time.nowNs() - t0) / 1000
+        return ExplainPlan(sql, explainSql, d.name(), analyze, durUs, lines, emptyResultSet())
+    }
+    rs = drv.query(explainSql, params)
+    lines = extractDbExplainLines(rs)
+    dk = drv.dialectKind()
+    if analyze && (dk == DialectKind.Sqlite || dk == DialectKind.LibSql) {
+        tExec = time.nowNs()
+        actualRs = drv.query(sql, params)
+        execUs = (time.nowNs() - tExec) / 1000
+        lines.push("ACTUAL TIME=" + str(execUs) + "us ROWS=" + str(actualRs.rowCount()))
+    }
+    durUs = (time.nowNs() - t0) / 1000
+    return ExplainPlan(sql, explainSql, d.name(), analyze, durUs, lines, rs)
+}

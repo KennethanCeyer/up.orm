@@ -1,0 +1,271 @@
+# up.orm: Fluent SQL mutation builders for INSERT, UPSERT, UPDATE, and DELETE specifications
+
+import { SqlValue, sqlNull } from types
+import { Expr } from query.expr
+
+## Fluent dialect-agnostic INSERT / multi-row INSERT specification builder.
+class InsertBuilder {
+    table: str
+    columns: List<str>
+    rows: List<List<SqlValue>>
+    returningCols: List<str>
+
+    ## Create an InsertBuilder targeting `table`.
+    ##
+    ## @param table Physical SQL table name.
+    func init(table: str) {
+        this.table = table
+        this.columns = List<str>()
+        this.rows = List<List<SqlValue>>()
+        this.returningCols = List<str>()
+    }
+
+    ## Set ordered physical column names for the INSERT statement.
+    ##
+    ## @param cols Ordered SQL column names.
+    ## @return Self InsertBuilder.
+    func cols(cols: List<str>) -> InsertBuilder {
+        this.columns = cols
+        return this
+    }
+
+    ## Append one ordered value row matching `columns`.
+    ##
+    ## @param vals Ordered SqlValue list.
+    ## @return Self InsertBuilder.
+    func values(vals: List<SqlValue>) -> InsertBuilder {
+        this.rows.push(vals)
+        return this
+    }
+
+    ## Append a column/value map as a single row, initializing `columns` in sorted order when unset.
+    ##
+    ## @param rowMap Column-to-SqlValue map.
+    ## @return Self InsertBuilder.
+    func row(rowMap: Map<str, SqlValue>) -> InsertBuilder {
+        if len(this.columns) == 0 {
+            ks = rowMap.keys()
+            ks.sort()
+            this.columns = ks
+        }
+        vals = List<SqlValue>()
+        for i in range(len(this.columns)) {
+            cn = this.columns[i]
+            if rowMap.has(cn) { vals.push(rowMap[cn]) }
+            else { vals.push(sqlNull()) }
+        }
+        this.rows.push(vals)
+        return this
+    }
+
+    ## Request RETURNING / OUTPUT INSERTED columns.
+    ##
+    ## @param cols Column names to return after insert.
+    ## @return Self InsertBuilder.
+    func returning(cols: List<str>) -> InsertBuilder {
+        this.returningCols = cols
+        return this
+    }
+}
+
+## Fluent dialect-agnostic UPSERT (`ON CONFLICT`, `ON DUPLICATE KEY UPDATE`, or `MERGE INTO`) builder.
+class UpsertBuilder {
+    table: str
+    columns: List<str>
+    vals: List<SqlValue>
+    conflictCols: List<str>
+    updateCols: List<str>
+    returningCols: List<str>
+
+    ## Create an UpsertBuilder targeting `table`.
+    ##
+    ## @param table Physical SQL table name.
+    func init(table: str) {
+        this.table = table
+        this.columns = List<str>()
+        this.vals = List<SqlValue>()
+        this.conflictCols = List<str>()
+        this.updateCols = List<str>()
+        this.returningCols = List<str>()
+    }
+
+    ## Set column names and matching values from a Map.
+    ##
+    ## @param rowMap Column-to-SqlValue map.
+    ## @return Self UpsertBuilder.
+    func valuesMap(rowMap: Map<str, SqlValue>) -> UpsertBuilder {
+        ks = rowMap.keys()
+        ks.sort()
+        this.columns = ks
+        this.vals = List<SqlValue>()
+        for i in range(len(ks)) { this.vals.push(rowMap[ks[i]]) }
+        return this
+    }
+
+    ## Set explicit ordered columns and matching values.
+    ##
+    ## @param cols Ordered SQL column names.
+    ## @param vals Ordered SqlValue list.
+    ## @return Self UpsertBuilder.
+    func colsValues(cols: List<str>, vals: List<SqlValue>) -> UpsertBuilder {
+        this.columns = cols
+        this.vals = vals
+        return this
+    }
+
+    ## Specify the unique/primary-key conflict target columns.
+    ##
+    ## @param cols Conflict target column names.
+    ## @return Self UpsertBuilder.
+    func onConflict(cols: List<str>) -> UpsertBuilder {
+        this.conflictCols = cols
+        return this
+    }
+
+    ## Specify columns updated on conflict (leave empty for DO NOTHING).
+    ##
+    ## @param cols Column names to update on conflict.
+    ## @return Self UpsertBuilder.
+    func doUpdate(cols: List<str>) -> UpsertBuilder {
+        this.updateCols = cols
+        return this
+    }
+
+    ## Request RETURNING columns after upsert.
+    ##
+    ## @param cols Column names to return.
+    ## @return Self UpsertBuilder.
+    func returning(cols: List<str>) -> UpsertBuilder {
+        this.returningCols = cols
+        return this
+    }
+}
+
+## Fluent dialect-agnostic UPDATE specification builder.
+class UpdateBuilder {
+    table: str
+    columns: List<str>
+    vals: List<SqlValue>
+    wheres: List<Expr>
+    returningCols: List<str>
+
+    ## Create an UpdateBuilder targeting `table`.
+    ##
+    ## @param table Physical SQL table name.
+    func init(table: str) {
+        this.table = table
+        this.columns = List<str>()
+        this.vals = List<SqlValue>()
+        this.wheres = List<Expr>()
+        this.returningCols = List<str>()
+    }
+
+    ## Add a single column assignment (`SET colName = val`).
+    ##
+    ## @param colName Target column name.
+    ## @param val Bound SqlValue.
+    ## @return Self UpdateBuilder.
+    func set(colName: str, val: SqlValue) -> UpdateBuilder {
+        this.columns.push(colName)
+        this.vals.push(val)
+        return this
+    }
+
+    ## Add multiple column assignments from a Map in sorted column order.
+    ##
+    ## @param patch Column-to-SqlValue patch map.
+    ## @return Self UpdateBuilder.
+    func setMap(patch: Map<str, SqlValue>) -> UpdateBuilder {
+        ks = patch.keys()
+        ks.sort()
+        for i in range(len(ks)) {
+            this.columns.push(ks[i])
+            this.vals.push(patch[ks[i]])
+        }
+        return this
+    }
+
+    ## Append a WHERE predicate constraining updated rows.
+    ##
+    ## @param pred Boolean Expr predicate.
+    ## @return Self UpdateBuilder.
+    func filter(pred: Expr) -> UpdateBuilder {
+        this.wheres.push(pred)
+        return this
+    }
+
+    ## Request RETURNING columns after update.
+    ##
+    ## @param cols Column names to return.
+    ## @return Self UpdateBuilder.
+    func returning(cols: List<str>) -> UpdateBuilder {
+        this.returningCols = cols
+        return this
+    }
+}
+
+## Fluent dialect-agnostic DELETE specification builder.
+class DeleteBuilder {
+    table: str
+    wheres: List<Expr>
+    returningCols: List<str>
+
+    ## Create a DeleteBuilder targeting `table`.
+    ##
+    ## @param table Physical SQL table name.
+    func init(table: str) {
+        this.table = table
+        this.wheres = List<Expr>()
+        this.returningCols = List<str>()
+    }
+
+    ## Append a WHERE predicate constraining deleted rows.
+    ##
+    ## @param pred Boolean Expr predicate.
+    ## @return Self DeleteBuilder.
+    func filter(pred: Expr) -> DeleteBuilder {
+        this.wheres.push(pred)
+        return this
+    }
+
+    ## Request RETURNING columns after delete.
+    ##
+    ## @param cols Column names to return.
+    ## @return Self DeleteBuilder.
+    func returning(cols: List<str>) -> DeleteBuilder {
+        this.returningCols = cols
+        return this
+    }
+}
+
+## Construct a fluent InsertBuilder for `table`.
+##
+## @param table Target table name.
+## @return Fresh InsertBuilder.
+func insertInto(table: str) -> InsertBuilder {
+    return InsertBuilder(table)
+}
+
+## Construct a fluent UpsertBuilder for `table`.
+##
+## @param table Target table name.
+## @return Fresh UpsertBuilder.
+func upsertInto(table: str) -> UpsertBuilder {
+    return UpsertBuilder(table)
+}
+
+## Construct a fluent UpdateBuilder for `table`.
+##
+## @param table Target table name.
+## @return Fresh UpdateBuilder.
+func updateTable(table: str) -> UpdateBuilder {
+    return UpdateBuilder(table)
+}
+
+## Construct a fluent DeleteBuilder for `table`.
+##
+## @param table Target table name.
+## @return Fresh DeleteBuilder.
+func deleteFrom(table: str) -> DeleteBuilder {
+    return DeleteBuilder(table)
+}

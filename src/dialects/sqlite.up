@@ -1,7 +1,7 @@
 # up.orm: SQLite 3 SQL Dialect (RETURNING, ON CONFLICT, JSON1, WAL pragmas, AUTOINCREMENT)
 
 import { DialectKind, IsolationLevel, LockMode, SqlType } from types
-import { ColumnMeta } from schema
+import { ColumnMeta } from schema.meta
 import { SqlDialect, quoteDoubleIdent } from dialect
 
 ## SQLite 3 dialect supporting `?` placeholders, `"ident"` quoting, RETURNING, ON CONFLICT, and JSON1.

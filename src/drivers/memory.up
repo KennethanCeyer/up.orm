@@ -17,18 +17,11 @@ import {
     sqlNull,
     sqlStr
 } from types
-import { ColumnMeta, TableMeta } from schema
-import {
-    Expr,
-    ExprKind,
-    JoinKind,
-    OrderSpec,
-    QuerySpec,
-    SetOpKind,
-    SortDir,
-    evalAggOnGroup,
-    evalExprOnRow
-} from query
+import { ColumnMeta, TableMeta } from schema.meta
+import { Expr, ExprKind, JoinKind, SetOpKind, SortDir } from query.expr
+import { OrderSpec } from query.cte_window
+import { QuerySpec } from query.select
+import { evalAggOnGroup, evalExprOnRow } from query.eval
 import { DbDriver } from driver
 
 ## Internal in-memory table storage with schema metadata, auto-increment sequence, and row maps.
@@ -716,9 +709,15 @@ class MemoryDriver : DbDriver {
             }
         }
 
-        # 1. Load base table rows
+        # 1. Load base table rows (supports derived-table subquery, CTE, or physical table)
         baseTbl = MemTable(spec.table, nil)
-        if cteMap.has(spec.table) {
+        if spec.fromSubqueryIdx >= 0 {
+            subRs = this.execQueryWithCtes(spec.subqueries[spec.fromSubqueryIdx], cteMap)
+            baseTbl.columns = subRs.columns
+            for ri in range(subRs.rowCount()) {
+                baseTbl.rows.push(subRs.rows[ri].toMap())
+            }
+        } else if cteMap.has(spec.table) {
             baseTbl = cteMap[spec.table]
         } else {
             baseTbl = this.getTable(spec.table)

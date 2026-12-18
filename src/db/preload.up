@@ -1,0 +1,492 @@
+# up.orm: N+1-free Relation Preloader (Batch IN & Single-Query LEFT JOIN strategies), multi-level dot paths, and atomic Nested Create/Upsert
+
+import {
+    ExecResult,
+    HydratedRow,
+    OrmErrorKind,
+    Row,
+    SqlValue,
+    buildColIndex,
+    emptyResultSet,
+    ormErr,
+    sqlInt
+} from types
+import { ColumnMeta, RelationKind, RelationMeta, TableMeta } from schema.meta
+import { IncludeStrategy, col, tcol } from query.expr
+import { IncludeSpec } from query.cte_window
+import { QueryBuilder, QuerySpec } from query.select
+import { Database } from db.client
+import { Transaction } from db.tx
+import db.mutations
+
+## Preload a `hasMany` or `hasOne` relation across parent HydratedRows using chunked `WHERE fk IN (...)` queries (0 N+1).
+##
+## @param rel RelationMeta with kind HasMany or HasOne.
+## @param parents Parent HydratedRows to hydrate in-place.
+func Database.preloadHasManyOrOne(rel: RelationMeta, parents: List<HydratedRow>) {
+    inChunk = 500
+    keys = List<SqlValue>()
+    seen = Map<str, int>()
+    localOff = parents[0].row.offsetOf(rel.localKey)
+    for i in range(len(parents)) {
+        pr = parents[i].row
+        off = localOff
+        if off < 0 || off >= len(pr.values) { off = pr.offsetOf(rel.localKey) }
+        if off >= 0 {
+            kv = pr.values[off]
+            ks = kv.keyStr()
+            if !kv.isNull() && !seen.has(ks) {
+                seen[ks] = 1
+                keys.push(kv)
+            }
+        }
+    }
+    if len(keys) == 0 {
+        for i in range(len(parents)) { parents[i].setRelation(rel.name, List<Row>()) }
+        return
+    }
+    grouped = Map<str, List<Row>>()
+    kIdx = 0
+    while kIdx < len(keys) {
+        kEnd = kIdx + inChunk
+        if kEnd > len(keys) { kEnd = len(keys) }
+        subKeys = List<SqlValue>()
+        for ki in range(kIdx, kEnd) { subKeys.push(keys[ki]) }
+        childSpec = QueryBuilder(rel.targetTable).filter(col(rel.foreignKey).inValues(subKeys)).spec
+        childRs = this.executeQuerySpec(childSpec)
+        if childRs.rowCount() > 0 {
+            fkOff = childRs.rows[0].offsetOf(rel.foreignKey)
+            if fkOff >= 0 {
+                for ci in range(childRs.rowCount()) {
+                    cr = childRs.rows[ci]
+                    gk = cr.values[fkOff].keyStr()
+                    if !grouped.has(gk) { grouped[gk] = List<Row>() }
+                    grouped[gk].push(cr)
+                }
+            }
+        }
+        kIdx = kEnd
+    }
+    for i in range(len(parents)) {
+        pr = parents[i].row
+        off = localOff
+        if off < 0 || off >= len(pr.values) { off = pr.offsetOf(rel.localKey) }
+        if off >= 0 {
+            pk = pr.values[off].keyStr()
+            if grouped.has(pk) { parents[i].setRelation(rel.name, grouped[pk]) }
+            else { parents[i].setRelation(rel.name, List<Row>()) }
+        }
+    }
+}
+
+## Preload a `belongsTo` relation across parent HydratedRows using chunked `WHERE pk IN (...)` queries (0 N+1).
+##
+## @param rel RelationMeta with kind BelongsTo.
+## @param parents Child HydratedRows whose owner rows will be hydrated.
+func Database.preloadBelongsTo(rel: RelationMeta, parents: List<HydratedRow>) {
+    inChunk = 500
+    fkVals = List<SqlValue>()
+    seen = Map<str, int>()
+    for i in range(len(parents)) {
+        if parents[i].row.has(rel.foreignKey) {
+            fv = parents[i].row.get(rel.foreignKey)
+            ks = fv.keyStr()
+            if !fv.isNull() && !seen.has(ks) {
+                seen[ks] = 1
+                fkVals.push(fv)
+            }
+        }
+    }
+    if len(fkVals) == 0 {
+        for i in range(len(parents)) { parents[i].setRelation(rel.name, List<Row>()) }
+        return
+    }
+    byKey = Map<str, Row>()
+    kIdx = 0
+    while kIdx < len(fkVals) {
+        kEnd = kIdx + inChunk
+        if kEnd > len(fkVals) { kEnd = len(fkVals) }
+        subFk = List<SqlValue>()
+        for ki in range(kIdx, kEnd) { subFk.push(fkVals[ki]) }
+        ownerSpec = QueryBuilder(rel.targetTable).filter(col(rel.localKey).inValues(subFk)).spec
+        ownerRs = this.executeQuerySpec(ownerSpec)
+        if ownerRs.rowCount() > 0 {
+            lkOff = ownerRs.rows[0].offsetOf(rel.localKey)
+            if lkOff >= 0 {
+                for oi in range(ownerRs.rowCount()) {
+                    ow = ownerRs.rows[oi]
+                    byKey[ow.values[lkOff].keyStr()] = ow
+                }
+            }
+        }
+        kIdx = kEnd
+    }
+    for i in range(len(parents)) {
+        if parents[i].row.has(rel.foreignKey) {
+            fk = parents[i].row.get(rel.foreignKey).keyStr()
+            if byKey.has(fk) { parents[i].setRelation(rel.name, [byKey[fk]]) }
+            else { parents[i].setRelation(rel.name, List<Row>()) }
+        }
+    }
+}
+
+## Preload a `manyToMany` relation across parent HydratedRows via batched join-table + target-table `IN` queries (0 N+1).
+##
+## @param rel RelationMeta with kind ManyToMany and configured throughTable.
+## @param parents Parent HydratedRows to hydrate in-place.
+func Database.preloadManyToMany(rel: RelationMeta, parents: List<HydratedRow>) {
+    pKeys = List<SqlValue>()
+    seen = Map<str, int>()
+    for i in range(len(parents)) {
+        if parents[i].row.has(rel.localKey) {
+            kv = parents[i].row.get(rel.localKey)
+            ks = kv.keyStr()
+            if !kv.isNull() && !seen.has(ks) {
+                seen[ks] = 1
+                pKeys.push(kv)
+            }
+        }
+    }
+    if len(pKeys) == 0 {
+        for i in range(len(parents)) { parents[i].setRelation(rel.name, List<Row>()) }
+        return
+    }
+    joinRs = this.executeQuerySpec(QueryBuilder(rel.throughTable).filter(col(rel.throughLocalKey).inValues(pKeys)).spec)
+    tKeys = List<SqlValue>()
+    tSeen = Map<str, int>()
+    links = Map<str, List<str>>()
+    for ji in range(joinRs.rowCount()) {
+        jr = joinRs.rows[ji]
+        lk = jr.get(rel.throughLocalKey).keyStr()
+        fv = jr.get(rel.throughForeignKey)
+        fk = fv.keyStr()
+        if !links.has(lk) { links[lk] = List<str>() }
+        links[lk].push(fk)
+        if !fv.isNull() && !tSeen.has(fk) {
+            tSeen[fk] = 1
+            tKeys.push(fv)
+        }
+    }
+    if len(tKeys) == 0 {
+        for i in range(len(parents)) { parents[i].setRelation(rel.name, List<Row>()) }
+        return
+    }
+    targetRs = this.executeQuerySpec(QueryBuilder(rel.targetTable).filter(col("id").inValues(tKeys)).spec)
+    tById = Map<str, Row>()
+    for ti in range(targetRs.rowCount()) {
+        tr = targetRs.rows[ti]
+        if tr.has("id") { tById[tr.get("id").keyStr()] = tr }
+    }
+    for i in range(len(parents)) {
+        pk = parents[i].row.get(rel.localKey).keyStr()
+        attached = List<Row>()
+        if links.has(pk) {
+            fks = links[pk]
+            for fi in range(len(fks)) {
+                if tById.has(fks[fi]) { attached.push(tById[fks[fi]]) }
+            }
+        }
+        parents[i].setRelation(rel.name, attached)
+    }
+}
+
+## Eagerly load a single direct relation (`HasOne`, `HasMany`, or `BelongsTo`) via a single SQL `LEFT JOIN` query (`IncludeStrategy.Join`).
+##
+## @param spec Base QuerySpec targeting the parent table.
+## @param rel Declared RelationMeta to join.
+## @return List of HydratedRow objects hydrated in 1 SQL roundtrip.
+func Database.preloadViaJoin(spec: QuerySpec, rel: RelationMeta) -> List<HydratedRow> {
+    pMetaOpt = this.schema.get(spec.table)
+    tMetaOpt = this.schema.get(rel.targetTable)
+    if pMetaOpt == nil || tMetaOpt == nil {
+        rs = this.executeQuerySpec(spec)
+        out = List<HydratedRow>()
+        for i in range(rs.rowCount()) { out.push(HydratedRow(rs.rows[i])) }
+        this.preloadRelationBatch(rel, out)
+        return out
+    }
+    pMeta = pMetaOpt as TableMeta
+    tMeta = tMetaOpt as TableMeta
+    pCols = pMeta.columnNames()
+    tCols = tMeta.columnNames()
+    pAlias = spec.tableAlias
+    if len(pAlias) == 0 { pAlias = "__p" }
+    tAlias = "__r"
+
+    qb = QueryBuilder(spec.table, pAlias)
+    for i in range(len(pCols)) { _ = qb.selectExpr(tcol(pAlias, pCols[i]).asAlias("__p_" + pCols[i])) }
+    for i in range(len(tCols)) { _ = qb.selectExpr(tcol(tAlias, tCols[i]).asAlias("__r_" + tCols[i])) }
+    if rel.kind == RelationKind.BelongsTo {
+        _ = qb.leftJoin(rel.targetTable, tcol(pAlias, rel.foreignKey).eq(tcol(tAlias, rel.localKey)), tAlias)
+    } else {
+        _ = qb.leftJoin(rel.targetTable, tcol(pAlias, rel.localKey).eq(tcol(tAlias, rel.foreignKey)), tAlias)
+    }
+    for wi in range(len(spec.wheres)) { _ = qb.filter(spec.wheres[wi].clone()) }
+    for oi in range(len(spec.orderBy)) { _ = qb.orderByExpr(spec.orderBy[oi].expr.clone(), spec.orderBy[oi].dir) }
+    qb.spec.includeSoftDeleted = spec.includeSoftDeleted
+    qb.spec.onlySoftDeleted = spec.onlySoftDeleted
+    joinedRs = this.executeQuerySpec(qb.spec)
+
+    pIdxMap = buildColIndex(pCols)
+    tIdxMap = buildColIndex(tCols)
+    pKeyCol = rel.localKey
+    if rel.kind == RelationKind.BelongsTo {
+        pkOpt = pMeta.primaryKeyColumn()
+        if pkOpt != nil { pKeyCol = (pkOpt as ColumnMeta).columnName }
+    }
+    byParent = Map<str, HydratedRow>()
+    ordered = List<HydratedRow>()
+    for ri in range(joinedRs.rowCount()) {
+        jr = joinedRs.rows[ri]
+        pVals = List<SqlValue>()
+        for ci in range(len(pCols)) { pVals.push(jr.get("__p_" + pCols[ci])) }
+        pRow = Row(pCols, pIdxMap, pVals)
+        pKey = pRow.get(pKeyCol).keyStr()
+        if !byParent.has(pKey) {
+            hr = HydratedRow(pRow)
+            hr.setRelation(rel.name, List<Row>())
+            byParent[pKey] = hr
+            ordered.push(hr)
+        }
+        tVals = List<SqlValue>()
+        anyNonNull = false
+        for ci in range(len(tCols)) {
+            tv = jr.get("__r_" + tCols[ci])
+            if !tv.isNull() { anyNonNull = true }
+            tVals.push(tv)
+        }
+        if anyNonNull {
+            byParent[pKey].relations[rel.name].push(Row(tCols, tIdxMap, tVals))
+        }
+    }
+    return ordered
+}
+
+## Preload a single RelationMeta across all parent HydratedRows using chunked batched `IN (...)` queries (0 N+1).
+##
+## @param rel RelationMeta describing the association.
+## @param parents Parent HydratedRows.
+func Database.preloadRelationBatch(rel: RelationMeta, parents: List<HydratedRow>) {
+    if len(parents) == 0 { return }
+    if rel.kind == RelationKind.HasMany || rel.kind == RelationKind.HasOne {
+        this.preloadHasManyOrOne(rel, parents)
+    } else if rel.kind == RelationKind.BelongsTo {
+        this.preloadBelongsTo(rel, parents)
+    } else if rel.kind == RelationKind.ManyToMany {
+        this.preloadManyToMany(rel, parents)
+    }
+}
+
+## Recursively preload a dot-separated relation path across parent HydratedRows using batched `IN` queries at each level (0 N+1).
+##
+## @param ownerTable Physical table name of `parents`.
+## @param parents Parent HydratedRows at the current nesting depth.
+## @param segs Dot-split relation path segments (for example `["orders", "payments"]`).
+## @param depth Current index into `segs`.
+func Database.preloadRelationPath(ownerTable: str, parents: List<HydratedRow>, segs: List<str>, depth: int) {
+    if len(parents) == 0 || depth >= len(segs) { return }
+    relName = segs[depth].trim()
+    if len(relName) == 0 { return }
+    metaOpt = this.schema.get(ownerTable)
+    if metaOpt == nil {
+        throw ormErr(OrmErrorKind.Query, "cannot preload '" + relName + "': table '" + ownerTable + "' is not registered")
+    }
+    meta = metaOpt as TableMeta
+    relOpt = meta.findRelation(relName)
+    if relOpt == nil {
+        throw ormErr(OrmErrorKind.Query, "unknown relation '" + relName + "' on table '" + ownerTable + "'")
+    }
+    rel = relOpt as RelationMeta
+    needLoad = false
+    for i in range(len(parents)) {
+        if !parents[i].relations.has(rel.name) {
+            needLoad = true
+            break
+        }
+    }
+    if needLoad { this.preloadRelationBatch(rel, parents) }
+    if depth + 1 < len(segs) {
+        allChildHydrated = List<HydratedRow>()
+        for i in range(len(parents)) {
+            existing = parents[i].nestedRelation(rel.name)
+            if len(existing) == 0 {
+                flatKids = parents[i].relation(rel.name)
+                wrapped = List<HydratedRow>()
+                for ci in range(len(flatKids)) {
+                    hr = HydratedRow(flatKids[ci])
+                    wrapped.push(hr)
+                    allChildHydrated.push(hr)
+                }
+                parents[i].setNestedRelation(rel.name, wrapped)
+            } else {
+                for ci in range(len(existing)) { allChildHydrated.push(existing[ci]) }
+            }
+        }
+        this.preloadRelationPath(rel.targetTable, allChildHydrated, segs, depth + 1)
+    }
+}
+
+## Execute a QuerySpec and eagerly preload all declared `.include(...)` relations (BatchIn or Join strategy, plus multi-level dot paths) without N+1 queries.
+##
+## @param spec QuerySpec IR with one or more IncludeSpec entries.
+## @return List of HydratedRow objects containing parent rows and attached child/nested rows.
+func Database.executeQueryWithRelations(spec: QuerySpec) -> List<HydratedRow> {
+    if len(spec.includes) == 1 && spec.includes[0].strategy == IncludeStrategy.Join && !spec.includes[0].relationName.contains(".") && len(spec.joins) == 0 && spec.limitVal < 0 {
+        metaOpt = this.schema.get(spec.table)
+        if metaOpt != nil {
+            relOpt = (metaOpt as TableMeta).findRelation(spec.includes[0].relationName)
+            if relOpt != nil {
+                rel = relOpt as RelationMeta
+                if rel.kind == RelationKind.HasOne || rel.kind == RelationKind.HasMany || rel.kind == RelationKind.BelongsTo {
+                    return this.preloadViaJoin(spec, rel)
+                }
+            }
+        }
+    }
+    rs = this.executeQuerySpec(spec)
+    hydrated = List<HydratedRow>()
+    for i in range(rs.rowCount()) { hydrated.push(HydratedRow(rs.rows[i])) }
+    if len(spec.includes) == 0 || len(hydrated) == 0 { return hydrated }
+    for ii in range(len(spec.includes)) {
+        inc = spec.includes[ii]
+        segs = inc.relationName.split(".")
+        this.preloadRelationPath(spec.table, hydrated, segs, 0)
+    }
+    return hydrated
+}
+
+## Lazily load a relation for a single parent row — blocked automatically with StrictLazyLoadError when `strictLazyMode == true`.
+##
+## @param table Parent table name.
+## @param parentRow Parent Row.
+## @param relName Relation name.
+## @return List of related rows.
+func Database.lazyLoadRelation(table: str, parentRow: Row, relName: str) -> List<Row> {
+    if this.strictLazyMode {
+        throw ormErr(
+            OrmErrorKind.StrictLazyLoad,
+            "lazy loading relation '" + relName + "' on '" + table + "' is blocked in Strict Mode; use .include(\"" + relName + "\") or .preload(\"" + relName + "\") to prevent N+1 queries"
+        )
+    }
+    metaOpt = this.schema.get(table)
+    if metaOpt == nil {
+        throw ormErr(OrmErrorKind.Query, "unregistered table '" + table + "'")
+    }
+    relOpt = (metaOpt as TableMeta).findRelation(relName)
+    if relOpt == nil {
+        throw ormErr(OrmErrorKind.Query, "unknown relation '" + relName + "' on '" + table + "'")
+    }
+    hr = HydratedRow(parentRow)
+    this.preloadRelationBatch(relOpt as RelationMeta, [hr])
+    return hr.relation(relName)
+}
+
+## Insert child rows linked to a newly inserted or upserted parent key according to `rel` (HasOne, HasMany, or ManyToMany).
+func Database.writeNestedChildren(rel: RelationMeta, parentKey: SqlValue, children: List<Map<str, SqlValue>>) {
+    for i in range(len(children)) {
+        childVals = Map<str, SqlValue>()
+        ks = children[i].keys()
+        for ki in range(len(ks)) { childVals[ks[ki]] = children[i][ks[ki]] }
+        if rel.kind == RelationKind.HasMany || rel.kind == RelationKind.HasOne {
+            childVals[rel.foreignKey] = parentKey
+            _ = this.insert(rel.targetTable, childVals)
+        } else if rel.kind == RelationKind.ManyToMany {
+            tKey = sqlInt(0)
+            if childVals.has("id") {
+                tKey = childVals["id"]
+                _ = this.upsert(rel.targetTable, childVals, ["id"], List<str>())
+            } else {
+                cr = this.insert(rel.targetTable, childVals)
+                tKey = sqlInt(cr.lastInsertId)
+            }
+            linkVals = Map<str, SqlValue>()
+            linkVals[rel.throughLocalKey] = parentKey
+            linkVals[rel.throughForeignKey] = tKey
+            _ = this.insert(rel.throughTable, linkVals)
+        }
+    }
+}
+
+## Atomically insert a parent row and nested child rows for a declared relation (`hasOne`, `hasMany`, or `manyToMany`) inside a transaction.
+##
+## @param table Parent table name.
+## @param parentVals Parent column values.
+## @param relName Declared relation name on `table`.
+## @param children Child row value maps (parent foreign key is automatically populated).
+## @return Parent ExecResult (rolls back parent + all children if any insert fails).
+func Database.createWithRelations(
+    table: str,
+    parentVals: Map<str, SqlValue>,
+    relName: str,
+    children: List<Map<str, SqlValue>>
+) -> ExecResult {
+    metaOpt = this.schema.get(table)
+    if metaOpt == nil {
+        throw ormErr(OrmErrorKind.Query, "createWithRelations requires registered TableMeta for '" + table + "'")
+    }
+    relOpt = (metaOpt as TableMeta).findRelation(relName)
+    if relOpt == nil {
+        throw ormErr(OrmErrorKind.Query, "unknown relation '" + relName + "' on table '" + table + "'")
+    }
+    rel = relOpt as RelationMeta
+    out = ExecResult(0, 0, emptyResultSet())
+    work = func() {
+        out = this.insert(table, parentVals)
+        pKey = sqlInt(out.lastInsertId)
+        if parentVals.has(rel.localKey) { pKey = parentVals[rel.localKey] }
+        this.writeNestedChildren(rel, pKey, children)
+    }
+    if this.inTx {
+        work()
+        return out
+    }
+    with this.tx() as t {
+        work()
+        t.commit()
+    }
+    return out
+}
+
+## Atomically upsert a parent row and synchronize nested child rows for a declared relation inside a transaction.
+##
+## @param table Parent table name.
+## @param parentVals Parent column values.
+## @param conflictCols Unique/PK columns identifying parent conflict.
+## @param updateCols Parent columns updated on conflict.
+## @param relName Declared relation name on `table`.
+## @param children Child row value maps to upsert/attach to the parent.
+## @return Parent ExecResult.
+func Database.upsertWithRelations(
+    table: str,
+    parentVals: Map<str, SqlValue>,
+    conflictCols: List<str>,
+    updateCols: List<str>,
+    relName: str,
+    children: List<Map<str, SqlValue>>
+) -> ExecResult {
+    metaOpt = this.schema.get(table)
+    if metaOpt == nil {
+        throw ormErr(OrmErrorKind.Query, "upsertWithRelations requires registered TableMeta for '" + table + "'")
+    }
+    relOpt = (metaOpt as TableMeta).findRelation(relName)
+    if relOpt == nil {
+        throw ormErr(OrmErrorKind.Query, "unknown relation '" + relName + "' on table '" + table + "'")
+    }
+    rel = relOpt as RelationMeta
+    out = ExecResult(0, 0, emptyResultSet())
+    work = func() {
+        out = this.upsert(table, parentVals, conflictCols, updateCols)
+        pKey = sqlInt(out.lastInsertId)
+        if parentVals.has(rel.localKey) { pKey = parentVals[rel.localKey] }
+        this.writeNestedChildren(rel, pKey, children)
+    }
+    if this.inTx {
+        work()
+        return out
+    }
+    with this.tx() as t {
+        work()
+        t.commit()
+    }
+    return out
+}

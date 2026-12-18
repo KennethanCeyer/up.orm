@@ -11,14 +11,11 @@ import {
     sqlNull,
     sqlStr
 } from types
-import { ColumnMeta, TableMeta, camelToSnake } from schema
+import { ColumnMeta, TableMeta, camelToSnake } from schema.meta
 import {
     Expr,
     ExprKind,
     JoinKind,
-    JoinSpec,
-    OrderSpec,
-    QuerySpec,
     SortDir,
     binExpr,
     caseWhen,
@@ -34,8 +31,11 @@ import {
     paramExpr,
     starExpr,
     tcol
-} from query
-import { Database, DbQuery } from database
+} from query.expr
+import { JoinSpec, OrderSpec } from query.cte_window
+import { QuerySpec } from query.select
+import { Database } from db.client
+import { DbQuery } from db.query_handle
 
 ## Convert a captured `upquery` runtime parameter string and type tag into a typed SqlValue.
 ##

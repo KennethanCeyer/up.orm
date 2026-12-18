@@ -12,12 +12,18 @@ import {
     classifyConstraintError,
     emptyResultSet,
     ormErr,
+    sqlDate,
+    sqlDecimal,
+    sqlFloat,
     sqlInt,
+    sqlJson,
     sqlNull,
-    sqlStr
+    sqlStr,
+    sqlTime,
+    sqlTimestamp
 } from types
 import { DbDriver, DsnConfig, parseDsn } from driver
-import { pgSha256Bytes } from drivers.postgres
+import { pgSha256Bytes } from drivers.pg_wire
 
 ## MySQL client capability flags (CLIENT_CONNECT_WITH_DB | CLIENT_PROTOCOL_41 | CLIENT_TRANSACTIONS | CLIENT_SECURE_CONNECTION | CLIENT_PLUGIN_AUTH | CLIENT_DEPRECATE_EOF).
 const MYSQL_CAP_DEFAULT: int = 17342984
@@ -398,7 +404,10 @@ func mysqlEncodeTextCmd(cmd: int, sql: str) -> Bytes {
     return mysqlFramePacket(0, body)
 }
 
-## Escape a SqlValue literal safely when substituting into a text-protocol statement fallback.
+## Escape a SqlValue literal safely when substituting into a text-protocol statement fallback (handles Decimal, UUID, Timestamp, JSON, Bytes, Bool, Int, Float, Text, Null).
+##
+## @param v Typed SqlValue to encode for MySQL/MariaDB.
+## @return Safely escaped MySQL SQL literal.
 func mysqlQuoteValue(v: SqlValue) -> str {
     if v.isNull() { return "NULL" }
     if v.kind == SqlType.Bool {
@@ -409,7 +418,39 @@ func mysqlQuoteValue(v: SqlValue) -> str {
     if v.kind == SqlType.Float64 { return str(v.floatVal) }
     if v.kind == SqlType.Bytes { return "X'" + v.asBytes().toHex() + "'" }
     esc = v.asStr().replace("\\", "\\\\").replace("'", "\\'")
+    if v.kind == SqlType.Json { return "CAST('" + esc + "' AS JSON)" }
+    if v.kind == SqlType.Decimal { return "CAST('" + esc + "' AS DECIMAL(38,10))" }
     return "'" + esc + "'"
+}
+
+## Decode a MySQL text-protocol column value using MySQL wire field type codes into a typed SqlValue.
+##
+## @param fieldType MySQL wire field type byte (for example 3=LONG, 8=LONGLONG, 245=JSON, 246=NEWDECIMAL, 252=BLOB).
+## @param raw Raw text representation received over MySQL wire protocol.
+## @return Typed SqlValue.
+func mysqlDecodeTypedValue(fieldType: int, raw: str) -> SqlValue {
+    if fieldType == 1 || fieldType == 2 || fieldType == 3 || fieldType == 8 || fieldType == 9 {
+        return sqlInt(raw.toInt())
+    }
+    if fieldType == 4 || fieldType == 5 {
+        return sqlFloat(raw.toFloat())
+    }
+    if fieldType == 245 {
+        return sqlJson(raw)
+    }
+    if fieldType == 246 {
+        return sqlDecimal(raw)
+    }
+    if fieldType == 7 || fieldType == 12 {
+        return sqlTimestamp(raw)
+    }
+    if fieldType == 10 {
+        return sqlDate(raw)
+    }
+    if fieldType == 11 {
+        return sqlTime(raw)
+    }
+    return sqlStr(raw)
 }
 
 ## Bind `?` placeholders for MySQL text protocol fallback while respecting quoted string literals.

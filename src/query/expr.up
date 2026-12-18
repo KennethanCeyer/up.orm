@@ -1,0 +1,642 @@
+# up.orm: Compositional SQL expression AST, operators, aggregates, and JSON/JSONB expression builders
+
+import {
+    SqlType,
+    SqlValue,
+    sqlBool,
+    sqlFloat,
+    sqlInt,
+    sqlJson,
+    sqlNull,
+    sqlStr
+} from types
+
+## Discriminant for SQL expression AST nodes.
+enum ExprKind {
+    Column,
+    Param,
+    Raw,
+    Binary,
+    Unary,
+    InList,
+    NotInList,
+    InSubquery,
+    NotInSubquery,
+    ExistsSubquery,
+    NotExistsSubquery,
+    ScalarSubquery,
+    Func,
+    FuncDistinct,
+    Star,
+    IsNull,
+    IsNotNull,
+    Between,
+    Like,
+    ILike,
+    Cast,
+    CaseWhen,
+    Window,
+    JsonExtract,
+    JsonArrow,
+    JsonArrowText,
+    JsonContains
+}
+
+## Set operation kinds combining two SELECT queries (`UNION`, `UNION ALL`, `INTERSECT`, `EXCEPT`).
+enum SetOpKind {
+    Union,
+    UnionAll,
+    Intersect,
+    Except
+}
+
+## Sort direction for ORDER BY clauses.
+enum SortDir {
+    Asc,
+    Desc
+}
+
+## Join type variants supported across SQL dialects.
+enum JoinKind {
+    Inner,
+    Left,
+    Right,
+    FullOuter,
+    Cross,
+    Lateral
+}
+
+## Eager relation loading strategy to prevent N+1 queries.
+enum IncludeStrategy {
+    BatchIn,
+    Join
+}
+
+## Compositional SQL expression AST node with fluent predicate, JSON, and arithmetic combinators.
+class Expr {
+    kind: int
+    tableName: str
+    colName: str
+    op: str
+    alias: str
+    rawSql: str
+    castType: str
+    val: SqlValue
+    left: Expr?
+    right: Expr?
+    extra: Expr?
+    args: List<Expr>
+    params: List<SqlValue>
+    partBy: List<Expr>
+    winOrderCols: List<Expr>
+    winOrderDirs: List<int>
+    winFrame: str
+    filterExpr: Expr?
+    subqueryIdx: int
+
+    ## Construct an Expr node (prefer col(), paramExpr(), fnSum(), rawExpr(), etc.).
+    ##
+    ## @param kind ExprKind discriminant.
+    func init(kind: int) {
+        this.kind = kind
+        this.tableName = ""
+        this.colName = ""
+        this.op = ""
+        this.alias = ""
+        this.rawSql = ""
+        this.castType = ""
+        this.val = sqlNull()
+        this.left = nil
+        this.right = nil
+        this.extra = nil
+        this.args = List<Expr>()
+        this.params = List<SqlValue>()
+        this.partBy = List<Expr>()
+        this.winOrderCols = List<Expr>()
+        this.winOrderDirs = List<int>()
+        this.winFrame = ""
+        this.filterExpr = nil
+        this.subqueryIdx = -1
+    }
+
+    ## Deep-clone this Expr node so cloned queries own independent expression subtrees.
+    ##
+    ## @return Independent deep copy of this Expr.
+    func clone() -> Expr {
+        e = Expr(this.kind)
+        e.tableName = this.tableName
+        e.colName = this.colName
+        e.op = this.op
+        e.alias = this.alias
+        e.rawSql = this.rawSql
+        e.castType = this.castType
+        e.val = this.val
+        if this.left != nil { e.left = (this.left as Expr).clone() }
+        if this.right != nil { e.right = (this.right as Expr).clone() }
+        if this.extra != nil { e.extra = (this.extra as Expr).clone() }
+        for i in range(len(this.args)) { e.args.push(this.args[i].clone()) }
+        for i in range(len(this.params)) { e.params.push(this.params[i]) }
+        for i in range(len(this.partBy)) { e.partBy.push(this.partBy[i].clone()) }
+        for i in range(len(this.winOrderCols)) { e.winOrderCols.push(this.winOrderCols[i].clone()) }
+        for i in range(len(this.winOrderDirs)) { e.winOrderDirs.push(this.winOrderDirs[i]) }
+        e.winFrame = this.winFrame
+        if this.filterExpr != nil { e.filterExpr = (this.filterExpr as Expr).clone() }
+        e.subqueryIdx = this.subqueryIdx
+        return e
+    }
+
+    ## Attach an output column alias (`AS alias`) and return self.
+    ##
+    ## @param name Alias identifier.
+    ## @return Self Expr.
+    func asAlias(name: str) -> Expr {
+        this.alias = name
+        return this
+    }
+
+    ## Attach an aggregate `FILTER (WHERE pred)` clause (compiled natively on PostgreSQL/SQLite/DuckDB and via `CASE WHEN` elsewhere).
+    ##
+    ## @param pred Filter predicate Expr.
+    ## @return Self Expr.
+    func filterWhere(pred: Expr) -> Expr {
+        this.filterExpr = pred
+        return this
+    }
+
+    ## Attach a window frame specification (for example `ROWS BETWEEN 2 PRECEDING AND CURRENT ROW`) to a window Expr.
+    ##
+    ## @param frameSql SQL window frame clause.
+    ## @return Self Expr.
+    func withFrame(frameSql: str) -> Expr {
+        this.winFrame = frameSql
+        return this
+    }
+
+    ## Build an equality comparison (`this = rhs`).
+    ##
+    ## @param rhs Right-hand expression.
+    ## @return Binary equality Expr.
+    func eq(rhs: Expr) -> Expr { return binExpr("=", this, rhs) }
+
+    ## Build an inequality comparison (`this <> rhs`).
+    ##
+    ## @param rhs Right-hand expression.
+    ## @return Binary inequality Expr.
+    func neq(rhs: Expr) -> Expr { return binExpr("<>", this, rhs) }
+
+    ## Build a greater-than comparison (`this > rhs`).
+    ##
+    ## @param rhs Right-hand expression.
+    ## @return Binary comparison Expr.
+    func gt(rhs: Expr) -> Expr { return binExpr(">", this, rhs) }
+
+    ## Build a greater-than-or-equal comparison (`this >= rhs`).
+    ##
+    ## @param rhs Right-hand expression.
+    ## @return Binary comparison Expr.
+    func gte(rhs: Expr) -> Expr { return binExpr(">=", this, rhs) }
+
+    ## Build a less-than comparison (`this < rhs`).
+    ##
+    ## @param rhs Right-hand expression.
+    ## @return Binary comparison Expr.
+    func lt(rhs: Expr) -> Expr { return binExpr("<", this, rhs) }
+
+    ## Build a less-than-or-equal comparison (`this <= rhs`).
+    ##
+    ## @param rhs Right-hand expression.
+    ## @return Binary comparison Expr.
+    func lte(rhs: Expr) -> Expr { return binExpr("<=", this, rhs) }
+
+    ## Compare equality against a SqlValue parameter (`this = $p`).
+    ##
+    ## @param v Parameter value.
+    ## @return Binary equality Expr.
+    func eqVal(v: SqlValue) -> Expr { return binExpr("=", this, paramExpr(v)) }
+
+    ## Compare equality against an integer parameter.
+    ##
+    ## @param v Integer value.
+    ## @return Binary equality Expr.
+    func eqInt(v: int) -> Expr { return binExpr("=", this, paramExpr(sqlInt(v))) }
+
+    ## Compare equality against a string parameter.
+    ##
+    ## @param v String value.
+    ## @return Binary equality Expr.
+    func eqStr(v: str) -> Expr { return binExpr("=", this, paramExpr(sqlStr(v))) }
+
+    ## Compare equality against a boolean parameter.
+    ##
+    ## @param v Boolean value.
+    ## @return Binary equality Expr.
+    func eqBool(v: bool) -> Expr { return binExpr("=", this, paramExpr(sqlBool(v))) }
+
+    ## Compare greater-than against an integer parameter.
+    ##
+    ## @param v Integer value.
+    ## @return Binary comparison Expr.
+    func gtInt(v: int) -> Expr { return binExpr(">", this, paramExpr(sqlInt(v))) }
+
+    ## Compare greater-than against a float parameter.
+    ##
+    ## @param v Float value.
+    ## @return Binary comparison Expr.
+    func gtFloat(v: float) -> Expr { return binExpr(">", this, paramExpr(sqlFloat(v))) }
+
+    ## Compare less-than against an integer parameter.
+    ##
+    ## @param v Integer value.
+    ## @return Binary comparison Expr.
+    func ltInt(v: int) -> Expr { return binExpr("<", this, paramExpr(sqlInt(v))) }
+
+    ## Combine two predicates with logical AND.
+    ##
+    ## @param rhs Right-hand predicate.
+    ## @return Logical AND Expr.
+    func andExpr(rhs: Expr) -> Expr { return binExpr("AND", this, rhs) }
+
+    ## Combine two predicates with logical OR.
+    ##
+    ## @param rhs Right-hand predicate.
+    ## @return Logical OR Expr.
+    func orExpr(rhs: Expr) -> Expr { return binExpr("OR", this, rhs) }
+
+    ## Negate this boolean predicate (`NOT this`).
+    ##
+    ## @return Logical NOT Expr.
+    func notExpr() -> Expr {
+        e = Expr(ExprKind.Unary)
+        e.op = "NOT"
+        e.left = this
+        return e
+    }
+
+    ## Build an arithmetic addition expression (`this + rhs`).
+    ##
+    ## @param rhs Right-hand expression.
+    ## @return Arithmetic Expr.
+    func add(rhs: Expr) -> Expr { return binExpr("+", this, rhs) }
+
+    ## Build an arithmetic subtraction expression (`this - rhs`).
+    ##
+    ## @param rhs Right-hand expression.
+    ## @return Arithmetic Expr.
+    func sub(rhs: Expr) -> Expr { return binExpr("-", this, rhs) }
+
+    ## Build an arithmetic multiplication expression (`this * rhs`).
+    ##
+    ## @param rhs Right-hand expression.
+    ## @return Arithmetic Expr.
+    func mul(rhs: Expr) -> Expr { return binExpr("*", this, rhs) }
+
+    ## Build an arithmetic division expression (`this / rhs`).
+    ##
+    ## @param rhs Right-hand expression.
+    ## @return Arithmetic Expr.
+    func div(rhs: Expr) -> Expr { return binExpr("/", this, rhs) }
+
+    ## Build an `IS NULL` predicate.
+    ##
+    ## @return IS NULL Expr.
+    func isNull() -> Expr {
+        e = Expr(ExprKind.IsNull)
+        e.left = this
+        return e
+    }
+
+    ## Build an `IS NOT NULL` predicate.
+    ##
+    ## @return IS NOT NULL Expr.
+    func isNotNull() -> Expr {
+        e = Expr(ExprKind.IsNotNull)
+        e.left = this
+        return e
+    }
+
+    ## Build a parameterized `IN (...)` list predicate.
+    ##
+    ## @param vals Parameter values.
+    ## @return IN list Expr.
+    func inValues(vals: List<SqlValue>) -> Expr {
+        e = Expr(ExprKind.InList)
+        e.left = this
+        e.params = vals
+        return e
+    }
+
+    ## Build a parameterized `NOT IN (...)` list predicate.
+    ##
+    ## @param vals Parameter values.
+    ## @return NOT IN list Expr.
+    func notInValues(vals: List<SqlValue>) -> Expr {
+        e = Expr(ExprKind.NotInList)
+        e.left = this
+        e.params = vals
+        return e
+    }
+
+    ## Build a parameterized `BETWEEN low AND high` predicate.
+    ##
+    ## @param low Lower bound value.
+    ## @param high Upper bound value.
+    ## @return BETWEEN Expr.
+    func between(low: SqlValue, high: SqlValue) -> Expr {
+        e = Expr(ExprKind.Between)
+        e.left = this
+        e.right = paramExpr(low)
+        e.extra = paramExpr(high)
+        return e
+    }
+
+    ## Build a parameterized SQL `LIKE` pattern predicate.
+    ##
+    ## @param pattern SQL LIKE pattern string (for example "%@uplang.dev").
+    ## @return LIKE Expr.
+    func like(pattern: str) -> Expr {
+        e = Expr(ExprKind.Like)
+        e.left = this
+        e.right = paramExpr(sqlStr(pattern))
+        return e
+    }
+
+    ## Build a parameterized case-insensitive `ILIKE` predicate (compiled portably per dialect).
+    ##
+    ## @param pattern SQL pattern string.
+    ## @return ILIKE Expr.
+    func ilike(pattern: str) -> Expr {
+        e = Expr(ExprKind.ILike)
+        e.left = this
+        e.right = paramExpr(sqlStr(pattern))
+        return e
+    }
+
+    ## Build a SQL `CAST(this AS targetType)` expression.
+    ##
+    ## @param targetType Target SQL type name (for example "INTEGER" or "TEXT").
+    ## @return CAST Expr.
+    func castAs(targetType: str) -> Expr {
+        e = Expr(ExprKind.Cast)
+        e.left = this
+        e.castType = targetType
+        return e
+    }
+
+    ## Extract a JSON sub-object by field key (`->` on PostgreSQL, `json_extract` on SQLite/MySQL).
+    ##
+    ## @param key JSON object key name (for example "user").
+    ## @return JsonArrow Expr.
+    func jsonArrow(key: str) -> Expr {
+        return fnJsonArrow(this, key)
+    }
+
+    ## Extract a JSON scalar as text by field key or path (`->>` on PostgreSQL, `JSON_UNQUOTE(JSON_EXTRACT(...))` on MySQL, `json_extract` on SQLite).
+    ##
+    ## @param keyOrPath JSON key or dot path (for example "tier" or "user.tier").
+    ## @return JsonArrowText Expr.
+    func jsonText(keyOrPath: str) -> Expr {
+        return fnJsonArrowText(this, keyOrPath)
+    }
+
+    ## Test JSON/JSONB containment (`@>` on PostgreSQL, `JSON_CONTAINS` on MySQL, structural check on SQLite).
+    ##
+    ## @param subsetJson JSON document string that must be contained within this JSON column.
+    ## @return JsonContains predicate Expr.
+    func jsonContains(subsetJson: str) -> Expr {
+        return fnJsonContains(this, subsetJson)
+    }
+}
+
+## Create an unqualified column reference expression (`col`).
+##
+## @param name Column name (supports "table.column" shorthand).
+## @return Column Expr.
+func col(name: str) -> Expr {
+    e = Expr(ExprKind.Column)
+    dot = name.indexOf(".")
+    if dot > 0 {
+        e.tableName = name.readN(0, dot).toStr()
+        e.colName = name.readN(dot + 1, len(name) - dot - 1).toStr()
+    } else {
+        e.colName = name
+    }
+    return e
+}
+
+## Create a table-qualified column reference expression (`table.col`).
+##
+## @param table Table name or alias.
+## @param name Column name.
+## @return Qualified Column Expr.
+func tcol(table: str, name: str) -> Expr {
+    e = Expr(ExprKind.Column)
+    e.tableName = table
+    e.colName = name
+    return e
+}
+
+## Create a bound parameter expression from a SqlValue.
+##
+## @param v SqlValue to bind safely.
+## @return Parameter Expr.
+func paramExpr(v: SqlValue) -> Expr {
+    e = Expr(ExprKind.Param)
+    e.val = v
+    return e
+}
+
+## Create a binary operator expression (`left op right`).
+##
+## @param op Operator symbol ("=", "<>", ">", ">=", "<", "<=", "AND", "OR", "+", "-", "*", "/").
+## @param left Left operand expression.
+## @param right Right operand expression.
+## @return Binary Expr.
+func binExpr(op: str, left: Expr, right: Expr) -> Expr {
+    e = Expr(ExprKind.Binary)
+    e.op = op
+    e.left = left
+    e.right = right
+    return e
+}
+
+## Create a wildcard `*` selection expression (optionally table-qualified).
+##
+## @param table Optional table name or alias.
+## @return Star Expr.
+func starExpr(table: str = "") -> Expr {
+    e = Expr(ExprKind.Star)
+    e.tableName = table
+    return e
+}
+
+## Create a parameterized raw SQL escape-hatch expression (`?` placeholders bound to params).
+##
+## @param sql Raw SQL fragment using `?` placeholders.
+## @param params Bound SqlValue list matching every `?` in sql.
+## @return Raw Expr.
+func rawExpr(sql: str, params: List<SqlValue>) -> Expr {
+    e = Expr(ExprKind.Raw)
+    e.rawSql = sql
+    e.params = params
+    return e
+}
+
+## Create a SQL function call expression (`NAME(args...)`).
+##
+## @param name Function name (for example "COALESCE", "LOWER", "SUM").
+## @param args Ordered argument expressions.
+## @return Function Expr.
+func fnExpr(name: str, args: List<Expr>) -> Expr {
+    e = Expr(ExprKind.Func)
+    e.op = name
+    e.args = args
+    return e
+}
+
+## Create `COUNT(*)`.
+##
+## @return COUNT(*) aggregate Expr.
+func fnCountAll() -> Expr {
+    return fnExpr("COUNT", [starExpr()])
+}
+
+## Create `COUNT(expr)`.
+##
+## @param expr Target expression.
+## @return COUNT aggregate Expr.
+func fnCount(expr: Expr) -> Expr {
+    return fnExpr("COUNT", [expr])
+}
+
+## Create `COUNT(DISTINCT expr)`.
+##
+## @param expr Target expression.
+## @return COUNT(DISTINCT ...) aggregate Expr.
+func fnCountDistinct(expr: Expr) -> Expr {
+    e = Expr(ExprKind.FuncDistinct)
+    e.op = "COUNT"
+    e.args = [expr]
+    return e
+}
+
+## Create `SUM(expr)`.
+##
+## @param expr Numeric expression.
+## @return SUM aggregate Expr.
+func fnSum(expr: Expr) -> Expr {
+    return fnExpr("SUM", [expr])
+}
+
+## Create `AVG(expr)`.
+##
+## @param expr Numeric expression.
+## @return AVG aggregate Expr.
+func fnAvg(expr: Expr) -> Expr {
+    return fnExpr("AVG", [expr])
+}
+
+## Create `MIN(expr)`.
+##
+## @param expr Comparable expression.
+## @return MIN aggregate Expr.
+func fnMin(expr: Expr) -> Expr {
+    return fnExpr("MIN", [expr])
+}
+
+## Create `MAX(expr)`.
+##
+## @param expr Comparable expression.
+## @return MAX aggregate Expr.
+func fnMax(expr: Expr) -> Expr {
+    return fnExpr("MAX", [expr])
+}
+
+## Create portable string aggregation (`STRING_AGG` / `GROUP_CONCAT` / `LISTAGG` per dialect).
+##
+## @param expr Text expression to aggregate.
+## @param sep Separator string (for example ",").
+## @return Portable string-aggregate Expr.
+func fnStringAgg(expr: Expr, sep: str) -> Expr {
+    return fnExpr("STRING_AGG", [expr, paramExpr(sqlStr(sep))])
+}
+
+## Create `COALESCE(a, b)`.
+##
+## @param a Primary expression.
+## @param b Fallback expression.
+## @return COALESCE Expr.
+func fnCoalesce(a: Expr, b: Expr) -> Expr {
+    return fnExpr("COALESCE", [a, b])
+}
+
+## Create `NULLIF(a, b)` returning NULL when `a = b`, otherwise `a`.
+##
+## @param a Primary expression.
+## @param b Comparison expression.
+## @return NULLIF Expr.
+func fnNullIf(a: Expr, b: Expr) -> Expr {
+    return fnExpr("NULLIF", [a, b])
+}
+
+## Create a dialect-aware JSON/JSONB path extraction expression (for example `fnJsonExtract(col("payload"), "$.user.tier")`).
+##
+## @param colExpr JSON/JSONB column expression.
+## @param path JSON path expression (for example "$.user.tier" or "user.tier").
+## @return JsonExtract Expr compiled natively per dialect (`json_extract`, `#>>`, or `JSON_VALUE`).
+func fnJsonExtract(colExpr: Expr, path: str) -> Expr {
+    e = Expr(ExprKind.JsonExtract)
+    e.left = colExpr
+    e.rawSql = path
+    return e
+}
+
+## Create a JSON object field extraction (`->` on PostgreSQL, `json_extract` on SQLite/MySQL).
+##
+## @param colExpr JSON/JSONB column expression.
+## @param key Object field key (for example "meta").
+## @return JsonArrow Expr.
+func fnJsonArrow(colExpr: Expr, key: str) -> Expr {
+    e = Expr(ExprKind.JsonArrow)
+    e.left = colExpr
+    e.rawSql = key
+    return e
+}
+
+## Create a JSON text extraction (`->>` on PostgreSQL, `JSON_UNQUOTE(JSON_EXTRACT(...))` on MySQL, `json_extract` on SQLite).
+##
+## @param colExpr JSON/JSONB column expression.
+## @param keyOrPath Object key or dot path (for example "tier" or "user.tier").
+## @return JsonArrowText Expr.
+func fnJsonArrowText(colExpr: Expr, keyOrPath: str) -> Expr {
+    e = Expr(ExprKind.JsonArrowText)
+    e.left = colExpr
+    e.rawSql = keyOrPath
+    return e
+}
+
+## Create a JSON/JSONB containment predicate (`@>` on PostgreSQL, `JSON_CONTAINS` on MySQL, structural check on SQLite).
+##
+## @param colExpr JSON/JSONB column expression.
+## @param subsetJson JSON document string tested for containment.
+## @return JsonContains predicate Expr.
+func fnJsonContains(colExpr: Expr, subsetJson: str) -> Expr {
+    e = Expr(ExprKind.JsonContains)
+    e.left = colExpr
+    e.right = paramExpr(sqlJson(subsetJson))
+    e.rawSql = subsetJson
+    return e
+}
+
+## Create a SQL `CASE WHEN cond THEN thenExpr ELSE elseExpr END` expression.
+##
+## @param cond Boolean condition expression.
+## @param thenExpr Value when cond is true.
+## @param elseExpr Value when cond is false.
+## @return CASE WHEN Expr.
+func caseWhen(cond: Expr, thenExpr: Expr, elseExpr: Expr) -> Expr {
+    e = Expr(ExprKind.CaseWhen)
+    e.left = cond
+    e.right = thenExpr
+    e.extra = elseExpr
+    return e
+}

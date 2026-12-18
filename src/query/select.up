@@ -1,0 +1,854 @@
+# up.orm: QuerySpec IR, Fluent SELECT QueryBuilder, Derived Tables, Keyset Pagination, and QueryableTable
+
+import { LockMode, SqlValue } from types
+import {
+    Expr,
+    ExprKind,
+    IncludeStrategy,
+    JoinKind,
+    SetOpKind,
+    SortDir,
+    binExpr,
+    col,
+    paramExpr
+} from query.expr
+import { CteSpec, IncludeSpec, JoinSpec, OrderSpec, SetOpSpec } from query.cte_window
+
+## Complete dialect-agnostic SELECT Query IR supporting CTEs, Derived Tables, JOINs, GROUP BY, HAVING, Window Functions, Subqueries, Set Operations, Pagination, Locking, and Eager Includes.
+class QuerySpec {
+    table: str
+    tableAlias: str
+    fromSubqueryIdx: int
+    distinct: bool
+    distinctOn: List<Expr>
+    selects: List<Expr>
+    ctes: List<CteSpec>
+    joins: List<JoinSpec>
+    wheres: List<Expr>
+    groupBy: List<Expr>
+    havings: List<Expr>
+    orderBy: List<OrderSpec>
+    setOps: List<SetOpSpec>
+    limitVal: int
+    offsetVal: int
+    lockMode: int
+    includes: List<IncludeSpec>
+    includeSoftDeleted: bool
+    onlySoftDeleted: bool
+    subqueries: List<QuerySpec>
+    timeoutMs: int
+
+    ## Initialize an empty QuerySpec targeting a table.
+    ##
+    ## @param table Physical table name.
+    ## @param tableAlias Optional table alias.
+    func init(table: str, tableAlias: str = "") {
+        this.table = table
+        this.tableAlias = tableAlias
+        this.fromSubqueryIdx = -1
+        this.distinct = false
+        this.distinctOn = List<Expr>()
+        this.selects = List<Expr>()
+        this.ctes = List<CteSpec>()
+        this.joins = List<JoinSpec>()
+        this.wheres = List<Expr>()
+        this.groupBy = List<Expr>()
+        this.havings = List<Expr>()
+        this.orderBy = List<OrderSpec>()
+        this.setOps = List<SetOpSpec>()
+        this.limitVal = -1
+        this.offsetVal = -1
+        this.lockMode = LockMode.None
+        this.includes = List<IncludeSpec>()
+        this.includeSoftDeleted = false
+        this.onlySoftDeleted = false
+        this.subqueries = List<QuerySpec>()
+        this.timeoutMs = 0
+    }
+
+    ## Register an embedded subquery and return its stable index in `this.subqueries`.
+    ##
+    ## @param sub Nested QuerySpec.
+    ## @return Zero-based index for subquery references.
+    func addSubquery(sub: QuerySpec) -> int {
+        idx = len(this.subqueries)
+        this.subqueries.push(sub)
+        return idx
+    }
+
+    ## Return a deep copy of this QuerySpec safe for branching fluent chains and temporary subqueries.
+    ##
+    ## @return Cloned QuerySpec.
+    func clone() -> QuerySpec {
+        q = QuerySpec(this.table, this.tableAlias)
+        q.fromSubqueryIdx = this.fromSubqueryIdx
+        q.distinct = this.distinct
+        for i in range(len(this.distinctOn)) { q.distinctOn.push(this.distinctOn[i].clone()) }
+        for i in range(len(this.selects)) { q.selects.push(this.selects[i].clone()) }
+        for i in range(len(this.ctes)) {
+            c = this.ctes[i]
+            q.ctes.push(CteSpec(c.name, c.recursive, c.columns, c.subqueryIdx, c.rawSql, c.rawParams))
+        }
+        for i in range(len(this.joins)) {
+            j = this.joins[i]
+            jOn: Expr? = nil
+            if j.onExpr != nil { jOn = (j.onExpr as Expr).clone() }
+            q.joins.push(JoinSpec(j.kind, j.table, j.alias, jOn, j.subqueryIdx))
+        }
+        for i in range(len(this.wheres)) { q.wheres.push(this.wheres[i].clone()) }
+        for i in range(len(this.groupBy)) { q.groupBy.push(this.groupBy[i].clone()) }
+        for i in range(len(this.havings)) { q.havings.push(this.havings[i].clone()) }
+        for i in range(len(this.orderBy)) {
+            o = this.orderBy[i]
+            q.orderBy.push(OrderSpec(o.expr.clone(), o.dir, o.hasNullsOrder, o.nullsFirst))
+        }
+        for i in range(len(this.setOps)) {
+            so = this.setOps[i]
+            q.setOps.push(SetOpSpec(so.kind, so.subqueryIdx))
+        }
+        q.limitVal = this.limitVal
+        q.offsetVal = this.offsetVal
+        q.lockMode = this.lockMode
+        for i in range(len(this.includes)) {
+            inc = this.includes[i]
+            q.includes.push(IncludeSpec(inc.relationName, inc.strategy))
+        }
+        q.includeSoftDeleted = this.includeSoftDeleted
+        q.onlySoftDeleted = this.onlySoftDeleted
+        for i in range(len(this.subqueries)) { q.subqueries.push(this.subqueries[i].clone()) }
+        q.timeoutMs = this.timeoutMs
+        return q
+    }
+}
+
+## Left-to-right fluent SQL QueryBuilder wrapping a QuerySpec IR.
+class QueryBuilder {
+    spec: QuerySpec
+
+    ## Construct a QueryBuilder targeting the given table name.
+    ##
+    ## @param table Primary table name.
+    ## @param tableAlias Optional table alias.
+    func init(table: str, tableAlias: str = "") {
+        this.spec = QuerySpec(table, tableAlias)
+    }
+
+    ## Assign or change the primary table alias.
+    ##
+    ## @param alias Table alias identifier.
+    ## @return Self QueryBuilder.
+    func alias(alias: str) -> QueryBuilder {
+        this.spec.tableAlias = alias
+        return this
+    }
+
+    ## Replace the FROM source with a derived-table subquery `FROM (SELECT ...) AS aliasName`.
+    ##
+    ## @param sub Nested QueryBuilder producing the derived table.
+    ## @param aliasName Required alias for the derived table.
+    ## @return Self QueryBuilder.
+    func fromSubquery(sub: QueryBuilder, aliasName: str) -> QueryBuilder {
+        idx = this.spec.addSubquery(sub.spec.clone())
+        this.spec.fromSubqueryIdx = idx
+        this.spec.table = ""
+        this.spec.tableAlias = aliasName
+        return this
+    }
+
+    ## Select a list of column names (supports "table.column" syntax).
+    ##
+    ## @param cols Column names to project.
+    ## @return Self QueryBuilder.
+    func select(cols: List<str>) -> QueryBuilder {
+        for i in range(len(cols)) {
+            this.spec.selects.push(col(cols[i]))
+        }
+        return this
+    }
+
+    ## Append a rich Expr to the SELECT projection list.
+    ##
+    ## @param expr Projection expression (aggregate, window function, arithmetic, aliased column).
+    ## @return Self QueryBuilder.
+    func selectExpr(expr: Expr) -> QueryBuilder {
+        this.spec.selects.push(expr)
+        return this
+    }
+
+    ## Append a scalar subquery projection `(SELECT ...) AS alias`.
+    ##
+    ## @param sub Nested QueryBuilder.
+    ## @param alias Output column alias.
+    ## @return Self QueryBuilder.
+    func selectSubquery(sub: QueryBuilder, alias: str) -> QueryBuilder {
+        idx = this.spec.addSubquery(sub.spec.clone())
+        e = Expr(ExprKind.ScalarSubquery)
+        e.subqueryIdx = idx
+        e.alias = alias
+        this.spec.selects.push(e)
+        return this
+    }
+
+    ## Mark the query as `SELECT DISTINCT`.
+    ##
+    ## @return Self QueryBuilder.
+    func distinct() -> QueryBuilder {
+        this.spec.distinct = true
+        return this
+    }
+
+    ## Mark the query as `SELECT DISTINCT ON (cols...)` (PostgreSQL/CockroachDB/DuckDB).
+    ##
+    ## @param cols Column expressions for DISTINCT ON.
+    ## @return Self QueryBuilder.
+    func distinctOn(cols: List<Expr>) -> QueryBuilder {
+        this.spec.distinct = true
+        for i in range(len(cols)) {
+            this.spec.distinctOn.push(cols[i])
+        }
+        return this
+    }
+
+    ## Attach a non-recursive Common Table Expression (`WITH name AS (...)`).
+    ##
+    ## @param name CTE name.
+    ## @param sub QueryBuilder defining the CTE body.
+    ## @param cols Optional explicit CTE column names.
+    ## @return Self QueryBuilder.
+    func withCte(name: str, sub: QueryBuilder, cols: List<str> = List<str>()) -> QueryBuilder {
+        idx = this.spec.addSubquery(sub.spec.clone())
+        this.spec.ctes.push(CteSpec(name, false, cols, idx))
+        return this
+    }
+
+    ## Attach a recursive Common Table Expression (`WITH RECURSIVE name (cols...) AS (rawBody)`).
+    ##
+    ## @param name CTE name.
+    ## @param cols Explicit recursive CTE column names.
+    ## @param rawBody Parameterized recursive SQL body (`SELECT ... UNION ALL SELECT ...`).
+    ## @param params Bound parameters for rawBody.
+    ## @return Self QueryBuilder.
+    func withRecursive(name: str, cols: List<str>, rawBody: str, params: List<SqlValue> = List<SqlValue>()) -> QueryBuilder {
+        this.spec.ctes.push(CteSpec(name, true, cols, -1, rawBody, params))
+        return this
+    }
+
+    ## Append an `INNER JOIN table [alias] ON onExpr`.
+    ##
+    ## @param table Joined table name.
+    ## @param onExpr Join predicate expression.
+    ## @param alias Optional alias for joined table.
+    ## @return Self QueryBuilder.
+    func join(table: str, onExpr: Expr, alias: str = "") -> QueryBuilder {
+        this.spec.joins.push(JoinSpec(JoinKind.Inner, table, alias, onExpr))
+        return this
+    }
+
+    ## Append a `LEFT JOIN table [alias] ON onExpr`.
+    ##
+    ## @param table Joined table name.
+    ## @param onExpr Join predicate expression.
+    ## @param alias Optional alias for joined table.
+    ## @return Self QueryBuilder.
+    func leftJoin(table: str, onExpr: Expr, alias: str = "") -> QueryBuilder {
+        this.spec.joins.push(JoinSpec(JoinKind.Left, table, alias, onExpr))
+        return this
+    }
+
+    ## Append a `RIGHT JOIN table [alias] ON onExpr`.
+    ##
+    ## @param table Joined table name.
+    ## @param onExpr Join predicate expression.
+    ## @param alias Optional alias for joined table.
+    ## @return Self QueryBuilder.
+    func rightJoin(table: str, onExpr: Expr, alias: str = "") -> QueryBuilder {
+        this.spec.joins.push(JoinSpec(JoinKind.Right, table, alias, onExpr))
+        return this
+    }
+
+    ## Append a `FULL OUTER JOIN table [alias] ON onExpr`.
+    ##
+    ## @param table Joined table name.
+    ## @param onExpr Join predicate expression.
+    ## @param alias Optional alias for joined table.
+    ## @return Self QueryBuilder.
+    func fullJoin(table: str, onExpr: Expr, alias: str = "") -> QueryBuilder {
+        this.spec.joins.push(JoinSpec(JoinKind.FullOuter, table, alias, onExpr))
+        return this
+    }
+
+    ## Append a `CROSS JOIN table [alias]`.
+    ##
+    ## @param table Joined table name.
+    ## @param alias Optional alias for joined table.
+    ## @return Self QueryBuilder.
+    func crossJoin(table: str, alias: str = "") -> QueryBuilder {
+        this.spec.joins.push(JoinSpec(JoinKind.Cross, table, alias, nil))
+        return this
+    }
+
+    ## Append a `LEFT JOIN LATERAL (subquery) alias ON TRUE` join.
+    ##
+    ## @param sub Correlated subquery builder.
+    ## @param alias Alias for lateral subquery.
+    ## @return Self QueryBuilder.
+    func lateralJoin(sub: QueryBuilder, alias: str) -> QueryBuilder {
+        idx = this.spec.addSubquery(sub.spec.clone())
+        this.spec.joins.push(JoinSpec(JoinKind.Lateral, "", alias, nil, idx))
+        return this
+    }
+
+    ## Append a WHERE predicate (combined with existing WHERE predicates using AND).
+    ##
+    ## @param pred Boolean predicate expression.
+    ## @return Self QueryBuilder.
+    func filter(pred: Expr) -> QueryBuilder {
+        this.spec.wheres.push(pred)
+        return this
+    }
+
+    ## Alias for `filter(pred)` appending an AND WHERE clause.
+    ##
+    ## @param pred Boolean predicate expression.
+    ## @return Self QueryBuilder.
+    func andWhere(pred: Expr) -> QueryBuilder {
+        this.spec.wheres.push(pred)
+        return this
+    }
+
+    ## Combine a WHERE predicate with existing WHERE predicates using OR.
+    ##
+    ## @param pred Boolean predicate expression.
+    ## @return Self QueryBuilder.
+    func orWhere(pred: Expr) -> QueryBuilder {
+        if len(this.spec.wheres) == 0 {
+            this.spec.wheres.push(pred.clone())
+            return this
+        }
+        cur = this.spec.wheres[0].clone()
+        for i in range(1, len(this.spec.wheres)) {
+            nxt = binExpr("AND", cur.clone(), this.spec.wheres[i].clone())
+            cur = nxt
+        }
+        combined = binExpr("OR", cur.clone(), pred.clone())
+        this.spec.wheres = [combined]
+        return this
+    }
+
+    ## Add a `WHERE colName IN (SELECT ...)` subquery predicate.
+    ##
+    ## @param colName Column name to test.
+    ## @param sub Subquery builder returning a single column.
+    ## @return Self QueryBuilder.
+    func whereInSubquery(colName: str, sub: QueryBuilder) -> QueryBuilder {
+        idx = this.spec.addSubquery(sub.spec.clone())
+        e = Expr(ExprKind.InSubquery)
+        e.left = col(colName)
+        e.subqueryIdx = idx
+        this.spec.wheres.push(e)
+        return this
+    }
+
+    ## Add a `WHERE colName NOT IN (SELECT ...)` subquery predicate.
+    ##
+    ## @param colName Column name to test.
+    ## @param sub Subquery builder returning a single column.
+    ## @return Self QueryBuilder.
+    func whereNotInSubquery(colName: str, sub: QueryBuilder) -> QueryBuilder {
+        idx = this.spec.addSubquery(sub.spec.clone())
+        e = Expr(ExprKind.NotInSubquery)
+        e.left = col(colName)
+        e.subqueryIdx = idx
+        this.spec.wheres.push(e)
+        return this
+    }
+
+    ## Add a `WHERE EXISTS (SELECT ...)` correlated subquery predicate.
+    ##
+    ## @param sub Subquery builder.
+    ## @return Self QueryBuilder.
+    func whereExists(sub: QueryBuilder) -> QueryBuilder {
+        idx = this.spec.addSubquery(sub.spec.clone())
+        e = Expr(ExprKind.ExistsSubquery)
+        e.subqueryIdx = idx
+        this.spec.wheres.push(e)
+        return this
+    }
+
+    ## Add a `WHERE NOT EXISTS (SELECT ...)` correlated subquery predicate.
+    ##
+    ## @param sub Subquery builder.
+    ## @return Self QueryBuilder.
+    func whereNotExists(sub: QueryBuilder) -> QueryBuilder {
+        idx = this.spec.addSubquery(sub.spec.clone())
+        e = Expr(ExprKind.NotExistsSubquery)
+        e.subqueryIdx = idx
+        this.spec.wheres.push(e)
+        return this
+    }
+
+    ## Add one or more columns to the `GROUP BY` clause.
+    ##
+    ## @param cols Column names to group by.
+    ## @return Self QueryBuilder.
+    func groupBy(cols: List<str>) -> QueryBuilder {
+        for i in range(len(cols)) {
+            this.spec.groupBy.push(col(cols[i]))
+        }
+        return this
+    }
+
+    ## Add an arbitrary expression to the `GROUP BY` clause.
+    ##
+    ## @param expr Grouping expression.
+    ## @return Self QueryBuilder.
+    func groupByExpr(expr: Expr) -> QueryBuilder {
+        this.spec.groupBy.push(expr)
+        return this
+    }
+
+    ## Add a `HAVING` aggregate predicate.
+    ##
+    ## @param pred Aggregate predicate expression.
+    ## @return Self QueryBuilder.
+    func having(pred: Expr) -> QueryBuilder {
+        this.spec.havings.push(pred)
+        return this
+    }
+
+    ## Add an ascending `ORDER BY colName ASC` key.
+    ##
+    ## @param colName Column name to sort ascending.
+    ## @return Self QueryBuilder.
+    func orderBy(colName: str) -> QueryBuilder {
+        this.spec.orderBy.push(OrderSpec(col(colName), SortDir.Asc))
+        return this
+    }
+
+    ## Add a descending `ORDER BY colName DESC` key.
+    ##
+    ## @param colName Column name to sort descending.
+    ## @return Self QueryBuilder.
+    func orderByDesc(colName: str) -> QueryBuilder {
+        this.spec.orderBy.push(OrderSpec(col(colName), SortDir.Desc))
+        return this
+    }
+
+    ## Add an arbitrary expression to `ORDER BY`.
+    ##
+    ## @param expr Expression to sort by (for example `fnSum(col("o.total"))`).
+    ## @param dir SortDir.Asc or SortDir.Desc.
+    ## @return Self QueryBuilder.
+    func orderByExpr(expr: Expr, dir: int = SortDir.Asc) -> QueryBuilder {
+        this.spec.orderBy.push(OrderSpec(expr, dir))
+        return this
+    }
+
+    ## Limit the maximum number of returned rows (`LIMIT n`).
+    ##
+    ## @param n Maximum row count (>= 0).
+    ## @return Self QueryBuilder.
+    func limit(n: int) -> QueryBuilder {
+        this.spec.limitVal = n
+        return this
+    }
+
+    ## Alias for `limit(n)` matching `upquery` `take n` terminology.
+    ##
+    ## @param n Maximum row count.
+    ## @return Self QueryBuilder.
+    func take(n: int) -> QueryBuilder {
+        this.spec.limitVal = n
+        return this
+    }
+
+    ## Skip the first `n` rows (`OFFSET n`).
+    ##
+    ## @param n Row offset (>= 0).
+    ## @return Self QueryBuilder.
+    func offset(n: int) -> QueryBuilder {
+        this.spec.offsetVal = n
+        return this
+    }
+
+    ## Alias for `offset(n)` matching `upquery` `skip n` terminology.
+    ##
+    ## @param n Row offset.
+    ## @return Self QueryBuilder.
+    func skip(n: int) -> QueryBuilder {
+        this.spec.offsetVal = n
+        return this
+    }
+
+    ## Apply 1-based offset pagination (`page >= 1`, `pageSize >= 1`).
+    ##
+    ## @param page 1-based page number.
+    ## @param pageSize Rows per page.
+    ## @return Self QueryBuilder.
+    func paginate(page: int, pageSize: int) -> QueryBuilder {
+        p = page
+        if p < 1 { p = 1 }
+        sz = pageSize
+        if sz < 1 { sz = 1 }
+        this.spec.limitVal = sz
+        this.spec.offsetVal = (p - 1) * sz
+        return this
+    }
+
+    ## Apply O(log N) forward keyset (cursor) pagination after a cursor value on an indexed column.
+    ##
+    ## @param keyCol Ordered unique cursor column (for example "id" or "created_at").
+    ## @param cursorVal Last seen value from previous page (nil for first page).
+    ## @param pageSize Number of rows to fetch.
+    ## @param desc True for descending cursor traversal (`< cursorVal`), false for ascending (`> cursorVal`).
+    ## @return Self QueryBuilder.
+    func afterCursor(keyCol: str, cursorVal: SqlValue?, pageSize: int, desc: bool = false) -> QueryBuilder {
+        if cursorVal != nil {
+            cv = cursorVal as SqlValue
+            if !cv.isNull() {
+                if desc {
+                    this.spec.wheres.push(col(keyCol).lt(paramExpr(cv)))
+                } else {
+                    this.spec.wheres.push(col(keyCol).gt(paramExpr(cv)))
+                }
+            }
+        }
+        if desc {
+            this.spec.orderBy.push(OrderSpec(col(keyCol), SortDir.Desc))
+        } else {
+            this.spec.orderBy.push(OrderSpec(col(keyCol), SortDir.Asc))
+        }
+        this.spec.limitVal = pageSize
+        return this
+    }
+
+    ## Apply O(log N) backward keyset (cursor) pagination before a cursor value on an indexed column.
+    ##
+    ## @param keyCol Ordered unique cursor column (for example "id").
+    ## @param cursorVal First seen value from the current page (nil for first page).
+    ## @param pageSize Number of rows to fetch.
+    ## @param desc True when overall listing order is descending (`> cursorVal` ordered ASC to fetch preceding rows).
+    ## @return Self QueryBuilder.
+    func beforeCursor(keyCol: str, cursorVal: SqlValue?, pageSize: int, desc: bool = false) -> QueryBuilder {
+        if cursorVal != nil {
+            cv = cursorVal as SqlValue
+            if !cv.isNull() {
+                if desc {
+                    this.spec.wheres.push(col(keyCol).gt(paramExpr(cv)))
+                } else {
+                    this.spec.wheres.push(col(keyCol).lt(paramExpr(cv)))
+                }
+            }
+        }
+        if desc {
+            this.spec.orderBy.push(OrderSpec(col(keyCol), SortDir.Asc))
+        } else {
+            this.spec.orderBy.push(OrderSpec(col(keyCol), SortDir.Desc))
+        }
+        this.spec.limitVal = pageSize
+        return this
+    }
+
+    ## Request pessimistic `FOR UPDATE` row lock.
+    ##
+    ## @return Self QueryBuilder.
+    func forUpdate() -> QueryBuilder {
+        this.spec.lockMode = LockMode.ForUpdate
+        return this
+    }
+
+    ## Request pessimistic `FOR SHARE` row lock.
+    ##
+    ## @return Self QueryBuilder.
+    func forShare() -> QueryBuilder {
+        this.spec.lockMode = LockMode.ForShare
+        return this
+    }
+
+    ## Upgrade the active row lock mode with `SKIP LOCKED`.
+    ##
+    ## @return Self QueryBuilder.
+    func skipLocked() -> QueryBuilder {
+        if this.spec.lockMode == LockMode.ForShare || this.spec.lockMode == LockMode.ForShareNoWait {
+            this.spec.lockMode = LockMode.ForShareSkipLocked
+        } else {
+            this.spec.lockMode = LockMode.ForUpdateSkipLocked
+        }
+        return this
+    }
+
+    ## Upgrade the active row lock mode with `NOWAIT`.
+    ##
+    ## @return Self QueryBuilder.
+    func noWait() -> QueryBuilder {
+        if this.spec.lockMode == LockMode.ForShare || this.spec.lockMode == LockMode.ForShareSkipLocked {
+            this.spec.lockMode = LockMode.ForShareNoWait
+        } else {
+            this.spec.lockMode = LockMode.ForUpdateNoWait
+        }
+        return this
+    }
+
+    ## Eagerly include a declared relation using Batch IN (default) or JOIN to prevent N+1 queries.
+    ##
+    ## @param relationName Relation name declared on TableMeta.
+    ## @param strategy IncludeStrategy.BatchIn or IncludeStrategy.Join.
+    ## @return Self QueryBuilder.
+    func include(relationName: str, strategy: int = IncludeStrategy.BatchIn) -> QueryBuilder {
+        this.spec.includes.push(IncludeSpec(relationName, strategy))
+        return this
+    }
+
+    ## Eagerly load a relation using the single-query `LEFT JOIN` strategy (`IncludeStrategy.Join`).
+    ##
+    ## @param relationName Relation name declared on TableMeta.
+    ## @return Self QueryBuilder.
+    func includeJoin(relationName: str) -> QueryBuilder {
+        return this.include(relationName, IncludeStrategy.Join)
+    }
+
+    ## Alias for `include(relationName, IncludeStrategy.BatchIn)`.
+    ##
+    ## @param relationName Relation name to preload in a single batched `IN` query.
+    ## @return Self QueryBuilder.
+    func preload(relationName: str) -> QueryBuilder {
+        return this.include(relationName, IncludeStrategy.BatchIn)
+    }
+
+    ## Include soft-deleted rows when querying tables with `@softDelete` / `@deletedAt`.
+    ##
+    ## @return Self QueryBuilder.
+    func withTrashed() -> QueryBuilder {
+        this.spec.includeSoftDeleted = true
+        this.spec.onlySoftDeleted = false
+        return this
+    }
+
+    ## Restrict results exclusively to soft-deleted rows (`deleted_at IS NOT NULL`).
+    ##
+    ## @return Self QueryBuilder.
+    func onlyTrashed() -> QueryBuilder {
+        this.spec.includeSoftDeleted = false
+        this.spec.onlySoftDeleted = true
+        return this
+    }
+
+    ## Set a per-query execution timeout in milliseconds (0 inherits the Database default timeout).
+    ##
+    ## @param ms Maximum query execution time in milliseconds.
+    ## @return Self QueryBuilder.
+    func timeout(ms: int) -> QueryBuilder {
+        if ms < 0 {
+            this.spec.timeoutMs = 0
+        } else {
+            this.spec.timeoutMs = ms
+        }
+        return this
+    }
+
+    ## Combine this query with another QueryBuilder via `UNION` (deduplicated).
+    ##
+    ## @param other Right-hand SELECT QueryBuilder.
+    ## @return Self QueryBuilder.
+    func union(other: QueryBuilder) -> QueryBuilder {
+        idx = this.spec.addSubquery(other.spec.clone())
+        this.spec.setOps.push(SetOpSpec(SetOpKind.Union, idx))
+        return this
+    }
+
+    ## Combine this query with another QueryBuilder via `UNION ALL` (preserving duplicates).
+    ##
+    ## @param other Right-hand SELECT QueryBuilder.
+    ## @return Self QueryBuilder.
+    func unionAll(other: QueryBuilder) -> QueryBuilder {
+        idx = this.spec.addSubquery(other.spec.clone())
+        this.spec.setOps.push(SetOpSpec(SetOpKind.UnionAll, idx))
+        return this
+    }
+
+    ## Combine this query with another QueryBuilder via `INTERSECT`.
+    ##
+    ## @param other Right-hand SELECT QueryBuilder.
+    ## @return Self QueryBuilder.
+    func intersect(other: QueryBuilder) -> QueryBuilder {
+        idx = this.spec.addSubquery(other.spec.clone())
+        this.spec.setOps.push(SetOpSpec(SetOpKind.Intersect, idx))
+        return this
+    }
+
+    ## Combine this query with another QueryBuilder via `EXCEPT`.
+    ##
+    ## @param other Right-hand SELECT QueryBuilder.
+    ## @return Self QueryBuilder.
+    func except(other: QueryBuilder) -> QueryBuilder {
+        idx = this.spec.addSubquery(other.spec.clone())
+        this.spec.setOps.push(SetOpSpec(SetOpKind.Except, idx))
+        return this
+    }
+
+    ## Return an independent clone of this QueryBuilder.
+    ##
+    ## @return Cloned QueryBuilder.
+    func clone() -> QueryBuilder {
+        qb = QueryBuilder(this.spec.table, this.spec.tableAlias)
+        qb.spec = this.spec.clone()
+        return qb
+    }
+}
+
+## Construct a new fluent QueryBuilder starting from a table name.
+##
+## @param table Primary SQL table name.
+## @param alias Optional table alias.
+## @return Fresh QueryBuilder instance.
+func queryFrom(table: str, alias: str = "") -> QueryBuilder {
+    return QueryBuilder(table, alias)
+}
+
+## Construct a QueryBuilder reading from a derived-table subquery `FROM (sub) AS aliasName`.
+##
+## @param sub Inner SELECT QueryBuilder.
+## @param aliasName Derived table alias.
+## @return QueryBuilder targeting the derived table.
+func queryFromSubquery(sub: QueryBuilder, aliasName: str) -> QueryBuilder {
+    qb = QueryBuilder("", aliasName)
+    return qb.fromSubquery(sub, aliasName)
+}
+
+## First-class `upquery` SQL pushdown provider contract implemented by `QueryableTable`.
+interface UpQueryProvider {
+    ## Return the underlying QuerySpec IR accumulated by `upquery` clause pushdown.
+    func toQuerySpec() -> QuerySpec
+}
+
+## First-class `upquery`-compatible pushdown source representing a database table.
+class QueryableTable : UpQueryProvider {
+    builder: QueryBuilder
+
+    ## Create a QueryableTable bound to a table name and optional alias.
+    ##
+    ## @param table Table name.
+    ## @param alias Optional table alias.
+    func init(table: str, alias: str = "") {
+        this.builder = QueryBuilder(table, alias)
+    }
+
+    ## Return the accumulated QuerySpec IR.
+    ##
+    ## @return Underlying QuerySpec.
+    override func toQuerySpec() -> QuerySpec {
+        return this.builder.spec
+    }
+
+    ## Push down an INNER JOIN clause.
+    ##
+    ## @param table Joined table name.
+    ## @param alias Joined table alias.
+    ## @param leftCol Left join column.
+    ## @param rightCol Right join column.
+    ## @return Self QueryableTable.
+    func queryJoin(table: str, alias: str, leftCol: str, rightCol: str) -> QueryableTable {
+        this.builder.join(table, col(leftCol).eq(col(rightCol)), alias)
+        return this
+    }
+
+    ## Push down a LEFT OUTER JOIN clause.
+    ##
+    ## @param table Joined table name.
+    ## @param alias Joined table alias.
+    ## @param leftCol Left join column.
+    ## @param rightCol Right join column.
+    ## @return Self QueryableTable.
+    func queryLeftJoin(table: str, alias: str, leftCol: str, rightCol: str) -> QueryableTable {
+        this.builder.leftJoin(table, col(leftCol).eq(col(rightCol)), alias)
+        return this
+    }
+
+    ## Push down a CROSS JOIN clause.
+    ##
+    ## @param table Joined table name.
+    ## @param alias Joined table alias.
+    ## @return Self QueryableTable.
+    func queryCrossJoin(table: str, alias: str) -> QueryableTable {
+        this.builder.crossJoin(table, alias)
+        return this
+    }
+
+    ## Push down a WHERE predicate expression.
+    ##
+    ## @param pred Filter predicate Expr.
+    ## @return Self QueryableTable.
+    func queryWhere(pred: Expr) -> QueryableTable {
+        this.builder.filter(pred)
+        return this
+    }
+
+    ## Push down a GROUP BY key column list.
+    ##
+    ## @param cols Grouping columns.
+    ## @return Self QueryableTable.
+    func queryGroupBy(cols: List<str>) -> QueryableTable {
+        this.builder.groupBy(cols)
+        return this
+    }
+
+    ## Push down a HAVING group predicate.
+    ##
+    ## @param pred Aggregate predicate Expr.
+    ## @return Self QueryableTable.
+    func queryHaving(pred: Expr) -> QueryableTable {
+        this.builder.having(pred)
+        return this
+    }
+
+    ## Push down an ORDER BY key expression.
+    ##
+    ## @param expr Sort key expression.
+    ## @param desc True for descending order.
+    ## @return Self QueryableTable.
+    func queryOrderBy(expr: Expr, desc: bool = false) -> QueryableTable {
+        if desc {
+            this.builder.orderByExpr(expr, SortDir.Desc)
+        } else {
+            this.builder.orderByExpr(expr, SortDir.Asc)
+        }
+        return this
+    }
+
+    ## Push down a DISTINCT projection modifier.
+    ##
+    ## @return Self QueryableTable.
+    func queryDistinct() -> QueryableTable {
+        this.builder.distinct()
+        return this
+    }
+
+    ## Push down a SKIP (OFFSET) clause.
+    ##
+    ## @param n Rows to skip.
+    ## @return Self QueryableTable.
+    func querySkip(n: int) -> QueryableTable {
+        this.builder.skip(n)
+        return this
+    }
+
+    ## Push down a TAKE (LIMIT) clause.
+    ##
+    ## @param n Maximum rows to take.
+    ## @return Self QueryableTable.
+    func queryTake(n: int) -> QueryableTable {
+        this.builder.take(n)
+        return this
+    }
+
+    ## Push down a SELECT projection list.
+    ##
+    ## @param exprs Projected expressions.
+    ## @return Self QueryableTable.
+    func querySelect(exprs: List<Expr>) -> QueryableTable {
+        for i in range(len(exprs)) {
+            this.builder.selectExpr(exprs[i])
+        }
+        return this
+    }
+}

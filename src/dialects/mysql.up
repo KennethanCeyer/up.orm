@@ -1,7 +1,7 @@
 # up.orm: MySQL 8 and MariaDB SQL Dialects (backtick quoting, ?, ON DUPLICATE KEY UPDATE, GROUP_CONCAT)
 
 import { DialectKind, IsolationLevel, SqlType, isolationLevelSql } from types
-import { ColumnMeta } from schema
+import { ColumnMeta } from schema.meta
 import { SqlDialect, quoteBacktickIdent } from dialect
 
 ## MySQL 8+ dialect supporting backtick quoting, `?` placeholders, AUTO_INCREMENT, and ON DUPLICATE KEY UPDATE.

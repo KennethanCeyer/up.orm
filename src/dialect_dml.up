@@ -1,0 +1,321 @@
+# up.orm: SqlDialect DML compilation methods (INSERT, multi-row INSERT, UPSERT/MERGE, UPDATE, DELETE, and Mutation Builders)
+
+import { DialectKind, OrmErrorKind, SqlValue, ormErr } from types
+import { Expr } from query.expr
+import { QuerySpec } from query.select
+import { DeleteBuilder, InsertBuilder, UpdateBuilder, UpsertBuilder } from query.mutation
+import { CompiledSql, SqlDialect } from dialect
+
+## Compile a single-row INSERT statement with optional RETURNING / OUTPUT clause.
+##
+## @param table Target table name.
+## @param cols Ordered column names.
+## @param values Ordered SqlValue payloads matching cols.
+## @param returningCols Optional columns to return.
+## @return CompiledSql statement.
+func SqlDialect.compileInsert(table: str, cols: List<str>, values: List<SqlValue>, returningCols: List<str> = List<str>()) -> CompiledSql {
+    return this.compileInsertMany(table, cols, [values], returningCols)
+}
+
+## Compile a multi-row batched INSERT statement.
+##
+## @param table Target table name.
+## @param cols Ordered column names.
+## @param rows Matrix of SqlValue lists (one per inserted row).
+## @param returningCols Optional columns to return.
+## @return CompiledSql statement.
+func SqlDialect.compileInsertMany(table: str, cols: List<str>, rows: List<List<SqlValue>>, returningCols: List<str> = List<str>()) -> CompiledSql {
+    if len(cols) == 0 || len(rows) == 0 {
+        throw ormErr(OrmErrorKind.Syntax, "INSERT requires at least one column and one row")
+    }
+    params = List<SqlValue>()
+    sb = StrBuf()
+    sb.append("INSERT INTO ")
+    sb.append(this.quoteIdent(table))
+    sb.append(" (")
+    for i in range(len(cols)) {
+        if i > 0 { sb.append(", ") }
+        sb.append(this.quoteIdent(cols[i]))
+    }
+    sb.append(")")
+    if len(returningCols) > 0 && this.supportsOutputInserted() {
+        sb.append(" OUTPUT ")
+        for i in range(len(returningCols)) {
+            if i > 0 { sb.append(", ") }
+            if returningCols[i] == "*" { sb.append("INSERTED.*") }
+            else { sb.append("INSERTED." + this.quoteIdent(returningCols[i])) }
+        }
+    }
+    sb.append(" VALUES ")
+    for ri in range(len(rows)) {
+        if ri > 0 { sb.append(", ") }
+        rowVals = rows[ri]
+        sb.append("(")
+        for ci in range(len(cols)) {
+            if ci > 0 { sb.append(", ") }
+            sb.append(this.bindParam(rowVals[ci], params))
+        }
+        sb.append(")")
+    }
+    if len(returningCols) > 0 && this.supportsReturning() {
+        sb.append(" RETURNING ")
+        for i in range(len(returningCols)) {
+            if i > 0 { sb.append(", ") }
+            if returningCols[i] == "*" { sb.append("*") }
+            else { sb.append(this.quoteIdent(returningCols[i])) }
+        }
+    }
+    return CompiledSql(sb.str(), params, this.kind())
+}
+
+## Compile a portable UPSERT statement (`ON CONFLICT`, `ON DUPLICATE KEY UPDATE`, or `MERGE INTO`).
+##
+## @param table Target table name.
+## @param cols Ordered column names.
+## @param values Ordered SqlValues matching cols.
+## @param conflictCols Unique/PK columns defining conflict identity.
+## @param updateCols Columns to update on conflict (if empty, DO NOTHING).
+## @param returningCols Optional RETURNING columns.
+## @return CompiledSql statement.
+func SqlDialect.compileUpsert(
+    table: str,
+    cols: List<str>,
+    values: List<SqlValue>,
+    conflictCols: List<str>,
+    updateCols: List<str>,
+    returningCols: List<str> = List<str>()
+) -> CompiledSql {
+    if this.supportsMergeUpsert() {
+        return this.compileMergeUpsert(table, cols, values, conflictCols, updateCols)
+    }
+    params = List<SqlValue>()
+    sb = StrBuf()
+    sb.append("INSERT INTO ")
+    sb.append(this.quoteIdent(table))
+    sb.append(" (")
+    for i in range(len(cols)) {
+        if i > 0 { sb.append(", ") }
+        sb.append(this.quoteIdent(cols[i]))
+    }
+    sb.append(") VALUES (")
+    for i in range(len(cols)) {
+        if i > 0 { sb.append(", ") }
+        sb.append(this.bindParam(values[i], params))
+    }
+    sb.append(")")
+
+    if this.supportsOnDuplicateKey() {
+        sb.append(" ON DUPLICATE KEY UPDATE ")
+        if len(updateCols) == 0 {
+            c0 = this.quoteIdent(cols[0])
+            sb.append(c0 + " = " + c0)
+        } else {
+            for i in range(len(updateCols)) {
+                if i > 0 { sb.append(", ") }
+                uc = this.quoteIdent(updateCols[i])
+                sb.append(uc + " = VALUES(" + uc + ")")
+            }
+        }
+    } else {
+        sb.append(" ON CONFLICT (")
+        for i in range(len(conflictCols)) {
+            if i > 0 { sb.append(", ") }
+            sb.append(this.quoteIdent(conflictCols[i]))
+        }
+        sb.append(")")
+        if len(updateCols) == 0 {
+            sb.append(" DO NOTHING")
+        } else {
+            sb.append(" DO UPDATE SET ")
+            for i in range(len(updateCols)) {
+                if i > 0 { sb.append(", ") }
+                uc = this.quoteIdent(updateCols[i])
+                sb.append(uc + " = EXCLUDED." + uc)
+            }
+        }
+    }
+
+    if len(returningCols) > 0 && this.supportsReturning() {
+        sb.append(" RETURNING ")
+        for i in range(len(returningCols)) {
+            if i > 0 { sb.append(", ") }
+            if returningCols[i] == "*" { sb.append("*") }
+            else { sb.append(this.quoteIdent(returningCols[i])) }
+        }
+    }
+    return CompiledSql(sb.str(), params, this.kind())
+}
+
+## Compile ANSI/MSSQL/Oracle `MERGE INTO` upsert statement.
+##
+## @param table Target table name.
+## @param cols Ordered column names.
+## @param values Ordered SqlValues matching cols.
+## @param conflictCols Unique/PK columns defining conflict match.
+## @param updateCols Columns updated when matched.
+## @return CompiledSql MERGE statement.
+func SqlDialect.compileMergeUpsert(
+    table: str,
+    cols: List<str>,
+    values: List<SqlValue>,
+    conflictCols: List<str>,
+    updateCols: List<str>
+) -> CompiledSql {
+    params = List<SqlValue>()
+    sb = StrBuf()
+    sb.append("MERGE INTO ")
+    sb.append(this.quoteIdent(table))
+    sb.append(" AS t USING (SELECT ")
+    for i in range(len(cols)) {
+        if i > 0 { sb.append(", ") }
+        sb.append(this.bindParam(values[i], params))
+        sb.append(" AS ")
+        sb.append(this.quoteIdent(cols[i]))
+    }
+    if this.kind() == DialectKind.Oracle { sb.append(" FROM DUAL") }
+    sb.append(") AS s ON (")
+    for i in range(len(conflictCols)) {
+        if i > 0 { sb.append(" AND ") }
+        cc = this.quoteIdent(conflictCols[i])
+        sb.append("t." + cc + " = s." + cc)
+    }
+    sb.append(")")
+    if len(updateCols) > 0 {
+        sb.append(" WHEN MATCHED THEN UPDATE SET ")
+        for i in range(len(updateCols)) {
+            if i > 0 { sb.append(", ") }
+            uc = this.quoteIdent(updateCols[i])
+            sb.append("t." + uc + " = s." + uc)
+        }
+    }
+    sb.append(" WHEN NOT MATCHED THEN INSERT (")
+    for i in range(len(cols)) {
+        if i > 0 { sb.append(", ") }
+        sb.append(this.quoteIdent(cols[i]))
+    }
+    sb.append(") VALUES (")
+    for i in range(len(cols)) {
+        if i > 0 { sb.append(", ") }
+        sb.append("s." + this.quoteIdent(cols[i]))
+    }
+    sb.append(");")
+    return CompiledSql(sb.str(), params, this.kind())
+}
+
+## Compile a parameterized UPDATE statement with optional WHERE and RETURNING clauses.
+##
+## @param table Target table name.
+## @param cols Columns to update.
+## @param values Parameter values matching cols.
+## @param wheres WHERE predicate expressions.
+## @param returningCols Optional RETURNING columns.
+## @return CompiledSql statement.
+func SqlDialect.compileUpdate(
+    table: str,
+    cols: List<str>,
+    values: List<SqlValue>,
+    wheres: List<Expr>,
+    returningCols: List<str> = List<str>()
+) -> CompiledSql {
+    if len(cols) == 0 {
+        throw ormErr(OrmErrorKind.Syntax, "UPDATE requires at least one column assignment")
+    }
+    params = List<SqlValue>()
+    emptySubs = List<QuerySpec>()
+    sb = StrBuf()
+    sb.append("UPDATE ")
+    sb.append(this.quoteIdent(table))
+    sb.append(" SET ")
+    for i in range(len(cols)) {
+        if i > 0 { sb.append(", ") }
+        sb.append(this.quoteIdent(cols[i]))
+        sb.append(" = ")
+        sb.append(this.bindParam(values[i], params))
+    }
+    if len(returningCols) > 0 && this.supportsOutputInserted() {
+        sb.append(" OUTPUT ")
+        for i in range(len(returningCols)) {
+            if i > 0 { sb.append(", ") }
+            if returningCols[i] == "*" { sb.append("INSERTED.*") }
+            else { sb.append("INSERTED." + this.quoteIdent(returningCols[i])) }
+        }
+    }
+    if len(wheres) > 0 {
+        sb.append(" WHERE ")
+        for i in range(len(wheres)) {
+            if i > 0 { sb.append(" AND ") }
+            sb.append(this.compileExpr(wheres[i], emptySubs, params))
+        }
+    }
+    if len(returningCols) > 0 && this.supportsReturning() {
+        sb.append(" RETURNING ")
+        for i in range(len(returningCols)) {
+            if i > 0 { sb.append(", ") }
+            if returningCols[i] == "*" { sb.append("*") }
+            else { sb.append(this.quoteIdent(returningCols[i])) }
+        }
+    }
+    return CompiledSql(sb.str(), params, this.kind())
+}
+
+## Compile a parameterized DELETE statement with optional WHERE and RETURNING clauses.
+##
+## @param table Target table name.
+## @param wheres WHERE predicate expressions.
+## @param returningCols Optional RETURNING columns.
+## @return CompiledSql statement.
+func SqlDialect.compileDelete(table: str, wheres: List<Expr>, returningCols: List<str> = List<str>()) -> CompiledSql {
+    params = List<SqlValue>()
+    emptySubs = List<QuerySpec>()
+    sb = StrBuf()
+    sb.append("DELETE FROM ")
+    sb.append(this.quoteIdent(table))
+    if len(wheres) > 0 {
+        sb.append(" WHERE ")
+        for i in range(len(wheres)) {
+            if i > 0 { sb.append(" AND ") }
+            sb.append(this.compileExpr(wheres[i], emptySubs, params))
+        }
+    }
+    if len(returningCols) > 0 && this.supportsReturning() {
+        sb.append(" RETURNING ")
+        for i in range(len(returningCols)) {
+            if i > 0 { sb.append(", ") }
+            if returningCols[i] == "*" { sb.append("*") }
+            else { sb.append(this.quoteIdent(returningCols[i])) }
+        }
+    }
+    return CompiledSql(sb.str(), params, this.kind())
+}
+
+## Compile a fluent InsertBuilder into a parameterized CompiledSql statement.
+##
+## @param b InsertBuilder specification.
+## @return CompiledSql statement.
+func SqlDialect.compileInsertBuilder(b: InsertBuilder) -> CompiledSql {
+    return this.compileInsertMany(b.table, b.columns, b.rows, b.returningCols)
+}
+
+## Compile a fluent UpsertBuilder into a parameterized CompiledSql statement.
+##
+## @param b UpsertBuilder specification.
+## @return CompiledSql statement.
+func SqlDialect.compileUpsertBuilder(b: UpsertBuilder) -> CompiledSql {
+    return this.compileUpsert(b.table, b.columns, b.vals, b.conflictCols, b.updateCols, b.returningCols)
+}
+
+## Compile a fluent UpdateBuilder into a parameterized CompiledSql statement.
+##
+## @param b UpdateBuilder specification.
+## @return CompiledSql statement.
+func SqlDialect.compileUpdateBuilder(b: UpdateBuilder) -> CompiledSql {
+    return this.compileUpdate(b.table, b.columns, b.vals, b.wheres, b.returningCols)
+}
+
+## Compile a fluent DeleteBuilder into a parameterized CompiledSql statement.
+##
+## @param b DeleteBuilder specification.
+## @return CompiledSql statement.
+func SqlDialect.compileDeleteBuilder(b: DeleteBuilder) -> CompiledSql {
+    return this.compileDelete(b.table, b.wheres, b.returningCols)
+}

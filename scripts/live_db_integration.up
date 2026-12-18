@@ -9,6 +9,7 @@ import {
     IsolationLevel,
     Migration,
     Migrator,
+    PostgresDriver,
     ResultSet,
     SlowQueryEvent,
     SqlType,
@@ -181,6 +182,37 @@ func verifyLiveDatabase(label: str, db: Database, useReturning: bool) {
     assertTrue(rolledBack)
     allUsers = db.query("live_users").all()
     assertEq(allUsers.rowCount(), 3)
+
+    # Verify keyset cursor pagination (forward + backward) on live server
+    pg1 = db.query("live_users").cursorPage("id", 2, nil, false)
+    assertEq(pg1.count(), 2)
+    assertTrue(pg1.hasMore)
+    pg2 = db.query("live_users").cursorPage("id", 2, pg1.nextCursor, false)
+    assertEq(pg2.count(), 1)
+    assertTrue(!pg2.hasMore)
+    assertTrue(pg2.hasPrev)
+    print("[" + label + "] Keyset cursorPage pagination OK")
+
+    # PostgreSQL-specific COPY FROM/TO + LISTEN/NOTIFY + prepared statement cache verification
+    if useReturning && db.driverName() == "postgres-wire" {
+        pgDrv = db.router.primary as PostgresDriver
+        _ = db.rawExec("DROP TABLE IF EXISTS live_copy_items", List<SqlValue>())
+        _ = db.rawExec("CREATE TABLE live_copy_items (id INT, label TEXT)", List<SqlValue>())
+        nCopied = pgDrv.copyFromStdin("COPY live_copy_items (id, label) FROM STDIN", ["10\talpha", "20\tbeta"])
+        assertEq(nCopied, 2)
+        outLines = pgDrv.copyToStdout("COPY live_copy_items TO STDOUT")
+        assertEq(len(outLines), 2)
+        pgDrv.listen("uporm_live_ev")
+        pgDrv.notify("uporm_live_ev", "ping_1")
+        _ = db.rawQuery("SELECT $1::int AS n", [sqlInt(7)])
+        _ = db.rawQuery("SELECT $1::int AS n", [sqlInt(8)])
+        evList = pgDrv.drainNotifications()
+        assertTrue(len(evList) >= 1)
+        assertEq(evList[0].channel, "uporm_live_ev")
+        assertEq(evList[0].payload, "ping_1")
+        pgDrv.unlisten("uporm_live_ev")
+        print("[" + label + "] COPY FROM/TO + LISTEN/NOTIFY + prepared stmt cache OK")
+    }
 
     # Verify native @upqueryProvider SQL pushdown over live TCP wire protocol
     users = DbTable<LiveUser>(db, "live_users")

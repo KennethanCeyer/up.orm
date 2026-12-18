@@ -14,9 +14,11 @@ import {
     ormErr,
     sqlInt
 } from types
-import { TableMeta } from schema
-import { Expr, QuerySpec } from query
+import { TableMeta } from schema.meta
+import { Expr } from query.expr
+import { QuerySpec } from query.select
 import { SqlDialect } from dialect
+import dialect_dml
 import { dialectFor } from dialects.extras
 
 ## Parsed database connection URI / DSN components.

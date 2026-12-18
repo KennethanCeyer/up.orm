@@ -1,0 +1,550 @@
+# up.orm: Fluent DbQuery, Keyset CursorPage, Bounded-Memory CursorStream, and Reusable PreparedQuery
+
+import {
+    ExecResult,
+    ExplainPlan,
+    HydratedRow,
+    ResultSet,
+    Row,
+    SqlValue,
+    emptyResultSet
+} from types
+import { Expr, IncludeStrategy, SortDir, col, fnCountAll } from query.expr
+import { OrderSpec } from query.cte_window
+import { QueryBuilder, QuerySpec, QueryableTable } from query.select
+import { CompiledSql } from dialect
+import { DbDriver, RowReader } from driver
+import { SqliteCachedStmt, SqliteDriver } from drivers.sqlite
+import { Database } from db.client
+import { Transaction } from db.tx
+import db.preload
+
+## Keyset (cursor) pagination page carrying rows, next/prev cursor boundaries, and exact `hasMore`/`hasPrev` flags.
+class CursorPage {
+    rows: ResultSet
+    nextCursor: SqlValue?
+    prevCursor: SqlValue?
+    hasMore: bool
+    hasPrev: bool
+
+    ## Construct a CursorPage result.
+    ##
+    ## @param rows ResultSet for the requested page.
+    ## @param nextCursor Cursor value to pass to the next page request (nil if empty).
+    ## @param prevCursor Cursor value to pass to the previous page request (nil if empty).
+    ## @param hasMore True when additional rows exist after this page.
+    ## @param hasPrev True when earlier rows exist before this page.
+    func init(rows: ResultSet, nextCursor: SqlValue?, prevCursor: SqlValue?, hasMore: bool, hasPrev: bool) {
+        this.rows = rows
+        this.nextCursor = nextCursor
+        this.prevCursor = prevCursor
+        this.hasMore = hasMore
+        this.hasPrev = hasPrev
+    }
+
+    ## Return the number of rows in this page.
+    ##
+    ## @return Row count.
+    func count() -> int { return this.rows.rowCount() }
+
+    ## Return true when this page contains zero rows.
+    ##
+    ## @return True if empty.
+    func isEmpty() -> bool { return this.rows.isEmpty() }
+}
+
+## Bounded-memory keyset streaming cursor fetching rows in fixed-size batches using `WHERE keyCol > lastCursor LIMIT batchSize`.
+class CursorStream {
+    db: Database
+    baseSpec: QuerySpec
+    keyCol: str
+    batchSize: int
+    desc: bool
+    cursorVal: SqlValue?
+    done: bool
+    totalFetched: int
+
+    ## Create a CursorStream over `baseSpec` keyed by a unique monotonic column `keyCol`.
+    ##
+    ## @param db Target Database.
+    ## @param baseSpec Base QuerySpec (filters/projections preserved per batch).
+    ## @param keyCol Ordered unique cursor column name (for example "id").
+    ## @param batchSize Maximum rows fetched per batch (minimum 1).
+    ## @param desc True for descending traversal.
+    func init(db: Database, baseSpec: QuerySpec, keyCol: str, batchSize: int = 100, desc: bool = false) {
+        this.db = db
+        this.baseSpec = baseSpec.clone()
+        this.keyCol = keyCol
+        bs = batchSize
+        if bs < 1 { bs = 1 }
+        this.batchSize = bs
+        this.desc = desc
+        this.cursorVal = nil
+        this.done = false
+        this.totalFetched = 0
+    }
+
+    ## Return true once all matching rows have been consumed.
+    ##
+    ## @return True when exhausted.
+    func isDone() -> bool { return this.done }
+
+    ## Return total rows yielded across all `nextBatch()` calls so far.
+    ##
+    ## @return Cumulative row count.
+    func totalRead() -> int { return this.totalFetched }
+
+    ## Fetch the next bounded-memory batch of rows using keyset pagination (O(log N) per batch, constant memory).
+    ##
+    ## @return Next ResultSet batch (empty once `isDone() == true`).
+    func nextBatch() -> ResultSet {
+        if this.done { return emptyResultSet() }
+        qb = QueryBuilder(this.baseSpec.table, this.baseSpec.tableAlias)
+        qb.spec = this.baseSpec.clone()
+        qb.spec.orderBy = List<OrderSpec>()
+        qb.spec.offsetVal = -1
+        _ = qb.afterCursor(this.keyCol, this.cursorVal, this.batchSize, this.desc)
+        rs = this.db.executeQuerySpec(qb.spec)
+        rc = rs.rowCount()
+        if rc == 0 {
+            this.done = true
+            return rs
+        }
+        this.totalFetched += rc
+        this.cursorVal = rs.rows[rc - 1].get(this.keyCol)
+        if rc < this.batchSize { this.done = true }
+        return rs
+    }
+}
+
+## Fluent executable query combining QueryBuilder left-to-right chaining with direct Database execution.
+class DbQuery {
+    db: Database
+    qb: QueryBuilder
+
+    ## Create a DbQuery bound to a Database and primary table.
+    ##
+    ## @param db Target Database.
+    ## @param table Table name.
+    ## @param alias Optional table alias.
+    func init(db: Database, table: str, alias: str = "") {
+        this.db = db
+        this.qb = QueryBuilder(table, alias)
+    }
+
+    ## Assign a primary table alias.
+    func alias(a: str) -> DbQuery { _ = this.qb.alias(a); return this }
+    ## Replace the FROM source with a derived-table subquery `FROM (sub) AS aliasName`.
+    func fromSubquery(sub: QueryBuilder, aliasName: str) -> DbQuery { _ = this.qb.fromSubquery(sub, aliasName); return this }
+    ## Project column names.
+    func select(cols: List<str>) -> DbQuery { _ = this.qb.select(cols); return this }
+    ## Project an expression.
+    func selectExpr(expr: Expr) -> DbQuery { _ = this.qb.selectExpr(expr); return this }
+    ## Project a scalar subquery.
+    func selectSubquery(sub: QueryBuilder, aliasName: str) -> DbQuery { _ = this.qb.selectSubquery(sub, aliasName); return this }
+    ## Apply DISTINCT.
+    func distinct() -> DbQuery { _ = this.qb.distinct(); return this }
+    ## Apply DISTINCT ON.
+    func distinctOn(cols: List<Expr>) -> DbQuery { _ = this.qb.distinctOn(cols); return this }
+    ## Attach a WITH CTE.
+    func withCte(name: str, sub: QueryBuilder, cols: List<str> = List<str>()) -> DbQuery { _ = this.qb.withCte(name, sub, cols); return this }
+    ## Attach a WITH RECURSIVE CTE.
+    func withRecursive(name: str, cols: List<str>, rawBody: str, params: List<SqlValue> = List<SqlValue>()) -> DbQuery { _ = this.qb.withRecursive(name, cols, rawBody, params); return this }
+    ## Append an INNER JOIN.
+    func join(table: str, onExpr: Expr, aliasName: str = "") -> DbQuery { _ = this.qb.join(table, onExpr, aliasName); return this }
+    ## Append a LEFT JOIN.
+    func leftJoin(table: str, onExpr: Expr, aliasName: str = "") -> DbQuery { _ = this.qb.leftJoin(table, onExpr, aliasName); return this }
+    ## Append a RIGHT JOIN.
+    func rightJoin(table: str, onExpr: Expr, aliasName: str = "") -> DbQuery { _ = this.qb.rightJoin(table, onExpr, aliasName); return this }
+    ## Append a FULL OUTER JOIN.
+    func fullJoin(table: str, onExpr: Expr, aliasName: str = "") -> DbQuery { _ = this.qb.fullJoin(table, onExpr, aliasName); return this }
+    ## Append a CROSS JOIN.
+    func crossJoin(table: str, aliasName: str = "") -> DbQuery { _ = this.qb.crossJoin(table, aliasName); return this }
+    ## Append a LATERAL JOIN.
+    func lateralJoin(sub: QueryBuilder, aliasName: str) -> DbQuery { _ = this.qb.lateralJoin(sub, aliasName); return this }
+    ## Append a WHERE predicate.
+    func filter(pred: Expr) -> DbQuery { _ = this.qb.filter(pred); return this }
+    ## Append an AND WHERE predicate.
+    func andWhere(pred: Expr) -> DbQuery { _ = this.qb.andWhere(pred); return this }
+    ## Combine an OR WHERE predicate.
+    func orWhere(pred: Expr) -> DbQuery { _ = this.qb.orWhere(pred); return this }
+    ## Filter by `col IN (subquery)`.
+    func whereInSubquery(colName: str, sub: QueryBuilder) -> DbQuery { _ = this.qb.whereInSubquery(colName, sub); return this }
+    ## Filter by `col NOT IN (subquery)`.
+    func whereNotInSubquery(colName: str, sub: QueryBuilder) -> DbQuery { _ = this.qb.whereNotInSubquery(colName, sub); return this }
+    ## Filter by `EXISTS (subquery)`.
+    func whereExists(sub: QueryBuilder) -> DbQuery { _ = this.qb.whereExists(sub); return this }
+    ## Filter by `NOT EXISTS (subquery)`.
+    func whereNotExists(sub: QueryBuilder) -> DbQuery { _ = this.qb.whereNotExists(sub); return this }
+    ## Add GROUP BY columns.
+    func groupBy(cols: List<str>) -> DbQuery { _ = this.qb.groupBy(cols); return this }
+    ## Add a GROUP BY expression.
+    func groupByExpr(expr: Expr) -> DbQuery { _ = this.qb.groupByExpr(expr); return this }
+    ## Add a HAVING predicate.
+    func having(pred: Expr) -> DbQuery { _ = this.qb.having(pred); return this }
+    ## Add ascending ORDER BY column.
+    func orderBy(colName: str) -> DbQuery { _ = this.qb.orderBy(colName); return this }
+    ## Add descending ORDER BY column.
+    func orderByDesc(colName: str) -> DbQuery { _ = this.qb.orderByDesc(colName); return this }
+    ## Add ORDER BY expression.
+    func orderByExpr(expr: Expr, dir: int = SortDir.Asc) -> DbQuery { _ = this.qb.orderByExpr(expr, dir); return this }
+    ## Set LIMIT.
+    func limit(n: int) -> DbQuery { _ = this.qb.limit(n); return this }
+    ## Set LIMIT (alias).
+    func take(n: int) -> DbQuery { _ = this.qb.take(n); return this }
+    ## Set OFFSET.
+    func offset(n: int) -> DbQuery { _ = this.qb.offset(n); return this }
+    ## Set OFFSET (alias).
+    func skip(n: int) -> DbQuery { _ = this.qb.skip(n); return this }
+    ## Apply offset pagination.
+    func paginate(page: int, pageSize: int) -> DbQuery { _ = this.qb.paginate(page, pageSize); return this }
+    ## Apply forward keyset (cursor) pagination.
+    func afterCursor(keyCol: str, cursorVal: SqlValue?, pageSize: int, desc: bool = false) -> DbQuery { _ = this.qb.afterCursor(keyCol, cursorVal, pageSize, desc); return this }
+    ## Apply backward keyset (cursor) pagination.
+    func beforeCursor(keyCol: str, cursorVal: SqlValue?, pageSize: int, desc: bool = false) -> DbQuery { _ = this.qb.beforeCursor(keyCol, cursorVal, pageSize, desc); return this }
+    ## Lock rows FOR UPDATE.
+    func forUpdate() -> DbQuery { _ = this.qb.forUpdate(); return this }
+    ## Lock rows FOR SHARE.
+    func forShare() -> DbQuery { _ = this.qb.forShare(); return this }
+    ## Add SKIP LOCKED.
+    func skipLocked() -> DbQuery { _ = this.qb.skipLocked(); return this }
+    ## Add NOWAIT.
+    func noWait() -> DbQuery { _ = this.qb.noWait(); return this }
+    ## Eagerly include a relation.
+    func include(relName: str, strategy: int = IncludeStrategy.BatchIn) -> DbQuery { _ = this.qb.include(relName, strategy); return this }
+    ## Eagerly include a relation using single-query LEFT JOIN strategy.
+    func includeJoin(relName: str) -> DbQuery { _ = this.qb.includeJoin(relName); return this }
+    ## Preload a relation using batched `IN`.
+    func preload(relName: str) -> DbQuery { _ = this.qb.preload(relName); return this }
+    ## Include soft-deleted rows.
+    func withTrashed() -> DbQuery { _ = this.qb.withTrashed(); return this }
+    ## Return only soft-deleted rows (`deleted_at IS NOT NULL`).
+    func onlyTrashed() -> DbQuery { _ = this.qb.onlyTrashed(); return this }
+    ## Set a per-query timeout in milliseconds (0 inherits Database default).
+    func timeout(ms: int) -> DbQuery { _ = this.qb.timeout(ms); return this }
+    ## Combine this query with another QueryBuilder via `UNION`.
+    func union(other: QueryBuilder) -> DbQuery { _ = this.qb.union(other); return this }
+    ## Combine this query with another QueryBuilder via `UNION ALL`.
+    func unionAll(other: QueryBuilder) -> DbQuery { _ = this.qb.unionAll(other); return this }
+    ## Combine this query with another QueryBuilder via `INTERSECT`.
+    func intersect(other: QueryBuilder) -> DbQuery { _ = this.qb.intersect(other); return this }
+    ## Combine this query with another QueryBuilder via `EXCEPT`.
+    func except(other: QueryBuilder) -> DbQuery { _ = this.qb.except(other); return this }
+
+    ## Compile this query to SQL + bound parameters without executing.
+    ##
+    ## @return CompiledSql for the active Database dialect.
+    func toSql() -> CompiledSql {
+        eff = this.db.applySoftDeleteFilter(this.qb.spec)
+        return this.db.dialect().compileSelect(eff)
+    }
+
+    ## Pre-compile this DbQuery into a reusable PreparedQuery handle avoiding AST re-compilation on repeated runs.
+    ##
+    ## @return Reusable PreparedQuery bound to this Database.
+    func prepare() -> PreparedQuery {
+        c = this.toSql()
+        return PreparedQuery(this.db, c.sql, c.params)
+    }
+
+    ## Execute forward keyset pagination returning a CursorPage with exact `hasMore`, `hasPrev`, `nextCursor`, and `prevCursor`.
+    ##
+    ## @param keyCol Ordered unique cursor column name (for example "id").
+    ## @param pageSize Number of rows per page (minimum 1).
+    ## @param afterVal Optional cursor from the previous page's `nextCursor` (nil for first page).
+    ## @param desc True for descending order.
+    ## @return CursorPage with zero duplicate/skipped rows.
+    func cursorPage(keyCol: str, pageSize: int, afterVal: SqlValue? = nil, desc: bool = false) -> CursorPage {
+        sz = pageSize
+        if sz < 1 { sz = 1 }
+        qb = QueryBuilder(this.qb.spec.table, this.qb.spec.tableAlias)
+        qb.spec = this.qb.spec.clone()
+        qb.spec.orderBy = List<OrderSpec>()
+        qb.spec.offsetVal = -1
+        _ = qb.afterCursor(keyCol, afterVal, sz + 1, desc)
+        rawRs = this.db.executeQuerySpec(qb.spec)
+        hasMore = rawRs.rowCount() > sz
+        takeN = rawRs.rowCount()
+        if takeN > sz { takeN = sz }
+        pageRows = List<List<SqlValue>>()
+        for i in range(takeN) { pageRows.push(rawRs.rows[i].values) }
+        pageRs = ResultSet(rawRs.columns, pageRows, takeN, 0)
+        nextCur: SqlValue? = nil
+        prevCur: SqlValue? = nil
+        if takeN > 0 {
+            prevCur = pageRs.rows[0].get(keyCol)
+            nextCur = pageRs.rows[takeN - 1].get(keyCol)
+        }
+        hasPrev = afterVal != nil && !(afterVal as SqlValue).isNull()
+        return CursorPage(pageRs, nextCur, prevCur, hasMore, hasPrev)
+    }
+
+    ## Execute backward keyset pagination returning rows strictly preceding `beforeVal` restored into forward display order.
+    ##
+    ## @param keyCol Ordered unique cursor column name (for example "id").
+    ## @param pageSize Number of rows per page (minimum 1).
+    ## @param beforeVal Cursor from the current page's `prevCursor`.
+    ## @param desc True when overall listing order is descending.
+    ## @return CursorPage in canonical display order.
+    func cursorPageBefore(keyCol: str, pageSize: int, beforeVal: SqlValue?, desc: bool = false) -> CursorPage {
+        sz = pageSize
+        if sz < 1 { sz = 1 }
+        qb = QueryBuilder(this.qb.spec.table, this.qb.spec.tableAlias)
+        qb.spec = this.qb.spec.clone()
+        qb.spec.orderBy = List<OrderSpec>()
+        qb.spec.offsetVal = -1
+        _ = qb.beforeCursor(keyCol, beforeVal, sz + 1, desc)
+        rawRs = this.db.executeQuerySpec(qb.spec)
+        hasPrev = rawRs.rowCount() > sz
+        takeN = rawRs.rowCount()
+        if takeN > sz { takeN = sz }
+        # Reverse rows back into canonical listing order
+        pageRows = List<List<SqlValue>>()
+        i = takeN - 1
+        while i >= 0 {
+            pageRows.push(rawRs.rows[i].values)
+            i -= 1
+        }
+        pageRs = ResultSet(rawRs.columns, pageRows, takeN, 0)
+        nextCur: SqlValue? = nil
+        prevCur: SqlValue? = nil
+        if takeN > 0 {
+            prevCur = pageRs.rows[0].get(keyCol)
+            nextCur = pageRs.rows[takeN - 1].get(keyCol)
+        }
+        hasMore = beforeVal != nil && !(beforeVal as SqlValue).isNull()
+        return CursorPage(pageRs, nextCur, prevCur, hasMore, hasPrev)
+    }
+
+    ## Open a bounded-memory CursorStream iterating all matching rows via keyset pagination.
+    ##
+    ## @param keyCol Ordered unique cursor column name.
+    ## @param batchSize Rows per streaming batch (default 100).
+    ## @param desc True for descending traversal.
+    ## @return CursorStream iterator.
+    func streamCursor(keyCol: str, batchSize: int = 100, desc: bool = false) -> CursorStream {
+        return CursorStream(this.db, this.qb.spec, keyCol, batchSize, desc)
+    }
+
+    ## Stream large result sets in bounded-memory chunks (`LIMIT chunkSize OFFSET n`) invoking `onChunk` per page.
+    ##
+    ## @param chunkSize Maximum rows fetched per chunk (minimum 1).
+    ## @param onChunk Callback receiving `(chunkIndex, chunkResultSet)` for each non-empty page.
+    ## @return Total number of rows streamed across all chunks.
+    func eachChunk(chunkSize: int, onChunk: (int, ResultSet) -> nil) -> int {
+        step = chunkSize
+        if step < 1 { step = 1 }
+        total = 0
+        off = 0
+        if this.qb.spec.offsetVal > 0 { off = this.qb.spec.offsetVal }
+        maxRows = this.qb.spec.limitVal
+        chunkIdx = 0
+        while true {
+            take = step
+            if maxRows >= 0 {
+                rem = maxRows - total
+                if rem <= 0 { break }
+                if take > rem { take = rem }
+            }
+            cp = this.qb.spec.clone()
+            cp.limitVal = take
+            cp.offsetVal = off
+            rs = this.db.executeQuerySpec(cp)
+            rc = rs.rowCount()
+            if rc == 0 { break }
+            onChunk(chunkIdx, rs)
+            total += rc
+            off += rc
+            chunkIdx += 1
+            if rc < take { break }
+        }
+        return total
+    }
+
+    ## Inspect the database execution plan (`EXPLAIN` / `EXPLAIN QUERY PLAN`) for this query without mutating data.
+    ##
+    ## @return Structured ExplainPlan containing scan/index detection and planner lines.
+    func explain() -> ExplainPlan { return this.db.explainSpec(this.qb.spec, false) }
+
+    ## Execute `EXPLAIN ANALYZE` (capturing live execution timing and row count) for this query.
+    ##
+    ## @return Structured ExplainPlan with actual execution timing.
+    func explainAnalyze() -> ExplainPlan { return this.db.explainSpec(this.qb.spec, true) }
+
+    ## Execute the query and return the full ResultSet.
+    ##
+    ## @return ResultSet.
+    func all() -> ResultSet { return this.db.executeQuerySpec(this.qb.spec) }
+
+    ## Stream every matching row directly through a zero-copy RowReader callback.
+    ##
+    ## @param onRow Callback invoked once per result row.
+    func eachRow(onRow: (RowReader) -> nil) { this.db.queryEachSpec(this.qb.spec, onRow) }
+
+    ## Execute the query and eagerly hydrate all requested `.include()`/`.preload()` relations.
+    ##
+    ## @return List of HydratedRow objects.
+    func allWithRelations() -> List<HydratedRow> { return this.db.executeQueryWithRelations(this.qb.spec) }
+
+    ## Execute the query with `LIMIT 1` and return the first Row or nil.
+    ##
+    ## @return First Row or nil.
+    func first() -> Row? {
+        cp = this.qb.spec.clone()
+        cp.limitVal = 1
+        return this.db.executeQuerySpec(cp).first()
+    }
+
+    ## Execute the query with `LIMIT 1` and return the single Row or throw NotFoundError.
+    ##
+    ## @return First Row.
+    func one() -> Row {
+        cp = this.qb.spec.clone()
+        cp.limitVal = 1
+        return this.db.executeQuerySpec(cp).one()
+    }
+
+    ## Execute a `SELECT COUNT(*)` aggregate using the current filters/joins and return the integer count.
+    ##
+    ## @return Matching row count.
+    func count() -> int {
+        cp = this.qb.spec.clone()
+        cp.selects = [fnCountAll().asAlias("cnt")]
+        cp.orderBy = List<OrderSpec>()
+        cp.limitVal = -1
+        cp.offsetVal = -1
+        rs = this.db.executeQuerySpec(cp)
+        if rs.isEmpty() { return 0 }
+        return rs.rows[0].at(0).asInt()
+    }
+
+    ## Return true when at least one row matches the query.
+    ##
+    ## @return True if matching rows exist.
+    func exists() -> bool { return this.first() != nil }
+}
+
+## Pre-compiled reusable SQL query handle bound to a Database driver (avoids repeated AST & template compilation in hot loops).
+class PreparedQuery {
+    db: Database
+    drv: DbDriver
+    sqliteDrv: SqliteDriver?
+    sqliteEntry: SqliteCachedStmt?
+    sql: str
+    defaultParams: List<SqlValue>
+    pkTable: str
+
+    ## Construct a PreparedQuery handle.
+    ##
+    ## @param db Parent Database instance.
+    ## @param sql Compiled SQL statement text.
+    ## @param defaultParams Optional default bound parameters.
+    ## @param pkTable Optional table name when created via `prepareFindById` (enables MemoryDriver fallback).
+    func init(db: Database, sql: str, defaultParams: List<SqlValue> = List<SqlValue>(), pkTable: str = "") {
+        this.db = db
+        this.drv = db.router.forRead(db.inTx)
+        this.sqliteDrv = nil
+        this.sqliteEntry = nil
+        this.sql = sql
+        this.defaultParams = defaultParams
+        this.pkTable = pkTable
+        if this.drv.driverName() == "sqlite3" {
+            sd = this.drv as SqliteDriver
+            this.sqliteDrv = sd
+            this.sqliteEntry = sd.acquirePrepared(sql)
+        }
+    }
+
+    ## Execute a single-integer-parameter lookup streaming the matched row directly to `onRow` with zero Map or string allocations.
+    ##
+    ## @param id 64-bit integer bind value.
+    ## @param onRow Callback receiving a reusable RowReader.
+    ## @return True when a row matched.
+    func queryOneIntEach(id: int, onRow: (RowReader) -> nil) -> bool {
+        if this.sqliteDrv != nil && this.sqliteEntry != nil {
+            return (this.sqliteDrv as SqliteDriver).stepOneIntDirect(this.sqliteEntry as SqliteCachedStmt, id, onRow)
+        }
+        if this.drv.supportsStructuredExec() && len(this.pkTable) > 0 {
+            return this.db.findByIdEach(this.pkTable, id, onRow)
+        }
+        return this.drv.queryOneIntEach(this.sql, id, onRow)
+    }
+
+    ## Execute the pre-compiled query with its default parameters streaming each row to `onRow`.
+    ##
+    ## @param onRow Callback receiving a reusable RowReader per row.
+    func eachRow(onRow: (RowReader) -> nil) {
+        this.drv.queryEach(this.sql, this.defaultParams, onRow)
+    }
+
+    ## Execute the pre-compiled query with explicit parameters streaming each row to `onRow`.
+    ##
+    ## @param params Ordered bound SqlValue list.
+    ## @param onRow Callback receiving a reusable RowReader per row.
+    func eachRowWith(params: List<SqlValue>, onRow: (RowReader) -> nil) {
+        this.drv.queryEach(this.sql, params, onRow)
+    }
+
+    ## Execute the pre-compiled query and return a materialized ResultSet.
+    ##
+    ## @param params Ordered bound SqlValue list (defaults to defaultParams when empty).
+    ## @return ResultSet.
+    func all(params: List<SqlValue> = List<SqlValue>()) -> ResultSet {
+        if len(params) > 0 { return this.drv.query(this.sql, params) }
+        return this.drv.query(this.sql, this.defaultParams)
+    }
+}
+
+## Create a fluent DbQuery bound to this Database for left-to-right chaining.
+##
+## @param table Primary table name.
+## @param alias Optional table alias.
+## @return Fluent DbQuery instance.
+func Database.query(table: str, alias: str = "") -> DbQuery {
+    return DbQuery(this, table, alias)
+}
+
+## Return a first-class `upquery`-compatible QueryableTable source for SQL pushdown.
+##
+## @param name Table name.
+## @param alias Optional table alias.
+## @return QueryableTable pushdown handle.
+func Database.table(name: str, alias: str = "") -> QueryableTable {
+    return QueryableTable(name, alias)
+}
+
+## Compile and execute a `QueryableTable` pushdown query directly against the database.
+##
+## @param qt QueryableTable carrying accumulated `upquery` clauses.
+## @return ResultSet from SQL pushdown execution.
+func Database.execQueryable(qt: QueryableTable) -> ResultSet {
+    return this.executeQuerySpec(qt.toQuerySpec())
+}
+
+## Prepare a reusable compiled query handle for tight-loop execution with zero AST recompilation.
+##
+## @param sql Parameterized SQL query.
+## @param defaultParams Optional default bound parameters.
+## @return PreparedQuery handle bound to this Database.
+func Database.prepare(sql: str, defaultParams: List<SqlValue> = List<SqlValue>()) -> PreparedQuery {
+    return PreparedQuery(this, sql, defaultParams)
+}
+
+## Prepare a reusable single-integer primary-key lookup statement for `table` with zero per-call Map or SQL lookup overhead.
+##
+## @param table Target table name.
+## @return PreparedQuery ready for `stmt.queryOneIntEach(id, onRow)`.
+func Database.prepareFindById(table: str) -> PreparedQuery {
+    drv = this.router.forRead(this.inTx)
+    sql = this.resolvePkSql(drv, table)
+    return PreparedQuery(this, sql, List<SqlValue>(), table)
+}
+
+## Start a fluent DbQuery inside this transaction (always routed to primary).
+##
+## @param table Table name.
+## @param alias Optional alias.
+## @return DbQuery bound to the active transaction.
+func Transaction.query(table: str, alias: str = "") -> DbQuery {
+    return this.db.query(table, alias)
+}

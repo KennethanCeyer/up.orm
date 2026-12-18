@@ -1,0 +1,817 @@
+# up.orm: Database and Transaction DML operations (Insert, Batch Insert, Upsert, Optimistic-Lock Update, Batch Update, Soft/Hard/Force Delete, Restore)
+
+import time
+import {
+    DialectKind,
+    ExecResult,
+    OrmErrorKind,
+    SqlValue,
+    emptyResultSet,
+    ormErr,
+    sqlInt,
+    sqlNull,
+} from types
+import { ColumnMeta, TableMeta } from schema.meta
+import { Expr, col } from query.expr
+import { DeleteBuilder, InsertBuilder, UpdateBuilder, UpsertBuilder } from query.mutation
+import dialect_dml
+import { StmtBinder } from driver
+import { HookContext, HookEvent } from hooks
+import { Database } from db.client
+import { Transaction } from db.tx
+
+## Insert a single row with lifecycle hooks, automatic `@createdAt`/`@updatedAt`/`@version`, and field encryption.
+##
+## @param table Target table name.
+## @param values Column/field value map.
+## @param returningCols Optional RETURNING columns.
+## @return ExecResult with affectedRows, lastInsertId, and optional returning ResultSet.
+func Database.insert(table: str, values: Map<str, SqlValue>, returningCols: List<str> = List<str>()) -> ExecResult {
+    this.checkCancelled()
+    prepared = this.schema.prepareInsertValues(table, values)
+    hasHooks = len(this.hooks.entries) > 0
+    valsMap = prepared
+    if hasHooks {
+        beforeCtx = HookContext(HookEvent.BeforeInsert, table, prepared)
+        this.hooks.emit(beforeCtx)
+        if beforeCtx.cancelled {
+            throw ormErr(OrmErrorKind.Cancelled, "beforeInsert cancelled: " + beforeCtx.cancelReason)
+        }
+        valsMap = beforeCtx.values
+    }
+    cols = valsMap.keys()
+    cols.sort()
+    rowVals = List<SqlValue>()
+    for i in range(len(cols)) { rowVals.push(valsMap[cols[i]]) }
+    drv = this.router.forWrite()
+    logOn = this.logger.enabled
+    t0 = 0
+    if logOn { t0 = time.nowNs() }
+    res = ExecResult(0, 0, emptyResultSet())
+    sqlText = ""
+    try {
+        if drv.supportsStructuredExec() {
+            if logOn { sqlText = drv.dialect().compileInsert(table, cols, rowVals, returningCols).sql }
+            res = drv.execInsertRows(table, cols, [rowVals], returningCols)
+        } else {
+            compiled = drv.dialect().compileInsert(table, cols, rowVals, returningCols)
+            sqlText = compiled.sql
+            _ = this.stmtCache.getOrPrepare(sqlText)
+            if len(returningCols) > 0 && (drv.dialect().supportsReturning() || drv.dialect().supportsOutputInserted()) {
+                rs = drv.query(sqlText, compiled.params)
+                lid = 0
+                if rs.rowCount() > 0 && rs.rows[0].has("id") && !rs.rows[0].isNull("id") {
+                    lid = rs.rows[0].getInt("id")
+                }
+                res = ExecResult(rs.rowCount(), lid, rs)
+            } else {
+                res = drv.execute(sqlText, compiled.params)
+            }
+        }
+        if len(returningCols) > 0 && !res.returning.isEmpty() {
+            res = ExecResult(res.affectedRows, res.lastInsertId, this.decryptResultSet(table, res.returning))
+        }
+        if logOn {
+            this.logger.record(sqlText, rowVals, drv.dialect().name(), (time.nowNs() - t0) / 1000, res.affectedRows, true)
+        }
+    } catch e {
+        if logOn {
+            this.logger.record(sqlText, rowVals, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+        }
+        throw e
+    }
+    if hasHooks {
+        afterPk: SqlValue? = nil
+        if res.lastInsertId > 0 { afterPk = sqlInt(res.lastInsertId) }
+        this.hooks.emit(HookContext(HookEvent.AfterInsert, table, valsMap, afterPk))
+    }
+    return res
+}
+
+## High-throughput batch insert from a fixed column list and typed row value matrix using cached multi-row SQL templates.
+##
+## @param table Target table name.
+## @param cols Ordered physical SQL column names.
+## @param rows Matrix of SqlValue lists matching `cols`.
+## @param batchSize Maximum rows per multi-row INSERT statement (default 150).
+## @return Total inserted row count.
+func Database.insertBatch(table: str, cols: List<str>, rows: List<List<SqlValue>>, batchSize: int = 150) -> int {
+    this.checkCancelled()
+    if len(rows) == 0 || len(cols) == 0 { return 0 }
+    chunkSz = batchSize
+    if chunkSz < 1 { chunkSz = 1 }
+    drv = this.router.forWrite()
+    dKind = drv.dialectKind()
+    colSig = cols.join(",")
+    logOn = this.logger.enabled
+    totalInserted = 0
+    idx = 0
+    while idx < len(rows) {
+        end = idx + chunkSz
+        if end > len(rows) { end = len(rows) }
+        nChunk = end - idx
+        if drv.supportsStructuredExec() {
+            batchMatrix = List<List<SqlValue>>()
+            for ri in range(idx, end) { batchMatrix.push(rows[ri]) }
+            t0 = 0
+            if logOn { t0 = time.nowNs() }
+            try {
+                er = drv.execInsertRows(table, cols, batchMatrix)
+                totalInserted += er.affectedRows
+                if logOn {
+                    cMem = drv.dialect().compileInsertMany(table, cols, batchMatrix)
+                    this.logger.record(cMem.sql, cMem.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
+                }
+            } catch e {
+                if logOn {
+                    this.logger.record("INSERT INTO " + table, List<SqlValue>(), drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+                }
+                throw e
+            }
+        } else {
+            tplKey = "insb:" + str(dKind) + ":" + table + ":" + colSig + ":" + str(nChunk)
+            sql = ""
+            if this.sqlTemplates.has(tplKey) {
+                sql = this.sqlTemplates[tplKey]
+            } else {
+                dummyMatrix = List<List<SqlValue>>()
+                for ri in range(idx, end) { dummyMatrix.push(rows[ri]) }
+                sql = drv.dialect().compileInsertMany(table, cols, dummyMatrix).sql
+                this.sqlTemplates[tplKey] = sql
+            }
+            flatParams = List<SqlValue>()
+            nCols = len(cols)
+            for ri in range(idx, end) {
+                r = rows[ri]
+                for ci in range(nCols) { flatParams.push(r[ci]) }
+            }
+            t0 = 0
+            if logOn { t0 = time.nowNs() }
+            try {
+                er = drv.execute(sql, flatParams)
+                totalInserted += er.affectedRows
+                if logOn {
+                    this.logger.record(sql, flatParams, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
+                }
+            } catch e {
+                if logOn {
+                    this.logger.record(sql, flatParams, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+                }
+                throw e
+            }
+        }
+        idx = end
+    }
+    return totalInserted
+}
+
+## Zero-boxing multi-row batch INSERT streaming typed caller records directly into `StmtBinder` (minimal RSS, cached SQL templates).
+##
+## @param table Target table name.
+## @param cols Ordered physical SQL column names.
+## @param totalRows Total number of rows to insert.
+## @param chunkSize Maximum rows per multi-row INSERT statement (default 150).
+## @param bindRow Callback `(rowIndex, baseParamIndex, binder)` binding `len(cols)` parameters starting at 1-based `baseParamIndex`.
+## @return Total inserted row count.
+func Database.insertBatchDirect(
+    table: str,
+    cols: List<str>,
+    totalRows: int,
+    chunkSize: int,
+    bindRow: (int, int, StmtBinder) -> nil
+) -> int {
+    this.checkCancelled()
+    if totalRows <= 0 { return 0 }
+    step = chunkSize
+    if step < 1 { step = 1 }
+    nCols = len(cols)
+    drv = this.router.forWrite()
+    dKind = drv.dialectKind()
+    if drv.supportsStructuredExec() {
+        allRows = List<List<SqlValue>>()
+        for ri in range(totalRows) {
+            b = StmtBinder()
+            bindRow(ri, 1, b)
+            allRows.push(b.collected)
+        }
+        return this.insertBatch(table, cols, allRows, step)
+    }
+    colKey = cols.join(",")
+    totalInserted = 0
+    idx = 0
+    while idx < totalRows {
+        end = idx + step
+        if end > totalRows { end = totalRows }
+        nChunk = end - idx
+        tplKey = "ins:" + str(dKind) + ":" + table + ":" + colKey + ":" + str(nChunk)
+        sql = ""
+        if this.sqlTemplates.has(tplKey) {
+            sql = this.sqlTemplates[tplKey]
+        } else {
+            dummyRows = List<List<SqlValue>>()
+            for _ in range(nChunk) {
+                dr = List<SqlValue>()
+                for _ in range(nCols) { dr.push(sqlNull()) }
+                dummyRows.push(dr)
+            }
+            sql = drv.dialect().compileInsertMany(table, cols, dummyRows).sql
+            this.sqlTemplates[tplKey] = sql
+        }
+        er = drv.executeWithBinder(sql, func(b: StmtBinder) {
+            base = 1
+            for ri in range(idx, end) {
+                bindRow(ri, base, b)
+                base += nCols
+            }
+        })
+        totalInserted += er.affectedRows
+        idx = end
+    }
+    return totalInserted
+}
+
+## Zero-boxing positional UPSERT binding values directly into `StmtBinder` with cached SQL template.
+##
+## @param table Target table name.
+## @param cols Ordered physical SQL column names.
+## @param conflictCols Unique/PK columns identifying conflict.
+## @param updateCols Columns updated on conflict.
+## @param bindFn Callback binding `len(cols)` values into `StmtBinder` (1-based).
+## @return ExecResult.
+func Database.upsertDirect(
+    table: str,
+    cols: List<str>,
+    conflictCols: List<str>,
+    updateCols: List<str>,
+    bindFn: (StmtBinder) -> nil
+) -> ExecResult {
+    this.checkCancelled()
+    drv = this.router.forWrite()
+    dKind = drv.dialectKind()
+    canTpl = !drv.supportsStructuredExec() && (dKind == DialectKind.Sqlite || dKind == DialectKind.Postgres || dKind == DialectKind.CockroachDb || dKind == DialectKind.LibSql || dKind == DialectKind.DuckDb)
+    if !canTpl {
+        b = StmtBinder()
+        bindFn(b)
+        return this.upsertCols(table, cols, b.collected, conflictCols, updateCols)
+    }
+    tplKey = "ups:" + str(dKind) + ":" + table + ":" + cols.join(",") + ":" + conflictCols.join(",") + ":" + updateCols.join(",") + ":"
+    sql = ""
+    if this.sqlTemplates.has(tplKey) {
+        sql = this.sqlTemplates[tplKey]
+    } else {
+        dummy = List<SqlValue>()
+        for _ in range(len(cols)) { dummy.push(sqlNull()) }
+        sql = drv.dialect().compileUpsert(table, cols, dummy, conflictCols, updateCols).sql
+        this.sqlTemplates[tplKey] = sql
+    }
+    return drv.executeWithBinder(sql, bindFn)
+}
+
+## Zero-boxing positional PK UPDATE with `@version` optimistic locking binding directly into `StmtBinder`.
+##
+## @param table Target table name.
+## @param pkCol Primary key column name (for example "id").
+## @param verCol Version column name (for example "version").
+## @param cols Columns to update (excluding `verCol`, which is appended automatically).
+## @param bindFn Callback binding `len(cols)` update values, followed by `newVersion`, `pkVal`, and `expectedVersion`.
+## @return ExecResult (throws OptimisticLockError if 0 rows affected).
+func Database.updateVersionedDirect(
+    table: str,
+    pkCol: str,
+    verCol: str,
+    cols: List<str>,
+    bindFn: (StmtBinder) -> nil
+) -> ExecResult {
+    this.checkCancelled()
+    drv = this.router.forWrite()
+    allCols = List<str>()
+    for i in range(len(cols)) { allCols.push(cols[i]) }
+    allCols.push(verCol)
+    if drv.supportsStructuredExec() {
+        b = StmtBinder()
+        bindFn(b)
+        nSet = len(allCols)
+        setVals = List<SqlValue>()
+        for i in range(nSet) { setVals.push(b.collected[i]) }
+        pkVal = b.collected[nSet]
+        expVer = b.collected[nSet + 1]
+        er = drv.execUpdateRows(table, allCols, setVals, [col(pkCol).eqVal(pkVal), col(verCol).eqVal(expVer)])
+        if er.affectedRows == 0 {
+            throw ormErr(OrmErrorKind.OptimisticLock, "optimistic lock conflict updating " + table)
+        }
+        return er
+    }
+    tplKey = "updv:" + str(drv.dialectKind()) + ":" + table + ":" + allCols.join(",") + ":" + pkCol + ":" + verCol
+    sql = ""
+    if this.sqlTemplates.has(tplKey) {
+        sql = this.sqlTemplates[tplKey]
+    } else {
+        dummyVals = List<SqlValue>()
+        for _ in range(len(allCols)) { dummyVals.push(sqlNull()) }
+        wheres = [col(pkCol).eqInt(0), col(verCol).eqInt(0)]
+        sql = drv.dialect().compileUpdate(table, allCols, dummyVals, wheres).sql
+        this.sqlTemplates[tplKey] = sql
+    }
+    er = drv.executeWithBinder(sql, bindFn)
+    if er.affectedRows == 0 {
+        throw ormErr(OrmErrorKind.OptimisticLock, "optimistic lock conflict updating " + table)
+    }
+    return er
+}
+
+## Insert many rows using automatic batch chunking for optimal throughput and parameter-limit safety.
+##
+## @param table Target table name.
+## @param rows List of field/column value maps.
+## @param batchSize Maximum rows per INSERT statement (default 200).
+## @return Total inserted row count.
+func Database.insertMany(table: str, rows: List<Map<str, SqlValue>>, batchSize: int = 200) -> int {
+    this.checkCancelled()
+    if len(rows) == 0 { return 0 }
+    chunkSz = batchSize
+    if chunkSz < 1 { chunkSz = 1 }
+    hasHooks = len(this.hooks.entries) > 0
+    preparedRows = List<Map<str, SqlValue>>()
+    colSet = Map<str, int>()
+    for i in range(len(rows)) {
+        pr = this.schema.prepareInsertValues(table, rows[i])
+        if hasHooks {
+            bCtx = HookContext(HookEvent.BeforeInsert, table, pr)
+            this.hooks.emit(bCtx)
+            if bCtx.cancelled {
+                throw ormErr(OrmErrorKind.Cancelled, "beforeInsert cancelled at row " + str(i) + ": " + bCtx.cancelReason)
+            }
+            pr = bCtx.values
+        }
+        ks = pr.keys()
+        for ki in range(len(ks)) { colSet[ks[ki]] = 1 }
+        preparedRows.push(pr)
+    }
+    cols = colSet.keys()
+    cols.sort()
+    matrix = List<List<SqlValue>>()
+    for ri in range(len(preparedRows)) {
+        r = preparedRows[ri]
+        vals = List<SqlValue>()
+        for ci in range(len(cols)) {
+            cn = cols[ci]
+            if r.has(cn) { vals.push(r[cn]) }
+            else { vals.push(sqlNull()) }
+        }
+        matrix.push(vals)
+    }
+    return this.insertBatch(table, cols, matrix, chunkSz)
+}
+
+## Execute a portable UPSERT (`ON CONFLICT`, `ON DUPLICATE KEY UPDATE`, or `MERGE INTO`).
+##
+## @param table Target table name.
+## @param values Column values.
+## @param conflictCols Unique/PK columns identifying conflict.
+## @param updateCols Columns updated on conflict (empty for DO NOTHING).
+## @param returningCols Optional RETURNING columns.
+## @return ExecResult.
+func Database.upsert(
+    table: str,
+    values: Map<str, SqlValue>,
+    conflictCols: List<str>,
+    updateCols: List<str>,
+    returningCols: List<str> = List<str>()
+) -> ExecResult {
+    this.checkCancelled()
+    prepared = this.schema.prepareInsertValues(table, values)
+    cols = prepared.keys()
+    cols.sort()
+    vals = List<SqlValue>()
+    for i in range(len(cols)) { vals.push(prepared[cols[i]]) }
+    drv = this.router.forWrite()
+    logOn = this.logger.enabled
+    t0 = 0
+    if logOn { t0 = time.nowNs() }
+    if drv.supportsStructuredExec() {
+        sqlMem = ""
+        if logOn { sqlMem = drv.dialect().compileUpsert(table, cols, vals, conflictCols, updateCols, returningCols).sql }
+        try {
+            er = drv.execUpsertRow(table, cols, vals, conflictCols, updateCols, returningCols)
+            if logOn { this.logger.record(sqlMem, vals, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true) }
+            return er
+        } catch e {
+            if logOn { this.logger.record(sqlMem, vals, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message()) }
+            throw e
+        }
+    }
+    dKind = drv.dialectKind()
+    canTpl = dKind == DialectKind.Sqlite || dKind == DialectKind.Postgres || dKind == DialectKind.CockroachDb || dKind == DialectKind.LibSql || dKind == DialectKind.DuckDb
+    sql = ""
+    params = vals
+    if canTpl {
+        tplKey = "ups:" + str(dKind) + ":" + table + ":" + cols.join(",") + ":" + conflictCols.join(",") + ":" + updateCols.join(",") + ":" + returningCols.join(",")
+        if this.sqlTemplates.has(tplKey) {
+            sql = this.sqlTemplates[tplKey]
+        } else {
+            compiled = drv.dialect().compileUpsert(table, cols, vals, conflictCols, updateCols, returningCols)
+            sql = compiled.sql
+            this.sqlTemplates[tplKey] = sql
+        }
+    } else {
+        compiled = drv.dialect().compileUpsert(table, cols, vals, conflictCols, updateCols, returningCols)
+        sql = compiled.sql
+        params = compiled.params
+    }
+    try {
+        er = ExecResult(0, 0, emptyResultSet())
+        if len(returningCols) > 0 && drv.dialect().supportsReturning() {
+            rs = drv.query(sql, params)
+            er = ExecResult(rs.rowCount(), 0, rs)
+        } else {
+            er = drv.execute(sql, params)
+        }
+        if logOn { this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true) }
+        return er
+    } catch e {
+        if logOn { this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message()) }
+        throw e
+    }
+}
+
+## Update a row by primary key, automatically enforcing `@version` optimistic locking when `expectedVersion >= 0`.
+##
+## @param table Target table name.
+## @param pkVal Primary key SqlValue.
+## @param values Partial column update map.
+## @param expectedVersion Expected `@version` value for optimistic locking (-1 to skip version check).
+## @param returningCols Optional RETURNING columns.
+## @return ExecResult (throws OptimisticLockError when expectedVersion mismatches).
+func Database.update(
+    table: str,
+    pkVal: SqlValue,
+    values: Map<str, SqlValue>,
+    expectedVersion: int = -1,
+    returningCols: List<str> = List<str>()
+) -> ExecResult {
+    this.checkCancelled()
+    prepared = this.schema.prepareUpdateValues(table, values)
+    hasHooks = len(this.hooks.entries) > 0
+    valsMap = prepared
+    if hasHooks {
+        bCtx = HookContext(HookEvent.BeforeUpdate, table, prepared, pkVal)
+        this.hooks.emit(bCtx)
+        if bCtx.cancelled {
+            throw ormErr(OrmErrorKind.Cancelled, "beforeUpdate cancelled: " + bCtx.cancelReason)
+        }
+        valsMap = bCtx.values
+    }
+    pkCol = "id"
+    verCol = ""
+    metaOpt = this.schema.get(table)
+    if metaOpt != nil {
+        meta = metaOpt as TableMeta
+        pkOpt = meta.primaryKeyColumn()
+        if pkOpt != nil { pkCol = (pkOpt as ColumnMeta).columnName }
+        vOpt = meta.versionColumn()
+        if vOpt != nil { verCol = (vOpt as ColumnMeta).columnName }
+    }
+    checkOptLock = len(verCol) > 0 && expectedVersion >= 0
+    if checkOptLock { valsMap[verCol] = sqlInt(expectedVersion + 1) }
+    cols = valsMap.keys()
+    cols.sort()
+    vals = List<SqlValue>()
+    for i in range(len(cols)) { vals.push(valsMap[cols[i]]) }
+    drv = this.router.forWrite()
+    logOn = this.logger.enabled
+    t0 = 0
+    if logOn { t0 = time.nowNs() }
+    er = ExecResult(0, 0, emptyResultSet())
+    if drv.supportsStructuredExec() {
+        wheres = [col(pkCol).eqVal(pkVal)]
+        if checkOptLock { wheres.push(col(verCol).eqInt(expectedVersion)) }
+        sqlMem = ""
+        if logOn { sqlMem = drv.dialect().compileUpdate(table, cols, vals, wheres, returningCols).sql }
+        try {
+            er = drv.execUpdateRows(table, cols, vals, wheres, returningCols)
+            if logOn { this.logger.record(sqlMem, vals, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true) }
+        } catch e {
+            if logOn { this.logger.record(sqlMem, vals, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message()) }
+            throw e
+        }
+    } else {
+        optTag = "0"
+        if checkOptLock { optTag = "1:" + verCol }
+        tplKey = "upd:" + str(drv.dialectKind()) + ":" + table + ":" + cols.join(",") + ":" + pkCol + ":" + optTag + ":" + returningCols.join(",")
+        sql = ""
+        if this.sqlTemplates.has(tplKey) {
+            sql = this.sqlTemplates[tplKey]
+        } else {
+            wheres = [col(pkCol).eqVal(pkVal)]
+            if checkOptLock { wheres.push(col(verCol).eqInt(expectedVersion)) }
+            sql = drv.dialect().compileUpdate(table, cols, vals, wheres, returningCols).sql
+            this.sqlTemplates[tplKey] = sql
+        }
+        params = List<SqlValue>()
+        for i in range(len(vals)) { params.push(vals[i]) }
+        params.push(pkVal)
+        if checkOptLock { params.push(sqlInt(expectedVersion)) }
+        try {
+            if len(returningCols) > 0 && (drv.dialect().supportsReturning() || drv.dialect().supportsOutputInserted()) {
+                rs = drv.query(sql, params)
+                er = ExecResult(rs.rowCount(), 0, rs)
+            } else {
+                er = drv.execute(sql, params)
+            }
+            if logOn { this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true) }
+        } catch e {
+            if logOn { this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message()) }
+            throw e
+        }
+    }
+    if checkOptLock && er.affectedRows == 0 {
+        throw ormErr(
+            OrmErrorKind.OptimisticLock,
+            "optimistic lock conflict updating " + table + " (" + pkCol + "=" + pkVal.toDisplay() + ", expected version=" + str(expectedVersion) + ")"
+        )
+    }
+    if hasHooks { this.hooks.emit(HookContext(HookEvent.AfterUpdate, table, valsMap, pkVal)) }
+    return er
+}
+
+## Atomically batch-update multiple rows by primary key inside a single transaction (reusing an active tx if present).
+##
+## @param table Target table name.
+## @param pkVals Ordered list of primary key SqlValues to update.
+## @param patches Ordered list of partial column update maps matching `pkVals`.
+## @return Total affected row count across the batch.
+func Database.batchUpdate(table: str, pkVals: List<SqlValue>, patches: List<Map<str, SqlValue>>) -> int {
+    if len(pkVals) != len(patches) {
+        throw ormErr(OrmErrorKind.BindMismatch, "batchUpdate requires equal lengths for pkVals and patches")
+    }
+    if len(pkVals) == 0 { return 0 }
+    total = 0
+    if this.inTx {
+        for i in range(len(pkVals)) {
+            total += this.update(table, pkVals[i], patches[i]).affectedRows
+        }
+        return total
+    }
+    with this.tx() as t {
+        for i in range(len(pkVals)) {
+            total += t.db.update(table, pkVals[i], patches[i]).affectedRows
+        }
+        t.commit()
+    }
+    return total
+}
+
+## High-throughput positional UPSERT skipping intermediate Map construction and caching the compiled SQL template.
+##
+## @param table Target table name.
+## @param cols Ordered physical SQL column names.
+## @param vals Ordered SqlValue list matching `cols`.
+## @param conflictCols Unique/PK columns identifying conflict.
+## @param updateCols Columns updated on conflict.
+## @return ExecResult.
+func Database.upsertCols(
+    table: str,
+    cols: List<str>,
+    vals: List<SqlValue>,
+    conflictCols: List<str>,
+    updateCols: List<str>
+) -> ExecResult {
+    this.checkCancelled()
+    drv = this.router.forWrite()
+    if drv.supportsStructuredExec() {
+        return drv.execUpsertRow(table, cols, vals, conflictCols, updateCols)
+    }
+    dKind = drv.dialectKind()
+    canTpl = dKind == DialectKind.Sqlite || dKind == DialectKind.Postgres || dKind == DialectKind.CockroachDb || dKind == DialectKind.LibSql || dKind == DialectKind.DuckDb
+    sql = ""
+    params = vals
+    if canTpl {
+        tplKey = "ups:" + str(dKind) + ":" + table + ":" + cols.join(",") + ":" + conflictCols.join(",") + ":" + updateCols.join(",") + ":"
+        if this.sqlTemplates.has(tplKey) {
+            sql = this.sqlTemplates[tplKey]
+        } else {
+            compiled = drv.dialect().compileUpsert(table, cols, vals, conflictCols, updateCols)
+            sql = compiled.sql
+            this.sqlTemplates[tplKey] = sql
+        }
+    } else {
+        compiled = drv.dialect().compileUpsert(table, cols, vals, conflictCols, updateCols)
+        sql = compiled.sql
+        params = compiled.params
+    }
+    logOn = this.logger.enabled
+    t0 = 0
+    if logOn { t0 = time.nowNs() }
+    try {
+        er = drv.execute(sql, params)
+        if logOn { this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true) }
+        return er
+    } catch e {
+        if logOn { this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message()) }
+        throw e
+    }
+}
+
+## High-throughput positional PK UPDATE with automatic `@version` optimistic locking and cached SQL templates.
+##
+## @param table Target table name.
+## @param pkVal Primary key SqlValue.
+## @param expectedVersion Expected `@version` counter value (auto-incremented by 1 on success).
+## @param cols Ordered column names to update (excluding the version column).
+## @param vals Ordered SqlValue list matching `cols`.
+## @return ExecResult (throws OptimisticLockError on version mismatch).
+func Database.updateColsVersioned(
+    table: str,
+    pkVal: SqlValue,
+    expectedVersion: int,
+    cols: List<str>,
+    vals: List<SqlValue>
+) -> ExecResult {
+    this.checkCancelled()
+    pkCol = "id"
+    verCol = "version"
+    metaOpt = this.schema.get(table)
+    if metaOpt != nil {
+        meta = metaOpt as TableMeta
+        pkOpt = meta.primaryKeyColumn()
+        if pkOpt != nil { pkCol = (pkOpt as ColumnMeta).columnName }
+        vOpt = meta.versionColumn()
+        if vOpt != nil { verCol = (vOpt as ColumnMeta).columnName }
+    }
+    allCols = List<str>()
+    params = List<SqlValue>()
+    for i in range(len(cols)) {
+        allCols.push(cols[i])
+        params.push(vals[i])
+    }
+    allCols.push(verCol)
+    params.push(sqlInt(expectedVersion + 1))
+    drv = this.router.forWrite()
+    if drv.supportsStructuredExec() {
+        wheres = [col(pkCol).eqVal(pkVal), col(verCol).eqInt(expectedVersion)]
+        er = drv.execUpdateRows(table, allCols, params, wheres)
+        if er.affectedRows == 0 { throw ormErr(OrmErrorKind.OptimisticLock, "optimistic lock conflict updating " + table) }
+        return er
+    }
+    tplKey = "updv:" + str(drv.dialectKind()) + ":" + table + ":" + allCols.join(",") + ":" + pkCol + ":" + verCol
+    sql = ""
+    if this.sqlTemplates.has(tplKey) {
+        sql = this.sqlTemplates[tplKey]
+    } else {
+        wheres = [col(pkCol).eqVal(pkVal), col(verCol).eqInt(expectedVersion)]
+        sql = drv.dialect().compileUpdate(table, allCols, params, wheres).sql
+        this.sqlTemplates[tplKey] = sql
+    }
+    params.push(pkVal)
+    params.push(sqlInt(expectedVersion))
+    logOn = this.logger.enabled
+    t0 = 0
+    if logOn { t0 = time.nowNs() }
+    er = ExecResult(0, 0, emptyResultSet())
+    try {
+        er = drv.execute(sql, params)
+        if logOn { this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true) }
+    } catch e {
+        if logOn { this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message()) }
+        throw e
+    }
+    if er.affectedRows == 0 {
+        throw ormErr(
+            OrmErrorKind.OptimisticLock,
+            "optimistic lock conflict updating " + table + " (" + pkCol + "=" + pkVal.toDisplay() + ", expected version=" + str(expectedVersion) + ")"
+        )
+    }
+    return er
+}
+
+## Update all rows matching a WHERE predicate expression.
+##
+## @param table Target table name.
+## @param pred WHERE predicate Expr.
+## @param values Partial column update map.
+## @param returningCols Optional RETURNING columns.
+## @return ExecResult.
+func Database.updateWhere(table: str, pred: Expr, values: Map<str, SqlValue>, returningCols: List<str> = List<str>()) -> ExecResult {
+    this.checkCancelled()
+    prepared = this.schema.prepareUpdateValues(table, values)
+    cols = prepared.keys()
+    cols.sort()
+    vals = List<SqlValue>()
+    for i in range(len(cols)) { vals.push(prepared[cols[i]]) }
+    drv = this.router.forWrite()
+    logOn = this.logger.enabled
+    t0 = 0
+    if logOn { t0 = time.nowNs() }
+    if drv.supportsStructuredExec() {
+        sqlMem = ""
+        if logOn { sqlMem = drv.dialect().compileUpdate(table, cols, vals, [pred], returningCols).sql }
+        try {
+            er = drv.execUpdateRows(table, cols, vals, [pred], returningCols)
+            if logOn { this.logger.record(sqlMem, vals, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true) }
+            return er
+        } catch e {
+            if logOn { this.logger.record(sqlMem, vals, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message()) }
+            throw e
+        }
+    }
+    compiled = drv.dialect().compileUpdate(table, cols, vals, [pred], returningCols)
+    try {
+        er = ExecResult(0, 0, emptyResultSet())
+        if len(returningCols) > 0 && (drv.dialect().supportsReturning() || drv.dialect().supportsOutputInserted()) {
+            rs = drv.query(compiled.sql, compiled.params)
+            er = ExecResult(rs.rowCount(), 0, rs)
+        } else {
+            er = drv.execute(compiled.sql, compiled.params)
+        }
+        if logOn { this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true) }
+        return er
+    } catch e {
+        if logOn { this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message()) }
+        throw e
+    }
+}
+
+## Execute a fluent InsertBuilder against this Database.
+##
+## @param b InsertBuilder specification.
+## @return ExecResult.
+func Database.execInsertBuilder(b: InsertBuilder) -> ExecResult {
+    c = this.dialect().compileInsertBuilder(b)
+    if len(b.returningCols) > 0 && (this.dialect().supportsReturning() || this.dialect().supportsOutputInserted()) {
+        rs = this.rawQuery(c.sql, c.params)
+        return ExecResult(rs.rowCount(), 0, rs)
+    }
+    return this.rawExec(c.sql, c.params)
+}
+
+## Execute a fluent UpsertBuilder against this Database.
+##
+## @param b UpsertBuilder specification.
+## @return ExecResult.
+func Database.execUpsertBuilder(b: UpsertBuilder) -> ExecResult {
+    c = this.dialect().compileUpsertBuilder(b)
+    if len(b.returningCols) > 0 && this.dialect().supportsReturning() {
+        rs = this.rawQuery(c.sql, c.params)
+        return ExecResult(rs.rowCount(), 0, rs)
+    }
+    return this.rawExec(c.sql, c.params)
+}
+
+## Execute a fluent UpdateBuilder against this Database.
+##
+## @param b UpdateBuilder specification.
+## @return ExecResult.
+func Database.execUpdateBuilder(b: UpdateBuilder) -> ExecResult {
+    c = this.dialect().compileUpdateBuilder(b)
+    if len(b.returningCols) > 0 && (this.dialect().supportsReturning() || this.dialect().supportsOutputInserted()) {
+        rs = this.rawQuery(c.sql, c.params)
+        return ExecResult(rs.rowCount(), 0, rs)
+    }
+    return this.rawExec(c.sql, c.params)
+}
+
+## Execute a fluent DeleteBuilder against this Database.
+##
+## @param b DeleteBuilder specification.
+## @return ExecResult.
+func Database.execDeleteBuilder(b: DeleteBuilder) -> ExecResult {
+    c = this.dialect().compileDeleteBuilder(b)
+    if len(b.returningCols) > 0 && this.dialect().supportsReturning() {
+        rs = this.rawQuery(c.sql, c.params)
+        return ExecResult(rs.rowCount(), 0, rs)
+    }
+    return this.rawExec(c.sql, c.params)
+}
+
+## Insert a row inside this transaction.
+##
+## @param table Target table name.
+## @param values Column values map.
+## @param returningCols Optional RETURNING columns.
+## @return ExecResult.
+func Transaction.insert(table: str, values: Map<str, SqlValue>, returningCols: List<str> = List<str>()) -> ExecResult {
+    return this.db.insert(table, values, returningCols)
+}
+
+## Execute a portable UPSERT inside this transaction.
+##
+## @param table Target table name.
+## @param values Column values map.
+## @param conflictCols Unique/PK conflict columns.
+## @param updateCols Columns updated on conflict.
+## @return ExecResult.
+func Transaction.upsert(table: str, values: Map<str, SqlValue>, conflictCols: List<str>, updateCols: List<str>) -> ExecResult {
+    return this.db.upsert(table, values, conflictCols, updateCols)
+}
+
+## Update a row by primary key inside this transaction.
+##
+## @param table Target table name.
+## @param pkVal Primary key value.
+## @param values Column update map.
+## @param expectedVersion Optional expected `@version` counter (-1 to skip).
+## @return ExecResult.
+func Transaction.update(table: str, pkVal: SqlValue, values: Map<str, SqlValue>, expectedVersion: int = -1) -> ExecResult {
+    return this.db.update(table, pkVal, values, expectedVersion)
+}
+

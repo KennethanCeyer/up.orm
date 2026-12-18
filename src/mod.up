@@ -1,9 +1,16 @@
 # up.orm: Official zero-GC, type-safe database ORM, query engine, upquery SQL pushdown, and multi-DB driver suite for up
 
 import types
-import schema
-import query
+import schema.meta
+import schema.reflect
+import schema.registry
+import query.expr
+import query.cte_window
+import query.select
+import query.mutation
+import query.eval
 import dialect
+import dialect_dml
 import dialects.sqlite
 import dialects.postgres
 import dialects.mysql
@@ -13,6 +20,8 @@ import dialects.extras
 import driver
 import drivers.memory
 import drivers.sqlite
+import drivers.sqlite_fts
+import drivers.pg_wire
 import drivers.postgres
 import drivers.mysql
 import drivers.mssql
@@ -20,9 +29,17 @@ import drivers.oracle
 import drivers.duckdb
 import hooks
 import pool
-import database
+import db.observability
+import db.client
+import db.open
+import db.tx
+import db.mutations
+import db.preload
+import db.query_handle
 import upquery
 import migrations.graph
+import migrations.ddl
+import migrations.introspect
 import migrations.migrator
 import testing.toolkit
 

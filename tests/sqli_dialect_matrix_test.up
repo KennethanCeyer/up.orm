@@ -1,0 +1,224 @@
+# Strict SQL Injection (30+ attack vectors) & 6-Dialect SQL Snapshot Matrix Tests
+
+import {
+    DialectKind,
+    SqlType,
+    SqlValue,
+    sqlInt,
+    sqlJson,
+    sqlStr
+} from mod
+import { ColumnMeta, TableMeta } from mod
+import {
+    Expr,
+    SortDir,
+    col,
+    fnCountAll,
+    fnJsonArrow,
+    fnJsonArrowText,
+    fnJsonContains,
+    fnSum,
+    queryFrom,
+    queryFromSubquery,
+    tcol,
+    winRowNumber
+} from mod
+import {
+    dialectFor,
+    quoteBacktickIdent,
+    quoteBracketIdent,
+    quoteDoubleIdent,
+    sanitizeJsonPath,
+    sanitizeSqlIdent,
+    validateSortColumn
+} from mod
+import { dbSqlite } from mod
+
+test "security: 30+ SQL injection vectors neutralized across values, identifiers, sort columns, JSON paths, and raw bindings" {
+    with dbSqlite(":memory:") as db {
+        users = TableMeta("User", "users")
+            .addColumn(ColumnMeta("id", "id", SqlType.Int64).primaryKey(false))
+            .addColumn(ColumnMeta("email", "email", SqlType.Str))
+            .addColumn(ColumnMeta("role", "role", SqlType.Str))
+        db.registerTable(users)
+        db.syncSchema()
+
+        for i in range(1, 6) {
+            m = Map<str, SqlValue>()
+            m["id"] = sqlInt(i)
+            m["email"] = sqlStr("user" + str(i) + "@uplang.dev")
+            m["role"] = sqlStr("member")
+            _ = db.insert("users", m)
+        }
+
+        # 12 value-based SQLi vectors must all bind safely as literal data and match 0 rows
+        valueVectors = [
+            "' OR '1'='1",
+            "' OR 1=1--",
+            "'; DROP TABLE users;--",
+            "' UNION SELECT id, email, role FROM users--",
+            "admin'/*",
+            "\" OR \"\"=\"",
+            "1; DELETE FROM users WHERE 1=1;--",
+            "' OR EXISTS(SELECT 1 FROM sqlite_master)--",
+            "\\'; DROP TABLE users;--",
+            "user1@uplang.dev' AND 1=1--",
+            "%' OR '1'='1",
+            "a' || (SELECT sqlite_version()) || '"
+        ]
+        for i in range(len(valueVectors)) {
+            v = valueVectors[i]
+            rs = db.query("users").filter(col("email").eqStr(v)).all()
+            assertEq(rs.rowCount(), 0)
+            rsLike = db.query("users").filter(col("email").like(v)).all()
+            assertEq(rsLike.rowCount(), 0)
+        }
+        # Confirm table and all 5 rows remain completely untouched
+        assertEq(db.query("users").count(), 5)
+
+        # 10 malicious sort-column vectors must all be rejected by validateSortColumn whitelist
+        allowedSorts = ["id", "email", "role"]
+        assertEq(validateSortColumn("email", allowedSorts), "email")
+        badSorts = [
+            "id; DROP TABLE users;--",
+            "id DESC; SELECT 1",
+            "1 UNION SELECT password FROM secrets",
+            "(CASE WHEN (1=1) THEN id ELSE email END)",
+            "id--",
+            "id/*comment*/",
+            "email ASC, (SELECT 1)",
+            "nonexistent_col",
+            "",
+            "id\nDROP TABLE users"
+        ]
+        for i in range(len(badSorts)) {
+            rejected = false
+            try {
+                _ = validateSortColumn(badSorts[i], allowedSorts)
+            } catch e {
+                rejected = true
+            }
+            assertTrue(rejected)
+        }
+
+        # 10 malicious JSON path vectors must all be rejected by sanitizeJsonPath
+        assertEq(sanitizeJsonPath("$.user.tier"), "$.user.tier")
+        assertEq(sanitizeJsonPath("items[0].sku_code"), "items[0].sku_code")
+        badJsonPaths = [
+            "",
+            "$.a'); DROP TABLE users;--",
+            "$.a' OR '1'='1",
+            "$.a\" OR 1=1",
+            "$.a;SELECT 1",
+            "$.a--comment",
+            "$.a/*block*/",
+            "$.a b",
+            "$.a..b",
+            "$.a(1)"
+        ]
+        for i in range(len(badJsonPaths)) {
+            rejected = false
+            try {
+                _ = sanitizeJsonPath(badJsonPaths[i])
+            } catch e {
+                rejected = true
+            }
+            assertTrue(rejected)
+        }
+
+        # Identifier sanitization & quote escaping across ANSI/MySQL/MSSQL
+        emptyRejected = false
+        try { _ = sanitizeSqlIdent("") } catch e { emptyRejected = true }
+        assertTrue(emptyRejected)
+        assertEq(quoteDoubleIdent("a\"b"), "\"a\"\"b\"")
+        assertEq(quoteBacktickIdent("a`b"), "`a``b`")
+        assertEq(quoteBracketIdent("a]b"), "[a]]b]")
+
+        # Raw SQL binding count mismatch is caught before hitting driver
+        mismatchCaught = false
+        try {
+            _ = db.rawQuery("SELECT * FROM users WHERE id = ? AND role = ?", [sqlInt(1)])
+        } catch e {
+            mismatchCaught = e.message().contains("expected") || e.message().contains("placeholder")
+        }
+        assertTrue(mismatchCaught)
+    }
+}
+
+test "6-dialect SQL snapshot matrix: SQLite, PostgreSQL, MySQL, MSSQL, DuckDB, Oracle" {
+    dSqlite = dialectFor(DialectKind.Sqlite)
+    dPg = dialectFor(DialectKind.Postgres)
+    dMysql = dialectFor(DialectKind.Mysql)
+    dMssql = dialectFor(DialectKind.Mssql)
+    dDuck = dialectFor(DialectKind.DuckDb)
+    dOracle = dialectFor(DialectKind.Oracle)
+
+    # 1. JSON/JSONB operators (->, ->>, @>) across all 6 dialects
+    qJson = queryFrom("events")
+        .selectExpr(fnJsonArrow(col("payload"), "meta").asAlias("m"))
+        .selectExpr(fnJsonArrowText(col("payload"), "tier").asAlias("t"))
+        .filter(fnJsonContains(col("payload"), "{\"tier\":\"gold\"}"))
+        .spec
+
+    pgJson = dPg.compileSelect(qJson)
+    assertTrue(pgJson.sql.contains("(\"payload\" -> 'meta') AS \"m\""))
+    assertTrue(pgJson.sql.contains("(\"payload\" ->> 'tier') AS \"t\""))
+    assertTrue(pgJson.sql.contains("(\"payload\" @> $1::jsonb)"))
+    assertEq(len(pgJson.params), 1)
+
+    myJson = dMysql.compileSelect(qJson)
+    assertTrue(myJson.sql.contains("JSON_EXTRACT(`payload`, '$.meta')"))
+    assertTrue(myJson.sql.contains("JSON_UNQUOTE(JSON_EXTRACT(`payload`, '$.tier'))"))
+    assertTrue(myJson.sql.contains("JSON_CONTAINS(`payload`, ?)"))
+
+    sqJson = dSqlite.compileSelect(qJson)
+    assertTrue(sqJson.sql.contains("json_extract(\"payload\", '$.meta')"))
+    assertTrue(sqJson.sql.contains("json_extract(\"payload\", '$.tier')"))
+
+    msJson = dMssql.compileSelect(qJson)
+    assertTrue(msJson.sql.contains("JSON_QUERY([payload], '$.meta')"))
+    assertTrue(msJson.sql.contains("JSON_VALUE([payload], '$.tier')"))
+    assertTrue(msJson.sql.contains("@p1"))
+
+    dkJson = dDuck.compileSelect(qJson)
+    assertTrue(dkJson.sql.contains("json_extract(\"payload\", '$.meta')"))
+
+    orJson = dOracle.compileSelect(qJson)
+    assertTrue(orJson.sql.contains("JSON_QUERY(\"payload\", '$.meta')"))
+    assertTrue(orJson.sql.contains("JSON_VALUE(\"payload\", '$.tier')"))
+    assertTrue(orJson.sql.contains(":1"))
+
+    # 2. UPSERT compilation across all 6 dialects (ON CONFLICT / ON DUPLICATE KEY UPDATE / MERGE INTO)
+    uCols = ["id", "name"]
+    uVals = [sqlInt(1), sqlStr("Alice")]
+    assertTrue(dSqlite.compileUpsert("users", uCols, uVals, ["id"], ["name"]).sql.contains("ON CONFLICT (\"id\") DO UPDATE SET \"name\" = EXCLUDED.\"name\""))
+    assertTrue(dPg.compileUpsert("users", uCols, uVals, ["id"], ["name"], ["id"]).sql.contains("ON CONFLICT (\"id\") DO UPDATE SET \"name\" = EXCLUDED.\"name\" RETURNING \"id\""))
+    assertTrue(dMysql.compileUpsert("users", uCols, uVals, ["id"], ["name"]).sql.contains("ON DUPLICATE KEY UPDATE `name` = VALUES(`name`)"))
+    assertTrue(dMssql.compileUpsert("users", uCols, uVals, ["id"], ["name"]).sql.contains("MERGE INTO [users] AS t USING (SELECT @p1 AS [id], @p2 AS [name]) AS s ON (t.[id] = s.[id])"))
+    assertTrue(dDuck.compileUpsert("users", uCols, uVals, ["id"], ["name"]).sql.contains("ON CONFLICT (\"id\") DO UPDATE SET \"name\" = EXCLUDED.\"name\""))
+    assertTrue(dOracle.compileUpsert("users", uCols, uVals, ["id"], ["name"]).sql.contains("MERGE INTO \"users\" AS t USING (SELECT :1 AS \"id\", :2 AS \"name\" FROM DUAL)"))
+
+    # 3. CTE + Derived Table + Window Frame + Keyset Cursor + Set Ops (EXCEPT vs Oracle MINUS)
+    sub = queryFrom("orders").select(["user_id"]).selectExpr(fnSum(col("total")).asAlias("spent")).groupBy(["user_id"])
+    qComplex = queryFromSubquery(sub, "agg")
+        .select(["user_id", "spent"])
+        .selectExpr(winRowNumber(List<Expr>(), [col("spent")], [SortDir.Desc]).withFrame("ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW").asAlias("rn"))
+        .afterCursor("user_id", sqlInt(10), 25, false)
+        .forUpdate()
+        .skipLocked()
+        .spec
+
+    assertTrue(dPg.compileSelect(qComplex).sql.contains("FROM (SELECT \"user_id\", SUM(\"total\") AS \"spent\" FROM \"orders\" GROUP BY \"user_id\") AS \"agg\""))
+    assertTrue(dPg.compileSelect(qComplex).sql.contains("ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW"))
+    assertTrue(dPg.compileSelect(qComplex).sql.contains("LIMIT 25 FOR UPDATE SKIP LOCKED"))
+    assertTrue(dMssql.compileSelect(qComplex).sql.contains("OFFSET 0 ROWS FETCH NEXT 25 ROWS ONLY"))
+    assertTrue(dOracle.compileSelect(qComplex).sql.contains("FETCH FIRST 25 ROWS ONLY"))
+
+    qExcept = queryFrom("a").select(["id"]).except(queryFrom("b").select(["id"])).spec
+    assertTrue(dPg.compileSelect(qExcept).sql.contains(" EXCEPT "))
+    assertTrue(dSqlite.compileSelect(qExcept).sql.contains(" EXCEPT "))
+    assertTrue(dMysql.compileSelect(qExcept).sql.contains(" EXCEPT "))
+    assertTrue(dMssql.compileSelect(qExcept).sql.contains(" EXCEPT "))
+    assertTrue(dDuck.compileSelect(qExcept).sql.contains(" EXCEPT "))
+    assertTrue(dOracle.compileSelect(qExcept).sql.contains(" MINUS "))
+}

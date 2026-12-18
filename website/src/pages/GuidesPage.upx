@@ -21,7 +21,7 @@ export func GuidesPage({ slug, navigate, theme }) {
                 <i className="ri-gallery-line" style={{ marginRight: "8px" }} aria-hidden="true" />
                 <span>Runnable Examples</span>
             </button>
-            <button type="button" className="docs-nav-btn" onClick={() => navigate("/reference/database")}>
+            <button type="button" className="docs-nav-btn" onClick={() => navigate("/reference/db-client")}>
                 <i className="ri-code-s-slash-line" style={{ marginRight: "8px" }} aria-hidden="true" />
                 <span>API Reference</span>
             </button>

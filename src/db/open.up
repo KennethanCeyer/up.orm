@@ -1,0 +1,122 @@
+# up.orm: Ergonomic multi-database Database constructor functions
+
+import { DbDriver } from driver
+import { MemoryDriver } from drivers.memory
+import { SqliteDriver } from drivers.sqlite
+import { PostgresDriver } from drivers.postgres
+import { MysqlDriver } from drivers.mysql
+import { MssqlDriver } from drivers.mssql
+import { OracleDriver } from drivers.oracle
+import { CockroachDriver, DuckDbDriver, LibSqlDriver } from drivers.duckdb
+import { PoolConfig } from pool
+import { Database } from db.client
+
+## Open a pure-`up` zero-dependency In-Memory Database.
+##
+## @param config Optional PoolConfig.
+## @param encryptionKey Optional key for `@encrypted` columns.
+## @return Ready-to-use Database backed by MemoryDriver.
+func dbMemory(config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database {
+    return Database(MemoryDriver(), config, encryptionKey)
+}
+
+## Open a native SQLite 3 Database (`:memory:` or file path).
+##
+## @param path SQLite file path or ":memory:".
+## @param config Optional PoolConfig.
+## @param encryptionKey Optional key for `@encrypted` columns.
+## @param enableForeignKeys Enforce PRAGMA foreign_keys = ON on open (default true).
+## @return Ready-to-use Database backed by SqliteDriver.
+func dbSqlite(path: str = ":memory:", config: PoolConfig = PoolConfig(), encryptionKey: str = "", enableForeignKeys: bool = true) -> Database {
+    return Database(SqliteDriver(path, 5000, true, enableForeignKeys), config, encryptionKey)
+}
+
+## Open a native PostgreSQL Wire Protocol v3 Database.
+##
+## @param dsnUri PostgreSQL URI (`postgres://user:pass@host:5432/db`).
+## @param config Optional PoolConfig.
+## @param encryptionKey Optional key for `@encrypted` columns.
+## @return Connected Database backed by PostgresDriver.
+func dbPostgres(dsnUri: str, config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database {
+    return Database(PostgresDriver(dsnUri), config, encryptionKey)
+}
+
+## Open a native MySQL 8 Wire Protocol Database.
+##
+## @param dsnUri MySQL URI (`mysql://user:pass@host:3306/db`).
+## @param config Optional PoolConfig.
+## @param encryptionKey Optional key for `@encrypted` columns.
+## @return Connected Database backed by MysqlDriver.
+func dbMysql(dsnUri: str, config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database {
+    return Database(MysqlDriver(dsnUri, false), config, encryptionKey)
+}
+
+## Open a native MariaDB Wire Protocol Database.
+##
+## @param dsnUri MariaDB URI (`mysql://user:pass@host:3306/db`).
+## @param config Optional PoolConfig.
+## @param encryptionKey Optional key for `@encrypted` columns.
+## @return Connected Database backed by MysqlDriver in MariaDB mode.
+func dbMariaDb(dsnUri: str, config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database {
+    return Database(MysqlDriver(dsnUri, true), config, encryptionKey)
+}
+
+## Open a Microsoft SQL Server Database via ODBC.
+##
+## @param dsnUri MSSQL URI (`mssql://user:pass@host:1433/db`).
+## @param config Optional PoolConfig.
+## @param encryptionKey Optional key for `@encrypted` columns.
+## @return Connected Database backed by MssqlDriver.
+func dbMssql(dsnUri: str, config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database {
+    return Database(MssqlDriver(dsnUri), config, encryptionKey)
+}
+
+## Open an Oracle Database via ODPI-C / OCI.
+##
+## @param dsnUri Oracle URI (`oracle://user:pass@host:1521/ORCLPDB1`).
+## @param config Optional PoolConfig.
+## @param encryptionKey Optional key for `@encrypted` columns.
+## @return Connected Database backed by OracleDriver.
+func dbOracle(dsnUri: str, config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database {
+    return Database(OracleDriver(dsnUri), config, encryptionKey)
+}
+
+## Open a DuckDB OLAP Database.
+##
+## @param path DuckDB file path or ":memory:".
+## @param config Optional PoolConfig.
+## @param encryptionKey Optional key for `@encrypted` columns.
+## @return Connected Database backed by DuckDbDriver.
+func dbDuckDb(path: str = ":memory:", config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database {
+    return Database(DuckDbDriver(path), config, encryptionKey)
+}
+
+## Open a CockroachDB Database over PostgreSQL wire v3 with automatic serializable retry.
+##
+## @param dsnUri CockroachDB URI (`postgresql://root@host:26257/defaultdb`).
+## @param config Optional PoolConfig.
+## @param encryptionKey Optional key for `@encrypted` columns.
+## @return Connected Database backed by CockroachDriver.
+func dbCockroach(dsnUri: str, config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database {
+    return Database(CockroachDriver(dsnUri), config, encryptionKey)
+}
+
+## Open a LibSQL / Turso Database.
+##
+## @param localPath Local SQLite/LibSQL path or ":memory:".
+## @param remoteUrl Optional Turso sync URL.
+## @param authToken Optional Turso bearer token.
+## @param config Optional PoolConfig.
+## @return Connected Database backed by LibSqlDriver.
+func dbLibSql(localPath: str = ":memory:", remoteUrl: str = "", authToken: str = "", config: PoolConfig = PoolConfig()) -> Database {
+    return Database(LibSqlDriver(localPath, remoteUrl, authToken), config)
+}
+
+## Wrap any custom DbDriver implementation in a Database handle.
+##
+## @param drv Custom DbDriver instance.
+## @param config Optional PoolConfig.
+## @return Database bound to `drv`.
+func dbFromDriver(drv: DbDriver, config: PoolConfig = PoolConfig()) -> Database {
+    return Database(drv, config)
+}

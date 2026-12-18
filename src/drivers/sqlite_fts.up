@@ -1,0 +1,101 @@
+# up.orm: SQLite 3 FTS5 full-text search and PRAGMA introspection helpers
+
+import { ExecResult, OrmErrorKind, ResultSet, SqlValue, ormErr, sqlInt, sqlStr } from types
+import { sanitizeSqlIdent } from dialect
+import { SqliteDriver } from drivers.sqlite
+
+## Create an FTS5 virtual full-text search table (`CREATE VIRTUAL TABLE ... USING fts5(...)`).
+##
+## @param tableName Physical FTS5 virtual table name.
+## @param cols Ordered list of indexed text column names.
+## @param tokenizer Optional FTS5 tokenizer specification (for example "unicode61" or "porter unicode61").
+## @param ifNotExists Emit `IF NOT EXISTS` (default true).
+func SqliteDriver.createFts5Table(tableName: str, cols: List<str>, tokenizer: str = "unicode61", ifNotExists: bool = true) {
+    if len(cols) == 0 {
+        throw ormErr(OrmErrorKind.Syntax, "FTS5 table requires at least one indexed column")
+    }
+    sb = StrBuf()
+    sb.append("CREATE VIRTUAL TABLE ")
+    if ifNotExists { sb.append("IF NOT EXISTS ") }
+    sb.append(this.dialect().quoteIdent(sanitizeSqlIdent(tableName)))
+    sb.append(" USING fts5(")
+    for i in range(len(cols)) {
+        if i > 0 { sb.append(", ") }
+        sb.append(this.dialect().quoteIdent(sanitizeSqlIdent(cols[i])))
+    }
+    if len(tokenizer) > 0 {
+        sb.append(", tokenize='")
+        sb.append(tokenizer.replace("'", "''"))
+        sb.append("'")
+    }
+    sb.append(")")
+    _ = this.execute(sb.str(), List<SqlValue>())
+    this.invalidateStmtCache()
+}
+
+## Insert a document row into an FTS5 virtual table using parameterized placeholders.
+##
+## @param tableName FTS5 virtual table name.
+## @param cols Ordered column names matching `values`.
+## @param values Ordered SqlValue parameters.
+## @return ExecResult with rowid and affected row count.
+func SqliteDriver.fts5Insert(tableName: str, cols: List<str>, values: List<SqlValue>) -> ExecResult {
+    if len(cols) == 0 || len(cols) != len(values) {
+        throw ormErr(OrmErrorKind.BindMismatch, "fts5Insert requires non-empty matching columns and values")
+    }
+    sb = StrBuf()
+    sb.append("INSERT INTO ")
+    sb.append(this.dialect().quoteIdent(sanitizeSqlIdent(tableName)))
+    sb.append(" (")
+    for i in range(len(cols)) {
+        if i > 0 { sb.append(", ") }
+        sb.append(this.dialect().quoteIdent(sanitizeSqlIdent(cols[i])))
+    }
+    sb.append(") VALUES (")
+    for i in range(len(cols)) {
+        if i > 0 { sb.append(", ") }
+        sb.append("?")
+    }
+    sb.append(")")
+    return this.execute(sb.str(), values)
+}
+
+## Execute a parameterized FTS5 full-text search ordered by BM25 relevance score (`rank`).
+##
+## @param tableName FTS5 virtual table name.
+## @param matchQuery FTS5 MATCH expression (bound safely as a parameter, never interpolated).
+## @param limit Maximum rows to return (default 50).
+## @return ResultSet including `rowid`, all indexed columns, and `rank` (BM25 score).
+func SqliteDriver.fts5Search(tableName: str, matchQuery: str, limit: int = 50) -> ResultSet {
+    lim = limit
+    if lim < 1 { lim = 1 }
+    qTbl = this.dialect().quoteIdent(sanitizeSqlIdent(tableName))
+    sql = "SELECT rowid, *, bm25(" + qTbl + ") AS rank FROM " + qTbl + " WHERE " + qTbl + " MATCH ? ORDER BY rank ASC LIMIT ?"
+    return this.query(sql, [sqlStr(matchQuery), sqlInt(lim)])
+}
+
+## Rebuild an FTS5 inverted index (`INSERT INTO tbl(tbl) VALUES('rebuild')`).
+##
+## @param tableName FTS5 virtual table name.
+func SqliteDriver.fts5Rebuild(tableName: str) {
+    qTbl = this.dialect().quoteIdent(sanitizeSqlIdent(tableName))
+    _ = this.execute("INSERT INTO " + qTbl + "(" + qTbl + ") VALUES('rebuild')", List<SqlValue>())
+}
+
+## Query SQLite `PRAGMA journal_mode` and return true when WAL mode is active (note: `:memory:` databases always report `memory`).
+##
+## @return True when `journal_mode` is `"wal"`.
+func SqliteDriver.isWalEnabled() -> bool {
+    rs = this.query("PRAGMA journal_mode", List<SqlValue>())
+    if rs.isEmpty() { return false }
+    return rs.rows[0].at(0).asStr().toLower() == "wal"
+}
+
+## Query SQLite `PRAGMA foreign_keys` and return true when foreign key enforcement is enabled.
+##
+## @return True when `foreign_keys` is 1.
+func SqliteDriver.isForeignKeysEnabled() -> bool {
+    rs = this.query("PRAGMA foreign_keys", List<SqlValue>())
+    if rs.isEmpty() { return false }
+    return rs.rows[0].at(0).asInt() == 1
+}

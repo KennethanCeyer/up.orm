@@ -1,7 +1,7 @@
 # up.orm: Additional SQL Dialects (DuckDB OLAP, CockroachDB, LibSQL/Turso, In-Memory) and Dialect Factory
 
 import { DialectKind, SqlType } from types
-import { ColumnMeta } from schema
+import { ColumnMeta } from schema.meta
 import { SqlDialect, quoteDoubleIdent } from dialect
 import { SqliteDialect } from dialects.sqlite
 import { PostgresDialect } from dialects.postgres

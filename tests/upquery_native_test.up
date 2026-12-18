@@ -11,12 +11,15 @@ import {
     sqlNull,
     sqlStr
 } from types
-import { ColumnMeta, TableMeta } from schema
+import { ColumnMeta, TableMeta } from schema.meta
 import { PostgresDialect } from dialects.postgres
 import { MysqlDialect } from dialects.mysql
 import { MssqlDialect } from dialects.mssql
 import { OracleDialect } from dialects.oracle
-import { Database, dbMemory, dbSqlite } from database
+import { Database } from db.client
+import { dbMemory, dbSqlite } from db.open
+import db.mutations
+import db.query_handle
 import {
     DbTable,
     NativeUpQueryBuilder,

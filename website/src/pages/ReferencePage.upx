@@ -18,7 +18,7 @@ const KIND_OPTIONS = [
 ]
 
 export func ReferencePage({ slug, navigate }) {
-    const mod = findReferenceModule(slug || "database")
+    const mod = findReferenceModule(slug || "db-client")
     const [query, setQuery] = useState("")
     const [kindFilter, setKindFilter] = useState("all")
     const searchRef = useRef(null)

@@ -1,7 +1,7 @@
 # up.orm: Microsoft SQL Server (MSSQL) Dialect ([ident], @p1..@pn, TOP/FETCH NEXT, OUTPUT INSERTED, MERGE INTO)
 
 import { DialectKind, IsolationLevel, LockMode, SqlType, isolationLevelSql } from types
-import { ColumnMeta } from schema
+import { ColumnMeta } from schema.meta
 import { SqlDialect, quoteBracketIdent } from dialect
 
 ## Microsoft SQL Server (T-SQL) dialect supporting `[ident]` quoting, `@p1..@pn`, OUTPUT INSERTED, MERGE INTO, and FETCH NEXT.

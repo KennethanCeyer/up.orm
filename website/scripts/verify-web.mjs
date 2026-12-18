@@ -353,7 +353,7 @@ async function main() {
       "/examples",
       "/playground",
       "/benchmarks",
-      "/reference/database",
+      "/reference/db-client",
       "/reference/migrations-graph",
       "/reference/upquery",
       "/reference/testing-toolkit"
@@ -481,25 +481,25 @@ async function main() {
     }
     console.log(`[verify-web] /benchmarks interactive BenchmarkChart OK (${benchInteractive.heading})`);
 
-    // 8. /reference/database split module sidebar + filter + right Symbols TOC
-    await waitForPageLoad(cdp, `${baseUrl}/reference/database`);
+    // 8. /reference/db-client split module sidebar + filter + right Symbols TOC
+    await waitForPageLoad(cdp, `${baseUrl}/reference/db-client`);
     const refCheck = await cdp.eval(`(async () => {
       const groups = document.querySelectorAll(".docs-sidebar .docs-group").length;
       const tocLinks = document.querySelectorAll(".docs-toc .docs-toc-link").length;
       const input = document.querySelector(".docs-search-input");
       if (!input) return { ok: false };
       const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
-      nativeSetter.call(input, "explainAnalyze");
+      nativeSetter.call(input, "explainSpec");
       input.dispatchEvent(new Event("input", { bubbles: true }));
       await new Promise((r) => setTimeout(r, 100));
       const cards = document.querySelectorAll(".orm-ref-card").length;
       const firstTitle = document.querySelector(".orm-ref-card h2")?.textContent || "";
-      return { ok: groups >= 8 && tocLinks >= 20 && cards >= 1 && firstTitle.includes("explainAnalyze"), groups, tocLinks, cards, firstTitle };
+      return { ok: groups >= 8 && tocLinks >= 20 && cards >= 1 && firstTitle.includes("explainSpec"), groups, tocLinks, cards, firstTitle };
     })()`);
     if (!refCheck || !refCheck.ok) {
-      failures.push(`/reference/database split layout check failed: ${JSON.stringify(refCheck)}`);
+      failures.push(`/reference/db-client split layout check failed: ${JSON.stringify(refCheck)}`);
     }
-    console.log(`[verify-web] /reference/database split 3-column layout OK (${refCheck.groups} domain groups, ${refCheck.tocLinks} TOC links, filter="${refCheck.firstTitle}")`);
+    console.log(`[verify-web] /reference/db-client split 3-column layout OK (${refCheck.groups} domain groups, ${refCheck.tocLinks} TOC links, filter="${refCheck.firstTitle}")`);
 
     // 9. Responsive 0px horizontal overflow at 320x568, 375x812, and 768x1024
     for (const vp of [

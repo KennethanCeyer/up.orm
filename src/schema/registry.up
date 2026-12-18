@@ -1,0 +1,280 @@
+# up.orm: SchemaRegistry, AEAD field encryption, and insert/update value normalization
+
+import crypto
+import time
+import {
+    OrmErrorKind,
+    Row,
+    SqlType,
+    SqlValue,
+    ormErr,
+    sqlInt,
+    sqlJson,
+    sqlNull,
+    sqlStr,
+    sqlTimestamp
+} from types
+import { ColumnMeta, TableMeta } from schema.meta
+import { SchemaValidationResult, validateTableMeta } from schema.reflect
+
+## Encrypt a plaintext string field using authenticated ChaCha20-Poly1305 AEAD for `@encrypted` columns.
+##
+## @param key Secret encryption key.
+## @param aad Additional authenticated data (typically "table.column").
+## @param plaintext Plaintext string to seal.
+## @return Encoded envelope string ("enc:v1:<nonce>:<ciphertext>").
+func ormEncryptStr(key: str, aad: str, plaintext: str) -> str {
+    nonce = crypto.randomHex(12)
+    ptHex = crypto.hexEnc(plaintext)
+    sealed = crypto.aeadSeal(key, nonce, aad, ptHex)
+    return "enc:v1:" + nonce + ":" + sealed
+}
+
+## Decrypt an envelope produced by `ormEncryptStr`.
+##
+## @param key Secret encryption key.
+## @param aad Additional authenticated data matching encryption ("table.column").
+## @param envelope Sealed envelope string.
+## @return Decrypted plaintext string (throws OrmError if tampered or wrong key).
+func ormDecryptStr(key: str, aad: str, envelope: str) -> str {
+    if !envelope.startsWith("enc:v1:") {
+        return envelope
+    }
+    rest = envelope.readN(7, len(envelope) - 7).toStr()
+    sep = rest.indexOf(":")
+    if sep < 0 {
+        throw ormErr(OrmErrorKind.Query, "malformed @encrypted column payload")
+    }
+    nonce = rest.readN(0, sep).toStr()
+    ct = rest.readN(sep + 1, len(rest) - sep - 1).toStr()
+    openedHex = crypto.aeadOpen(key, nonce, aad, ct)
+    if len(openedHex) == 0 && len(ct) > 0 {
+        throw ormErr(OrmErrorKind.Query, "failed to authenticate/decrypt @encrypted column payload")
+    }
+    return crypto.hexDec(openedHex)
+}
+
+## Return the current UTC timestamp formatted as an ISO-8601 epoch-millisecond string.
+##
+## @return Timestamp string suitable for @createdAt, @updatedAt, and @softDelete.
+func ormNowTimestamp() -> str {
+    return str(time.nowMs())
+}
+
+## Central registry holding validated TableMeta schemas and field-encryption key configuration.
+class SchemaRegistry {
+    tables: Map<str, TableMeta>
+    byModel: Map<str, TableMeta>
+    encryptionKey: str
+
+    ## Create an empty SchemaRegistry.
+    ##
+    ## @param encryptionKey Optional secret key used for `@encrypted` columns.
+    func init(encryptionKey: str = "") {
+        this.tables = Map<str, TableMeta>()
+        this.byModel = Map<str, TableMeta>()
+        this.encryptionKey = encryptionKey
+    }
+
+    ## Register and validate a TableMeta.
+    ##
+    ## @param meta TableMeta to register.
+    ## @param validate When true, throws SchemaValidationError if invalid.
+    func register(meta: TableMeta, validate: bool = true) {
+        if validate {
+            v = validateTableMeta(meta)
+            v.assertValid()
+        }
+        this.tables[meta.tableName] = meta
+        this.byModel[meta.modelName] = meta
+    }
+
+    ## Look up a registered TableMeta by SQL table name or model class name.
+    ##
+    ## @param name Table name or model class name.
+    ## @return TableMeta or nil if unregistered.
+    func get(name: str) -> TableMeta? {
+        if this.tables.has(name) { return this.tables[name] }
+        if this.byModel.has(name) { return this.byModel[name] }
+        return nil
+    }
+
+    ## Check whether a table or model is registered.
+    ##
+    ## @param name Table or model name.
+    ## @return True when present.
+    func has(name: str) -> bool {
+        return this.tables.has(name) || this.byModel.has(name)
+    }
+
+    ## Return all registered TableMeta entries in deterministic table-name order.
+    ##
+    ## @return Ordered list of TableMeta objects.
+    func allTables() -> List<TableMeta> {
+        ks = this.tables.keys()
+        ks.sort()
+        out = List<TableMeta>()
+        for i in range(len(ks)) {
+            out.push(this.tables[ks[i]])
+        }
+        return out
+    }
+
+    ## Validate all registered tables together, including cross-table foreign key and relation targets.
+    ##
+    ## @return Combined SchemaValidationResult.
+    func validateAll() -> SchemaValidationResult {
+        combined = SchemaValidationResult()
+        allT = this.allTables()
+        for i in range(len(allT)) {
+            t = allT[i]
+            r = validateTableMeta(t)
+            for j in range(len(r.issues)) {
+                combined.issues.push(r.issues[j])
+            }
+            for j in range(len(t.foreignKeys)) {
+                fk = t.foreignKeys[j]
+                if this.tables.has(fk.refTable) {
+                    refMeta = this.tables[fk.refTable]
+                    if refMeta.findColumn(fk.refColumn) == nil {
+                        combined.add("E_FK_MISSING_REF_COLUMN", t.tableName, fk.column, "referenced column '" + fk.refTable + "." + fk.refColumn + "' does not exist")
+                    }
+                }
+            }
+        }
+        return combined
+    }
+
+    ## Normalize and enrich an incoming field map for INSERT (column name mapping, timestamps, version=1, encryption).
+    ##
+    ## @param tableName Target table name.
+    ## @param input Values keyed by fieldName or columnName.
+    ## @return Physical column-name keyed Map<str, SqlValue>.
+    func prepareInsertValues(tableName: str, input: Map<str, SqlValue>) -> Map<str, SqlValue> {
+        out = Map<str, SqlValue>()
+        metaOpt = this.get(tableName)
+        if metaOpt == nil {
+            ks = input.keys()
+            for i in range(len(ks)) {
+                out[ks[i]] = input[ks[i]]
+            }
+            return out
+        }
+        meta = metaOpt as TableMeta
+        nowTs = ormNowTimestamp()
+        for i in range(len(meta.columns)) {
+            c = meta.columns[i]
+            hasVal = false
+            val = sqlNull()
+            if input.has(c.columnName) {
+                val = input[c.columnName]
+                hasVal = true
+            } else if input.has(c.fieldName) {
+                val = input[c.fieldName]
+                hasVal = true
+            }
+            if !hasVal {
+                if c.isCreatedAt || c.isUpdatedAt {
+                    out[c.columnName] = sqlTimestamp(nowTs)
+                } else if c.isVersion {
+                    out[c.columnName] = sqlInt(1)
+                } else if c.isSoftDelete {
+                    out[c.columnName] = sqlNull()
+                }
+                continue
+            }
+            if c.isEncrypted && !val.isNull() && len(this.encryptionKey) > 0 {
+                aad = meta.tableName + "." + c.columnName
+                out[c.columnName] = sqlStr(ormEncryptStr(this.encryptionKey, aad, val.asStr()))
+            } else if c.isJson && !val.isNull() && val.kind != SqlType.Json {
+                out[c.columnName] = sqlJson(val.asStr())
+            } else {
+                out[c.columnName] = val
+            }
+        }
+        inKs = input.keys()
+        for i in range(len(inKs)) {
+            k = inKs[i]
+            if !out.has(k) && meta.findColumn(k) == nil {
+                out[k] = input[k]
+            }
+        }
+        return out
+    }
+
+    ## Normalize and enrich an incoming field map for UPDATE (column mapping, @updatedAt, encryption).
+    ##
+    ## @param tableName Target table name.
+    ## @param input Partial update values keyed by fieldName or columnName.
+    ## @return Physical column-name keyed Map<str, SqlValue>.
+    func prepareUpdateValues(tableName: str, input: Map<str, SqlValue>) -> Map<str, SqlValue> {
+        out = Map<str, SqlValue>()
+        metaOpt = this.get(tableName)
+        if metaOpt == nil {
+            ks = input.keys()
+            for i in range(len(ks)) {
+                out[ks[i]] = input[ks[i]]
+            }
+            return out
+        }
+        meta = metaOpt as TableMeta
+        nowTs = ormNowTimestamp()
+        inKs = input.keys()
+        for i in range(len(inKs)) {
+            k = inKs[i]
+            v = input[k]
+            cOpt = meta.findColumn(k)
+            if cOpt == nil {
+                out[k] = v
+                continue
+            }
+            c = cOpt as ColumnMeta
+            if c.isEncrypted && !v.isNull() && len(this.encryptionKey) > 0 {
+                aad = meta.tableName + "." + c.columnName
+                out[c.columnName] = sqlStr(ormEncryptStr(this.encryptionKey, aad, v.asStr()))
+            } else {
+                out[c.columnName] = v
+            }
+        }
+        for i in range(len(meta.columns)) {
+            c = meta.columns[i]
+            if c.isUpdatedAt && !out.has(c.columnName) {
+                out[c.columnName] = sqlTimestamp(nowTs)
+            }
+        }
+        return out
+    }
+
+    ## Decrypt any `@encrypted` columns in a returned Row into a new Row with plaintext values.
+    ##
+    ## @param tableName Source table name.
+    ## @param row Database Row.
+    ## @return Row with `@encrypted` columns transparently decrypted.
+    func decryptRow(tableName: str, row: Row) -> Row {
+        if len(this.encryptionKey) == 0 { return row }
+        metaOpt = this.get(tableName)
+        if metaOpt == nil { return row }
+        meta = metaOpt as TableMeta
+        hasEnc = false
+        for i in range(len(meta.columns)) {
+            if meta.columns[i].isEncrypted {
+                hasEnc = true
+                break
+            }
+        }
+        if !hasEnc { return row }
+        newVals = List<SqlValue>()
+        for i in range(len(row.columns)) {
+            cn = row.columns[i]
+            v = row.values[i]
+            cOpt = meta.findColumn(cn)
+            if cOpt != nil && (cOpt as ColumnMeta).isEncrypted && !v.isNull() {
+                aad = meta.tableName + "." + (cOpt as ColumnMeta).columnName
+                newVals.push(sqlStr(ormDecryptStr(this.encryptionKey, aad, v.asStr())))
+            } else {
+                newVals.push(v)
+            }
+        }
+        return Row(row.columns, row.colIndex, newVals)
+    }
+}

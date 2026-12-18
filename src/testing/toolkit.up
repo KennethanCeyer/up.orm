@@ -12,10 +12,14 @@ import {
     sqlNull,
     sqlStr
 } from types
-import { TableMeta } from schema
+import { TableMeta } from schema.meta
 import { QueryLogEntry } from hooks
 import { PoolConfig } from pool
-import { Database, dbMemory, dbSqlite } from database
+import { Database } from db.client
+import { dbMemory, dbSqlite } from db.open
+import db.tx
+import db.mutations
+import db.query_handle
 import { sqliteIsAvailable } from drivers.sqlite
 import { Migration, Migrator } from migrations.migrator
 

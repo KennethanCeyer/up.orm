@@ -1,0 +1,435 @@
+# Strict tests for Relations Eager Loading (100x10 N+1=2 proof, BatchIn & Join), Nested Create/Upsert, Soft Delete (@deletedAt), and Optimistic Locking + Backoff Retry
+
+import reflect
+import {
+    OrmErrorKind,
+    Row,
+    SqlType,
+    SqlValue,
+    sqlBool,
+    sqlInt,
+    sqlNull,
+    sqlStr
+} from mod
+import {
+    ColumnMeta,
+    RelationKind,
+    RelationMeta,
+    TableMeta,
+    schemaFromTypeInfo
+} from mod
+import {
+    IncludeStrategy,
+    col,
+    dbMemory,
+    dbSqlite
+} from mod
+import { PoolConfig } from mod
+import { DbErrorKind, injectError, spy } from mod
+
+@table("soft_docs")
+class SoftDocModel {
+    @id(auto = true)
+    id: int
+    @column("title")
+    title: str
+    @deletedAt
+    deletedAt: str?
+    @version
+    version: int
+}
+
+func buildBlogSchemas() -> List<TableMeta> {
+    users = TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64).primaryKey(false))
+        .addColumn(ColumnMeta("name", "name", SqlType.Str))
+        .addColumn(ColumnMeta("version", "version", SqlType.Int64).versioned())
+        .addColumn(ColumnMeta("deletedAt", "deleted_at", SqlType.TimestampTz, true).softDelete())
+        .addRelation(RelationMeta("profile", RelationKind.HasOne, "Profile", "profiles", "id", "user_id"))
+        .addRelation(RelationMeta("posts", RelationKind.HasMany, "Post", "posts", "id", "user_id"))
+        .addRelation(RelationMeta("tags", RelationKind.ManyToMany, "Tag", "tags", "id", "tag_id", "user_tags", "user_id", "tag_id"))
+
+    profiles = TableMeta("Profile", "profiles")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64).primaryKey(false))
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64).unique().references("users", "id", "CASCADE"))
+        .addColumn(ColumnMeta("bio", "bio", SqlType.Str))
+        .addRelation(RelationMeta("user", RelationKind.BelongsTo, "User", "users", "id", "user_id"))
+
+    posts = TableMeta("Post", "posts")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64).primaryKey(false))
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64).references("users", "id", "CASCADE"))
+        .addColumn(ColumnMeta("title", "title", SqlType.Str))
+        .addRelation(RelationMeta("author", RelationKind.BelongsTo, "User", "users", "id", "user_id"))
+        .addRelation(RelationMeta("comments", RelationKind.HasMany, "Comment", "comments", "id", "post_id"))
+
+    comments = TableMeta("Comment", "comments")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64).primaryKey(false))
+        .addColumn(ColumnMeta("postId", "post_id", SqlType.Int64).references("posts", "id", "CASCADE"))
+        .addColumn(ColumnMeta("body", "body", SqlType.Str))
+
+    tags = TableMeta("Tag", "tags")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64).primaryKey(false))
+        .addColumn(ColumnMeta("label", "label", SqlType.Str).unique())
+
+    userTags = TableMeta("UserTag", "user_tags")
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64).references("users", "id", "CASCADE"))
+        .addColumn(ColumnMeta("tagId", "tag_id", SqlType.Int64).references("tags", "id", "CASCADE"))
+        .compositePrimaryKey(["user_id", "tag_id"])
+
+    return [users, profiles, posts, comments, tags, userTags]
+}
+
+test "relations N+1 proof: 100 users x 10 posts = 1,000 posts loads in EXACTLY 2 SQL queries" {
+    with dbSqlite(":memory:") as db {
+        schemas = buildBlogSchemas()
+        for i in range(len(schemas)) { db.registerTable(schemas[i]) }
+        db.syncSchema()
+
+        # Bulk seed 100 users and 1,000 posts (10 per user) inside 1 transaction
+        with db.tx() as tx {
+            uRows = List<List<SqlValue>>()
+            pRows = List<List<SqlValue>>()
+            pid = 1
+            for uid in range(1, 101) {
+                uRows.push([sqlInt(uid), sqlStr("User_" + str(uid)), sqlInt(1), sqlNull()])
+                for k in range(1, 11) {
+                    pRows.push([sqlInt(pid), sqlInt(uid), sqlStr("Post_" + str(uid) + "_" + str(k))])
+                    pid += 1
+                }
+            }
+            assertEq(tx.db.insertBatch("users", ["id", "name", "version", "deleted_at"], uRows, 100), 100)
+            assertEq(tx.db.insertBatch("posts", ["id", "user_id", "title"], pRows, 200), 1000)
+            tx.commit()
+        }
+
+        # Strictly prove preload executes EXACTLY 2 SQL queries (NOT 101!)
+        with spy(db) as s {
+            loaded = db.query("users").orderBy("id").preload("posts").allWithRelations()
+            s.expectQueryCount(2)
+            s.expectNoNPlusOne()
+            s.expectParameterized()
+            s.expectSqlContains("FROM \"users\"")
+            s.expectSqlContains("IN (")
+            assertEq(len(loaded), 100)
+            totalPosts = 0
+            for i in range(len(loaded)) {
+                uid = loaded[i].row.getInt("id")
+                assertEq(uid, i + 1)
+                uposts = loaded[i].relation("posts")
+                assertEq(len(uposts), 10)
+                for pi in range(len(uposts)) {
+                    assertEq(uposts[pi].getInt("user_id"), uid)
+                    totalPosts += 1
+                }
+            }
+            assertEq(totalPosts, 1000)
+        }
+
+        # Verify StrictLazyLoadError blocks ad-hoc lazy loading when strictLazyMode is enabled
+        db.strictLazyMode = true
+        firstUser = db.query("users").orderBy("id").first() as Row
+        blocked = false
+        try {
+            _ = db.lazyLoadRelation("users", firstUser, "posts")
+        } catch e {
+            blocked = e.message().contains("Strict Mode")
+        }
+        assertTrue(blocked)
+    }
+}
+
+test "relations: hasOne, hasMany, belongsTo, manyToMany with BOTH BatchIn and single-SQL Join strategies + 3-level nested preload" {
+    with dbSqlite(":memory:") as db {
+        schemas = buildBlogSchemas()
+        for i in range(len(schemas)) { db.registerTable(schemas[i]) }
+        db.syncSchema()
+
+        for uid in range(1, 4) {
+            u = Map<str, SqlValue>()
+            u["id"] = sqlInt(uid)
+            u["name"] = sqlStr("U" + str(uid))
+            _ = db.insert("users", u)
+        }
+        pr1 = Map<str, SqlValue>()
+        pr1["id"] = sqlInt(10)
+        pr1["user_id"] = sqlInt(1)
+        pr1["bio"] = sqlStr("Systems engineer")
+        _ = db.insert("profiles", pr1)
+        pr2 = Map<str, SqlValue>()
+        pr2["id"] = sqlInt(11)
+        pr2["user_id"] = sqlInt(2)
+        pr2["bio"] = sqlStr("DB architect")
+        _ = db.insert("profiles", pr2)
+
+        for pid in range(1, 5) {
+            owner = 1
+            if pid > 2 { owner = 2 }
+            pm = Map<str, SqlValue>()
+            pm["id"] = sqlInt(pid)
+            pm["user_id"] = sqlInt(owner)
+            pm["title"] = sqlStr("P" + str(pid))
+            _ = db.insert("posts", pm)
+            cm = Map<str, SqlValue>()
+            cm["id"] = sqlInt(pid * 10)
+            cm["post_id"] = sqlInt(pid)
+            cm["body"] = sqlStr("Comment on P" + str(pid))
+            _ = db.insert("comments", cm)
+        }
+
+        for tid in range(1, 4) {
+            tm = Map<str, SqlValue>()
+            tm["id"] = sqlInt(tid)
+            tm["label"] = sqlStr("tag_" + str(tid))
+            _ = db.insert("tags", tm)
+        }
+        links = [[1, 1], [1, 2], [2, 2], [2, 3]]
+        for i in range(len(links)) {
+            lm = Map<str, SqlValue>()
+            lm["user_id"] = sqlInt(links[i][0])
+            lm["tag_id"] = sqlInt(links[i][1])
+            _ = db.insert("user_tags", lm)
+        }
+
+        # 1. Single-SQL JOIN strategy for hasOne (EXACTLY 1 SQL query!)
+        with spy(db) as s1 {
+            uJoin = db.query("users").includeJoin("profile").allWithRelations()
+            s1.expectQueryCount(1)
+            s1.expectSqlContains("LEFT JOIN \"profiles\"")
+            assertEq(len(uJoin), 3)
+            assertEq(len(uJoin[0].relation("profile")), 1)
+            assertEq(uJoin[0].relation("profile")[0].getStr("bio"), "Systems engineer")
+            assertEq(len(uJoin[1].relation("profile")), 1)
+            assertEq(uJoin[1].relation("profile")[0].getStr("bio"), "DB architect")
+            assertEq(len(uJoin[2].relation("profile")), 0)
+        }
+
+        # 2. Single-SQL JOIN strategy for hasMany (EXACTLY 1 SQL query!)
+        with spy(db) as s2 {
+            uPostsJoin = db.query("users").includeJoin("posts").allWithRelations()
+            s2.expectQueryCount(1)
+            s2.expectSqlContains("LEFT JOIN \"posts\"")
+            assertEq(len(uPostsJoin), 3)
+            assertEq(len(uPostsJoin[0].relation("posts")), 2)
+            assertEq(len(uPostsJoin[1].relation("posts")), 2)
+            assertEq(len(uPostsJoin[2].relation("posts")), 0)
+        }
+
+        # 3. Single-SQL JOIN strategy for belongsTo (EXACTLY 1 SQL query!)
+        with spy(db) as s3 {
+            pAuthorJoin = db.query("posts").includeJoin("author").allWithRelations()
+            s3.expectQueryCount(1)
+            assertEq(len(pAuthorJoin), 4)
+            assertEq(pAuthorJoin[0].relation("author")[0].getStr("name"), "U1")
+            assertEq(pAuthorJoin[3].relation("author")[0].getStr("name"), "U2")
+        }
+
+        # 4. ManyToMany BatchIn strategy (EXACTLY 3 queries: users + user_tags + tags)
+        with spy(db) as s4 {
+            uTags = db.query("users").orderBy("id").preload("tags").allWithRelations()
+            s4.expectQueryCount(3)
+            s4.expectNoNPlusOne()
+            assertEq(len(uTags[0].relation("tags")), 2)
+            assertEq(len(uTags[1].relation("tags")), 2)
+            assertEq(len(uTags[2].relation("tags")), 0)
+        }
+
+        # 5. 3-level nested preload (users -> posts -> comments in 3 queries)
+        with spy(db) as s5 {
+            nested = db.query("users").orderBy("id").include("posts.comments").allWithRelations()
+            s5.expectQueryCount(3)
+            s5.expectNoNPlusOne()
+            u1Posts = nested[0].nestedRelation("posts")
+            assertEq(len(u1Posts), 2)
+            assertEq(len(u1Posts[0].relation("comments")), 1)
+            assertEq(u1Posts[0].relation("comments")[0].getStr("body"), "Comment on P1")
+        }
+    }
+}
+
+test "relations: atomic Nested Create (createWithRelations) and Nested Upsert (upsertWithRelations) with rollback guarantee" {
+    with dbSqlite(":memory:") as db {
+        schemas = buildBlogSchemas()
+        for i in range(len(schemas)) { db.registerTable(schemas[i]) }
+        db.syncSchema()
+
+        # Atomic nested create: User + 2 Posts
+        parentVals = Map<str, SqlValue>()
+        parentVals["id"] = sqlInt(50)
+        parentVals["name"] = sqlStr("Alice Nested")
+        c1 = Map<str, SqlValue>()
+        c1["id"] = sqlInt(501)
+        c1["title"] = sqlStr("First Nested Post")
+        c2 = Map<str, SqlValue>()
+        c2["id"] = sqlInt(502)
+        c2["title"] = sqlStr("Second Nested Post")
+        _ = db.createWithRelations("users", parentVals, "posts", [c1, c2])
+
+        assertEq(db.query("users").filter(col("id").eqInt(50)).count(), 1)
+        assertEq(db.query("posts").filter(col("user_id").eqInt(50)).count(), 2)
+
+        # Atomic nested create with ManyToMany (creates tags + join rows atomically)
+        p2 = Map<str, SqlValue>()
+        p2["id"] = sqlInt(51)
+        p2["name"] = sqlStr("Bob M2M")
+        t1 = Map<str, SqlValue>()
+        t1["id"] = sqlInt(901)
+        t1["label"] = sqlStr("orm")
+        t2 = Map<str, SqlValue>()
+        t2["id"] = sqlInt(902)
+        t2["label"] = sqlStr("sql")
+        _ = db.createWithRelations("users", p2, "tags", [t1, t2])
+        bobLoaded = db.query("users").filter(col("id").eqInt(51)).preload("tags").allWithRelations()
+        assertEq(len(bobLoaded), 1)
+        assertEq(len(bobLoaded[0].relation("tags")), 2)
+
+        # Rollback atomicity proof: duplicate post PK inside nested create rolls back parent user too!
+        badParent = Map<str, SqlValue>()
+        badParent["id"] = sqlInt(52)
+        badParent["name"] = sqlStr("Should Rollback")
+        dupChild = Map<str, SqlValue>()
+        dupChild["id"] = sqlInt(501)
+        dupChild["title"] = sqlStr("Duplicate PK")
+        failed = false
+        try {
+            _ = db.createWithRelations("users", badParent, "posts", [dupChild])
+        } catch e {
+            failed = true
+        }
+        assertTrue(failed)
+        assertEq(db.query("users").filter(col("id").eqInt(52)).count(), 0)
+
+        # Nested Upsert updates parent name and attaches a new post atomically
+        upParent = Map<str, SqlValue>()
+        upParent["id"] = sqlInt(50)
+        upParent["name"] = sqlStr("Alice Updated")
+        c3 = Map<str, SqlValue>()
+        c3["id"] = sqlInt(503)
+        c3["title"] = sqlStr("Upserted Post")
+        _ = db.upsertWithRelations("users", upParent, ["id"], ["name"], "posts", [c3])
+        assertEq((db.findById("users", 50) as Row).getStr("name"), "Alice Updated")
+        assertEq(db.query("posts").filter(col("user_id").eqInt(50)).count(), 3)
+
+        # Nested create & upsert inside an already-active transaction + unknown table/relation guards
+        with db.tx() as tx {
+            pInTx = Map<str, SqlValue>()
+            pInTx["id"] = sqlInt(60)
+            pInTx["name"] = sqlStr("InTx User")
+            cInTx = Map<str, SqlValue>()
+            cInTx["id"] = sqlInt(601)
+            cInTx["title"] = sqlStr("InTx Post")
+            _ = tx.db.createWithRelations("users", pInTx, "posts", [cInTx])
+            cInTx2 = Map<str, SqlValue>()
+            cInTx2["id"] = sqlInt(602)
+            cInTx2["title"] = sqlStr("InTx Upsert Post")
+            _ = tx.db.upsertWithRelations("users", pInTx, ["id"], ["name"], "posts", [cInTx2])
+            tx.commit()
+        }
+        assertEq(db.query("posts").filter(col("user_id").eqInt(60)).count(), 2)
+
+        badTblErr = false
+        try { _ = db.createWithRelations("no_such_tbl", Map<str, SqlValue>(), "posts", List<Map<str, SqlValue>>()) } catch e { badTblErr = true }
+        assertTrue(badTblErr)
+        badRelErr = false
+        try { _ = db.createWithRelations("users", Map<str, SqlValue>(), "no_such_rel", List<Map<str, SqlValue>>()) } catch e { badRelErr = true }
+        assertTrue(badRelErr)
+        badUpTblErr = false
+        try { _ = db.upsertWithRelations("no_such_tbl", Map<str, SqlValue>(), ["id"], ["name"], "posts", List<Map<str, SqlValue>>()) } catch e { badUpTblErr = true }
+        assertTrue(badUpTblErr)
+        badUpRelErr = false
+        try { _ = db.upsertWithRelations("users", Map<str, SqlValue>(), ["id"], ["name"], "no_such_rel", List<Map<str, SqlValue>>()) } catch e { badUpRelErr = true }
+        assertTrue(badUpRelErr)
+    }
+}
+
+test "soft delete (@deletedAt): global scope, withTrashed, onlyTrashed, restore, and forceDelete" {
+    meta = schemaFromTypeInfo(reflect.typeInfoJson<SoftDocModel>())
+    assertTrue(meta.softDeleteColumn() != nil)
+    assertEq((meta.softDeleteColumn() as ColumnMeta).columnName, "deleted_at")
+    assertTrue(meta.versionColumn() != nil)
+
+    with dbSqlite(":memory:") as db {
+        db.registerTable(meta)
+        db.syncSchema()
+        for i in range(1, 5) {
+            m = Map<str, SqlValue>()
+            m["id"] = sqlInt(i)
+            m["title"] = sqlStr("Doc " + str(i))
+            _ = db.insert("soft_docs", m)
+        }
+        assertEq(db.query("soft_docs").count(), 4)
+
+        # Soft-delete docs 2 and 3
+        _ = db.delete("soft_docs", sqlInt(2))
+        _ = db.delete("soft_docs", sqlInt(3))
+        assertEq(db.query("soft_docs").count(), 2)
+        assertEq(db.query("soft_docs").withTrashed().count(), 4)
+        assertEq(db.query("soft_docs").onlyTrashed().count(), 2)
+
+        onlyIds = db.query("soft_docs").onlyTrashed().orderBy("id").all()
+        assertEq(onlyIds.rows[0].getInt("id"), 2)
+        assertEq(onlyIds.rows[1].getInt("id"), 3)
+
+        # Restore doc 2
+        _ = db.restore("soft_docs", sqlInt(2))
+        assertEq(db.query("soft_docs").count(), 3)
+        assertEq(db.query("soft_docs").onlyTrashed().count(), 1)
+
+        # Force-delete doc 3 permanently
+        _ = db.forceDelete("soft_docs", sqlInt(3))
+        assertEq(db.query("soft_docs").withTrashed().count(), 3)
+        assertEq(db.query("soft_docs").onlyTrashed().count(), 0)
+    }
+}
+
+test "optimistic locking (@version): conflict detection and automatic exponential-backoff retry recovery" {
+    meta = schemaFromTypeInfo(reflect.typeInfoJson<SoftDocModel>())
+    with dbSqlite(":memory:") as db {
+        db.registerTable(meta)
+        db.syncSchema()
+        m = Map<str, SqlValue>()
+        m["id"] = sqlInt(1)
+        m["title"] = sqlStr("v1")
+        _ = db.insert("soft_docs", m)
+
+        # First update with expected version 1 succeeds and bumps version to 2
+        p1 = Map<str, SqlValue>()
+        p1["title"] = sqlStr("v2")
+        _ = db.update("soft_docs", sqlInt(1), p1, 1)
+        assertEq((db.findById("soft_docs", 1) as Row).getInt("version"), 2)
+
+        # Stale concurrent writer with expected version 1 fails with OptimisticLockError
+        staleHit = false
+        try {
+            pStale = Map<str, SqlValue>()
+            pStale["title"] = sqlStr("stale")
+            _ = db.update("soft_docs", sqlInt(1), pStale, 1)
+        } catch e {
+            staleHit = e.message().contains("optimistic lock")
+        }
+        assertTrue(staleHit)
+
+        # withRetryBackoff recovers automatically from stale version read and transient deadlock
+        attemptsBox = [0]
+        attempts = db.withRetryBackoff(4, 1, func() {
+            attemptsBox[0] = attemptsBox[0] + 1
+            expected = 1
+            if attemptsBox[0] >= 2 {
+                expected = (db.findById("soft_docs", 1) as Row).getInt("version")
+            }
+            patch = Map<str, SqlValue>()
+            patch["title"] = sqlStr("recovered_attempt_" + str(attemptsBox[0]))
+            _ = db.update("soft_docs", sqlInt(1), patch, expected)
+        })
+        assertEq(attempts, 2)
+        finalRow = db.findById("soft_docs", 1) as Row
+        assertEq(finalRow.getInt("version"), 3)
+        assertEq(finalRow.getStr("title"), "recovered_attempt_2")
+
+        # Fault-injected deadlock recovered with backoff
+        injectError(db, DbErrorKind.Deadlock, 2)
+        dlAttempts = db.withRetryBackoff(3, 1, func() {
+            _ = db.query("soft_docs").count()
+        })
+        assertEq(dlAttempts, 3)
+    }
+}

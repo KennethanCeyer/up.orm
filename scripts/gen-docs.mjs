@@ -58,18 +58,60 @@ const MODULE_META = [
     summary: "12-kind SqlValue type system, granular OrmError taxonomy, ExplainPlan, IsolationLevel, LockMode, Row, ResultSet columnar cursor, ExecResult, and nested HydratedRow."
   },
   {
-    id: "schema",
+    id: "schema-meta",
     group: "Schema & Reflection",
-    file: "schema.up",
-    title: "Declarative Schema & Compile-Time Reflection",
-    summary: "Compile-time @ annotation reflection via reflect, schema namespaces, composite PK/FK/UNIQUE, expression/partial indexes, schema validation, and AEAD field encryption."
+    file: "schema/meta.up",
+    title: "Declarative Schema Metadata",
+    summary: "TableMeta, ColumnMeta, ForeignKeyMeta, IndexMeta (standard/partial/expression), CheckMeta, RelationMeta, and schema namespace descriptors."
   },
   {
-    id: "query",
+    id: "schema-reflect",
+    group: "Schema & Reflection",
+    file: "schema/reflect.up",
+    title: "Compile-Time @ Annotation Reflection & Validation",
+    summary: "Compile-time @table/@column/@id/@deletedAt/@version/@relation reflection via reflect plus SchemaValidationResult rules."
+  },
+  {
+    id: "schema-registry",
+    group: "Schema & Reflection",
+    file: "schema/registry.up",
+    title: "SchemaRegistry & Field Encryption",
+    summary: "Central SchemaRegistry, ChaCha20-Poly1305 AEAD @encrypted field sealing/unsealing, and insert/update value normalization."
+  },
+  {
+    id: "query-expr",
     group: "Query & upquery",
-    file: "query.up",
-    title: "Query AST, Fluent QueryBuilder & Set Operations",
-    summary: "Compositional Expr AST, QuerySpec IR, UNION/INTERSECT/EXCEPT set ops, aggregate FILTER (WHERE), window frames, JSON path extraction, and in-memory evaluators."
+    file: "query/expr.up",
+    title: "SQL Expression AST & JSON/JSONB Combinators",
+    summary: "Compositional Expr AST, binary/unary/aggregate builders, COUNT(DISTINCT), FILTER (WHERE), and dialect-portable JSON/JSONB (->, ->>, @>) helpers."
+  },
+  {
+    id: "query-cte-window",
+    group: "Query & upquery",
+    file: "query/cte_window.up",
+    title: "CTEs, JOIN Specs & Window Functions",
+    summary: "JoinSpec, OrderSpec, CteSpec, IncludeSpec, SetOpSpec, and analytical Window function builders (ROW_NUMBER, RANK, DENSE_RANK, LAG, LEAD, SUM, AVG)."
+  },
+  {
+    id: "query-select",
+    group: "Query & upquery",
+    file: "query/select.up",
+    title: "SELECT QuerySpec IR, Fluent QueryBuilder & QueryableTable",
+    summary: "Dialect-agnostic QuerySpec IR, derived-table subqueries, forward/backward keyset cursor pagination, soft-delete scopes, set operations, and QueryableTable."
+  },
+  {
+    id: "query-mutation",
+    group: "Query & upquery",
+    file: "query/mutation.up",
+    title: "Fluent DML Mutation Builders",
+    summary: "Dialect-agnostic InsertBuilder, UpsertBuilder, UpdateBuilder, and DeleteBuilder specifications."
+  },
+  {
+    id: "query-eval",
+    group: "Query & upquery",
+    file: "query/eval.up",
+    title: "In-Memory Expression & Aggregate Evaluator",
+    summary: "Pure-up SQL expression, LIKE/ILIKE, JSON/JSONB containment, and aggregate group evaluator powering MemoryDriver and upquery parity tests."
   },
   {
     id: "upquery",
@@ -82,8 +124,15 @@ const MODULE_META = [
     id: "dialect",
     group: "Dialects",
     file: "dialect.up",
-    title: "SQL Dialect Compiler Core",
-    summary: "Abstract SqlDialect base class compiling parameterized SELECT, JOIN, CTE, Window, Subquery, Set Ops, INSERT, UPSERT, UPDATE, DELETE, EXPLAIN, and DDL statements."
+    title: "SQL Dialect Compiler Core (SELECT, JSON/JSONB & DDL)",
+    summary: "Abstract SqlDialect base class compiling parameterized SELECT, CTE, Derived Tables, JOIN, Window, Subquery, Set Ops, JSON/JSONB, EXPLAIN, and DDL."
+  },
+  {
+    id: "dialect-dml",
+    group: "Dialects",
+    file: "dialect_dml.up",
+    title: "SQL Dialect DML Compiler (INSERT, UPSERT/MERGE, UPDATE, DELETE)",
+    summary: "Portable multi-row INSERT, ON CONFLICT / ON DUPLICATE KEY UPDATE / MERGE INTO upserts, UPDATE, DELETE, and mutation builder compilers."
   },
   {
     id: "dialects-sqlite",
@@ -146,14 +195,28 @@ const MODULE_META = [
     group: "Drivers",
     file: "drivers/sqlite.up",
     title: "Native SQLite 3 C-ABI Driver",
-    summary: "Lazy @c.extern SQLite 3 driver across Linux, macOS, and Windows with WAL, native prepared-statement LRU cache, zero-copy RowReader, and StmtBinder."
+    summary: "Lazy @c.extern SQLite 3 driver across Linux, macOS, and Windows with WAL, PRAGMA foreign_keys, native prepared-statement LRU cache, zero-copy RowReader, and StmtBinder."
+  },
+  {
+    id: "drivers-sqlite-fts",
+    group: "Drivers",
+    file: "drivers/sqlite_fts.up",
+    title: "SQLite 3 FTS5 Full-Text Search & PRAGMA Helpers",
+    summary: "Parameterized SQLite FTS5 virtual table creation, BM25 relevance search, index rebuild, and WAL/foreign_keys introspection helpers."
+  },
+  {
+    id: "drivers-pg-wire",
+    group: "Drivers",
+    file: "drivers/pg_wire.up",
+    title: "PostgreSQL Wire Protocol v3 Codec & SCRAM-SHA-256",
+    summary: "Low-level PostgreSQL v3 message framing, Parse/Bind/Execute/Close encoders, COPY framing, FIPS 180-4 SHA-256/HMAC/PBKDF2 SCRAM auth, and decoders."
   },
   {
     id: "drivers-postgres",
     group: "Drivers",
     file: "drivers/postgres.up",
     title: "PostgreSQL Wire Protocol v3 Driver",
-    summary: "Pure-up TCP Wire Protocol v3 driver with Startup, NUL-safe SCRAM-SHA-256/MD5/Cleartext auth, Simple & Extended Query, COPY, and LISTEN/NOTIFY."
+    summary: "Pure-up TCP Wire Protocol v3 driver with SCRAM-SHA-256 auth, server-side prepared-statement cache, COPY FROM/TO bulk streaming, and LISTEN/NOTIFY."
   },
   {
     id: "drivers-mysql",
@@ -184,11 +247,53 @@ const MODULE_META = [
     summary: "DuckDB @c.extern OLAP driver, CockroachDB driver with SQLSTATE 40001 serializable retry, and LibSQL/Turso driver."
   },
   {
-    id: "database",
+    id: "db-observability",
     group: "Transactions, Pools & Hooks",
-    file: "database.up",
-    title: "High-Level Database, Transactions, DbQuery & PreparedQuery",
-    summary: "Unified Database facade, RAII Transaction/SavepointScope, fluent DbQuery, multi-level nested preload, chunk streaming, PreparedQuery, zero-boxing batch DML, EXPLAIN, timeouts, and retry."
+    file: "db/observability.up",
+    title: "Query Timeouts, EXPLAIN & Error Diagnostics",
+    summary: "Per-query timeout enforcement, EXPLAIN / EXPLAIN ANALYZE plan inspection, and actionable SQL diagnostic error enrichment."
+  },
+  {
+    id: "db-client",
+    group: "Transactions, Pools & Hooks",
+    file: "db/client.up",
+    title: "Database Client Core & Soft/Hard Delete",
+    summary: "High-level Database facade unifying replica routing, schema sync, query execution, fast PK lookups, raw SQL escape hatches, and soft/hard/force delete."
+  },
+  {
+    id: "db-open",
+    group: "Transactions, Pools & Hooks",
+    file: "db/open.up",
+    title: "Multi-Database Constructors",
+    summary: "Ergonomic constructors for Memory, SQLite, PostgreSQL, MySQL, MariaDB, MSSQL, Oracle, DuckDB, CockroachDB, LibSQL, and custom DbDriver instances."
+  },
+  {
+    id: "db-tx",
+    group: "Transactions, Pools & Hooks",
+    file: "db/tx.up",
+    title: "RAII Transactions, Savepoints & Backoff Retry",
+    summary: "RAII Transaction and SavepointScope guards with isolation levels and exponential-backoff deadlock / SQLSTATE 40001 / optimistic-lock retry."
+  },
+  {
+    id: "db-mutations",
+    group: "Transactions, Pools & Hooks",
+    file: "db/mutations.up",
+    title: "CRUD, Batch Insert/Update, Upsert & Optimistic Locking",
+    summary: "Hook-aware insert, batch insert, zero-boxing StmtBinder DML, portable upsert, optimistic-lock versioned updates, and atomic batchUpdate."
+  },
+  {
+    id: "db-preload",
+    group: "Transactions, Pools & Hooks",
+    file: "db/preload.up",
+    title: "Relation Preloader (Batch IN & JOIN) & Nested Writes",
+    summary: "N+1-free hasOne/hasMany/belongsTo/manyToMany preloader (Batch IN and single-query LEFT JOIN strategies), multi-level dot paths, and atomic createWithRelations/upsertWithRelations."
+  },
+  {
+    id: "db-query-handle",
+    group: "Transactions, Pools & Hooks",
+    file: "db/query_handle.up",
+    title: "Fluent DbQuery, CursorPage, CursorStream & PreparedQuery",
+    summary: "Fluent DbQuery executor, forward/backward keyset CursorPage pagination, bounded-memory CursorStream iterator, eachChunk, and reusable PreparedQuery."
   },
   {
     id: "pool",
@@ -208,15 +313,29 @@ const MODULE_META = [
     id: "migrations-graph",
     group: "Migrations & ERD",
     file: "migrations/graph.up",
-    title: "Schema Snapshots, AST Diff & All-Dialect DDL",
-    summary: "Normalized SchemaGraph (JSON/TOML), O(T) merge AST Diff with destructive safety guards and Expand-Contract guidance, and multi-dialect UP/DOWN DDL compiler."
+    title: "Schema Snapshots & O(T) AST Diff Engine",
+    summary: "Normalized SchemaGraph (JSON/TOML) and O(T) merge AST Diff engine with rename detection, destructive safety guards, and Expand-Contract guidance."
+  },
+  {
+    id: "migrations-ddl",
+    group: "Migrations & ERD",
+    file: "migrations/ddl.up",
+    title: "All-Dialect UP/DOWN DDL Compiler & Checksums",
+    summary: "Multi-dialect UP/DOWN DDL compiler (including SQLite 12-step table recreation and PostgreSQL CONCURRENTLY), destructive SQL detection, and SHA-256 checksums."
+  },
+  {
+    id: "migrations-introspect",
+    group: "Migrations & ERD",
+    file: "migrations/introspect.up",
+    title: "Live Introspection, .up Codegen & ERD Exporters",
+    summary: "Live database schema introspection into SchemaGraph, idiomatic .up model reverse-engineering, and Mermaid/Graphviz DOT ERD exporters."
   },
   {
     id: "migrations-migrator",
     group: "Migrations & ERD",
     file: "migrations/migrator.up",
-    title: "Migrator, Locking, Dry-Run, Introspection & ERD Export",
-    summary: "Versioned Migrator with SHA-256 checksum verification, distributed locking, dry-run previews, rollback/squash, live DB introspection, .up model codegen, and Mermaid/DOT ERD exporters."
+    title: "Migrator, Distributed Lock, Dry-Run & Auto diffSchema",
+    summary: "Versioned Migrator with SHA-256 tamper detection, distributed locking, dry-run SQL previews, rollback/squash, and auto diffSchema migration generation."
   },
   {
     id: "testing-toolkit",

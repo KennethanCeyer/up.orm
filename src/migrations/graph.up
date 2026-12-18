@@ -14,13 +14,10 @@ import {
     ColumnMeta,
     ForeignKeyMeta,
     IndexMeta,
-    SchemaRegistry,
-    TableMeta,
-    jsonBoolOr,
-    jsonStrOr
-} from schema
-import { SqlDialect } from dialect
-import { dialectFor } from dialects.extras
+    TableMeta
+} from schema.meta
+import { jsonBoolOr, jsonStrOr } from schema.reflect
+import { SchemaRegistry } from schema.registry
 
 ## Parse a canonical SqlType name back into a SqlType enum value.
 ##
@@ -602,6 +599,167 @@ func fkSignature(fk: ForeignKeyMeta) -> str {
     return fk.column + "->" + fk.refTable + "." + fk.refColumn + "|" + fk.onDelete.toUpper() + "|" + fk.onUpdate.toUpper()
 }
 
+## Compute column additions, type/nullability/default alterations, and drops between two versions of the same table.
+##
+## @param bt Previous TableMeta.
+## @param at Desired TableMeta.
+## @param ops Output SchemaDiffOp accumulator list.
+func diffTableColumns(bt: TableMeta, at: TableMeta, ops: List<SchemaDiffOp>) {
+    bColCount = len(bt.columns)
+    aColCount = len(at.columns)
+    for ci in range(aColCount) {
+        ac = at.columns[ci]
+        bcOpt: ColumnMeta? = nil
+        if ci < bColCount && bt.columns[ci].columnName == ac.columnName {
+            bcOpt = bt.columns[ci]
+        } else {
+            bcOpt = bt.findColumn(ac.columnName)
+        }
+        if bcOpt == nil {
+            needsDefault = !ac.nullable && len(ac.defaultExpr) == 0 && !ac.isPrimaryKey
+            warn = ""
+            guide = ""
+            if needsDefault {
+                warn = "ADD COLUMN '" + at.tableName + "." + ac.columnName + "' is NOT NULL without a DEFAULT value"
+                guide = "1) Add column as nullable or with a DEFAULT; 2) Backfill existing rows; 3) Enforce NOT NULL in a second migration."
+            }
+            ops.push(SchemaDiffOp(DiffOpKind.AddColumn, at.tableName, ac.columnName, "", effectiveColType(ac), needsDefault, warn, guide))
+            continue
+        }
+        bc = bcOpt as ColumnMeta
+        if bc.sqlType != ac.sqlType || bc.rawSqlType != ac.rawSqlType {
+            oldT = effectiveColType(bc)
+            newT = effectiveColType(ac)
+            if oldT != newT {
+                narrow = isNarrowingTypeChange(bc, ac)
+                warn = ""
+                guide = ""
+                if narrow {
+                    warn = "Narrowing type change on '" + at.tableName + "." + ac.columnName + "' (" + oldT + " -> " + newT + ") may truncate or reject data"
+                    guide = "1) Add a new column with target type; 2) Dual-write & backfill; 3) Switch reads and drop old column."
+                }
+                ops.push(SchemaDiffOp(DiffOpKind.AlterColumnType, at.tableName, ac.columnName, oldT, newT, narrow, warn, guide))
+            }
+        }
+        if bc.nullable != ac.nullable {
+            becomingNotNull = bc.nullable && !ac.nullable && len(ac.defaultExpr) == 0
+            warn = ""
+            guide = ""
+            if becomingNotNull {
+                warn = "Tightening '" + at.tableName + "." + ac.columnName + "' from NULL to NOT NULL without DEFAULT may fail on existing NULL rows"
+                guide = "1) Backfill NULL rows with valid values; 2) Add NOT NULL constraint after verifying zero NULLs."
+            }
+            oldN = "NOT NULL"
+            if bc.nullable { oldN = "NULL" }
+            newN = "NOT NULL"
+            if ac.nullable { newN = "NULL" }
+            ops.push(SchemaDiffOp(DiffOpKind.AlterColumnNullable, at.tableName, ac.columnName, oldN, newN, becomingNotNull, warn, guide))
+        }
+        if bc.defaultExpr != ac.defaultExpr {
+            ops.push(SchemaDiffOp(DiffOpKind.AlterColumnDefault, at.tableName, ac.columnName, bc.defaultExpr, ac.defaultExpr, false))
+        }
+    }
+    for ci in range(bColCount) {
+        bc = bt.columns[ci]
+        stillExists = false
+        if ci < aColCount && at.columns[ci].columnName == bc.columnName {
+            stillExists = true
+        } else if at.findColumn(bc.columnName) != nil {
+            stillExists = true
+        }
+        if !stillExists {
+            ops.push(SchemaDiffOp(
+                DiffOpKind.DropColumn,
+                at.tableName,
+                bc.columnName,
+                effectiveColType(bc),
+                "",
+                true,
+                "DROP COLUMN '" + at.tableName + "." + bc.columnName + "' permanently deletes column data",
+                "1) Deploy code that stops reading/writing '" + bc.columnName + "'; 2) Drop column in a subsequent contract release."
+            ))
+        }
+    }
+}
+
+## Compute index, foreign key, and check constraint differences between two versions of the same table.
+##
+## @param bt Previous TableMeta.
+## @param at Desired TableMeta.
+## @param ops Output SchemaDiffOp accumulator list.
+func diffTableConstraints(bt: TableMeta, at: TableMeta, ops: List<SchemaDiffOp>) {
+    if len(bt.indexes) > 0 || len(at.indexes) > 0 {
+        if len(bt.indexes) == 1 && len(at.indexes) == 1 && bt.indexes[0].name == at.indexes[0].name && bt.indexes[0].unique == at.indexes[0].unique && bt.indexes[0].whereClause == at.indexes[0].whereClause && len(bt.indexes[0].columns) == len(at.indexes[0].columns) {
+            sameCols = true
+            for ci in range(len(bt.indexes[0].columns)) {
+                if bt.indexes[0].columns[ci] != at.indexes[0].columns[ci] {
+                    sameCols = false
+                    break
+                }
+            }
+            if !sameCols {
+                ops.push(SchemaDiffOp(DiffOpKind.DropIndex, at.tableName, bt.indexes[0].name, indexSignature(bt.indexes[0]), "", false))
+                ops.push(SchemaDiffOp(DiffOpKind.AddIndex, at.tableName, at.indexes[0].name, "", indexSignature(at.indexes[0]), false))
+            }
+        } else {
+            beforeIdxMap = Map<str, IndexMeta>()
+            for ii in range(len(bt.indexes)) { beforeIdxMap[bt.indexes[ii].name] = bt.indexes[ii] }
+            afterIdxMap = Map<str, IndexMeta>()
+            for ii in range(len(at.indexes)) { afterIdxMap[at.indexes[ii].name] = at.indexes[ii] }
+            for ii in range(len(bt.indexes)) {
+                bi = bt.indexes[ii]
+                if !afterIdxMap.has(bi.name) || indexSignature(afterIdxMap[bi.name]) != indexSignature(bi) {
+                    ops.push(SchemaDiffOp(DiffOpKind.DropIndex, at.tableName, bi.name, indexSignature(bi), "", false))
+                }
+            }
+            for ii in range(len(at.indexes)) {
+                ai = at.indexes[ii]
+                if !beforeIdxMap.has(ai.name) || indexSignature(beforeIdxMap[ai.name]) != indexSignature(ai) {
+                    ops.push(SchemaDiffOp(DiffOpKind.AddIndex, at.tableName, ai.name, "", indexSignature(ai), false))
+                }
+            }
+        }
+    }
+    if len(bt.foreignKeys) > 0 || len(at.foreignKeys) > 0 {
+        beforeFkMap = Map<str, ForeignKeyMeta>()
+        for fi in range(len(bt.foreignKeys)) { beforeFkMap[fkSignature(bt.foreignKeys[fi])] = bt.foreignKeys[fi] }
+        afterFkMap = Map<str, ForeignKeyMeta>()
+        for fi in range(len(at.foreignKeys)) { afterFkMap[fkSignature(at.foreignKeys[fi])] = at.foreignKeys[fi] }
+        for fi in range(len(bt.foreignKeys)) {
+            bfk = bt.foreignKeys[fi]
+            sig = fkSignature(bfk)
+            if !afterFkMap.has(sig) {
+                ops.push(SchemaDiffOp(DiffOpKind.DropForeignKey, at.tableName, bfk.column, sig, "", false))
+            }
+        }
+        for fi in range(len(at.foreignKeys)) {
+            afk = at.foreignKeys[fi]
+            sig = fkSignature(afk)
+            if !beforeFkMap.has(sig) {
+                ops.push(SchemaDiffOp(DiffOpKind.AddForeignKey, at.tableName, afk.column, "", sig, false))
+            }
+        }
+    }
+    if len(bt.checks) > 0 || len(at.checks) > 0 {
+        beforeChkMap = Map<str, CheckMeta>()
+        for ki in range(len(bt.checks)) { beforeChkMap[bt.checks[ki].name] = bt.checks[ki] }
+        afterChkMap = Map<str, CheckMeta>()
+        for ki in range(len(at.checks)) { afterChkMap[at.checks[ki].name] = at.checks[ki] }
+        for ki in range(len(bt.checks)) {
+            bck = bt.checks[ki]
+            if !afterChkMap.has(bck.name) || afterChkMap[bck.name].expr != bck.expr {
+                ops.push(SchemaDiffOp(DiffOpKind.DropCheck, at.tableName, bck.name, bck.expr, "", false))
+            }
+        }
+        for ki in range(len(at.checks)) {
+            ack = at.checks[ki]
+            if !beforeChkMap.has(ack.name) || beforeChkMap[ack.name].expr != ack.expr {
+                ops.push(SchemaDiffOp(DiffOpKind.AddCheck, at.tableName, ack.name, "", ack.expr, false))
+            }
+        }
+    }
+}
+
 ## Compute a precise structural diff between two SchemaGraphs using a sorted O(T) merge walk, classifying destructive changes and detecting table renames.
 ##
 ## @param before Baseline SchemaGraph (current DB state).
@@ -609,8 +767,6 @@ func fkSignature(fk: ForeignKeyMeta) -> str {
 ## @return SchemaDiff containing ordered operations and safety metadata.
 func diffSchemaGraphs(before: SchemaGraph, after: SchemaGraph) -> SchemaDiff {
     ops = List<SchemaDiffOp>()
-
-    # Single O(T) two-pointer merge over deterministically sorted table lists
     removedTables = List<TableMeta>()
     addedTables = List<TableMeta>()
     sharedBefore = List<TableMeta>()
@@ -658,28 +814,17 @@ func diffSchemaGraphs(before: SchemaGraph, after: SchemaGraph) -> SchemaDiff {
                     renamedFrom[rt.tableName] = at.tableName
                     renamedTo[at.tableName] = rt.tableName
                     hasRenames = true
-                    ops.push(SchemaDiffOp(
-                        DiffOpKind.RenameTable,
-                        rt.tableName,
-                        at.tableName,
-                        rt.tableName,
-                        at.tableName,
-                        false
-                    ))
+                    ops.push(SchemaDiffOp(DiffOpKind.RenameTable, rt.tableName, at.tableName, rt.tableName, at.tableName, false))
                     break
                 }
             }
         }
     }
-
-    # New tables (not part of a rename)
     for aj in range(len(addedTables)) {
         at = addedTables[aj]
         if hasRenames && renamedTo.has(at.tableName) { continue }
         ops.push(SchemaDiffOp(DiffOpKind.CreateTable, at.tableName, "", "", at.tableName, false))
     }
-
-    # Dropped tables (destructive)
     for ri in range(len(removedTables)) {
         rt = removedTables[ri]
         if hasRenames && renamedFrom.has(rt.tableName) { continue }
@@ -694,603 +839,9 @@ func diffSchemaGraphs(before: SchemaGraph, after: SchemaGraph) -> SchemaDiff {
             "1) Stop application reads/writes to '" + rt.tableName + "'; 2) Archive/backup data; 3) Drop in a follow-up contract migration."
         ))
     }
-
-    # Existing tables present in both graphs (O(1) paired from merge walk, fast positional column match)
     for i in range(len(sharedAfter)) {
-        at = sharedAfter[i]
-        bt = sharedBefore[i]
-
-        # Columns added or altered
-        bColCount = len(bt.columns)
-        aColCount = len(at.columns)
-        for ci in range(aColCount) {
-            ac = at.columns[ci]
-            bcOpt: ColumnMeta? = nil
-            if ci < bColCount && bt.columns[ci].columnName == ac.columnName {
-                bcOpt = bt.columns[ci]
-            } else {
-                bcOpt = bt.findColumn(ac.columnName)
-            }
-            if bcOpt == nil {
-                needsDefault = !ac.nullable && len(ac.defaultExpr) == 0 && !ac.isPrimaryKey
-                warn = ""
-                guide = ""
-                if needsDefault {
-                    warn = "ADD COLUMN '" + at.tableName + "." + ac.columnName + "' is NOT NULL without a DEFAULT value"
-                    guide = "1) Add column as nullable or with a DEFAULT; 2) Backfill existing rows; 3) Enforce NOT NULL in a second migration."
-                }
-                ops.push(SchemaDiffOp(
-                    DiffOpKind.AddColumn,
-                    at.tableName,
-                    ac.columnName,
-                    "",
-                    effectiveColType(ac),
-                    needsDefault,
-                    warn,
-                    guide
-                ))
-                continue
-            }
-            bc = bcOpt as ColumnMeta
-            if bc.sqlType != ac.sqlType || bc.rawSqlType != ac.rawSqlType {
-                oldT = effectiveColType(bc)
-                newT = effectiveColType(ac)
-                if oldT != newT {
-                    narrow = isNarrowingTypeChange(bc, ac)
-                    warn = ""
-                    guide = ""
-                    if narrow {
-                        warn = "Narrowing type change on '" + at.tableName + "." + ac.columnName + "' (" + oldT + " -> " + newT + ") may truncate or reject data"
-                        guide = "1) Add a new column with target type; 2) Dual-write & backfill; 3) Switch reads and drop old column."
-                    }
-                    ops.push(SchemaDiffOp(
-                        DiffOpKind.AlterColumnType,
-                        at.tableName,
-                        ac.columnName,
-                        oldT,
-                        newT,
-                        narrow,
-                        warn,
-                        guide
-                    ))
-                }
-            }
-            if bc.nullable != ac.nullable {
-                becomingNotNull = bc.nullable && !ac.nullable && len(ac.defaultExpr) == 0
-                warn = ""
-                guide = ""
-                if becomingNotNull {
-                    warn = "Tightening '" + at.tableName + "." + ac.columnName + "' from NULL to NOT NULL without DEFAULT may fail on existing NULL rows"
-                    guide = "1) Backfill NULL rows with valid values; 2) Add NOT NULL constraint after verifying zero NULLs."
-                }
-                oldN = "NOT NULL"
-                if bc.nullable { oldN = "NULL" }
-                newN = "NOT NULL"
-                if ac.nullable { newN = "NULL" }
-                ops.push(SchemaDiffOp(
-                    DiffOpKind.AlterColumnNullable,
-                    at.tableName,
-                    ac.columnName,
-                    oldN,
-                    newN,
-                    becomingNotNull,
-                    warn,
-                    guide
-                ))
-            }
-            if bc.defaultExpr != ac.defaultExpr {
-                ops.push(SchemaDiffOp(
-                    DiffOpKind.AlterColumnDefault,
-                    at.tableName,
-                    ac.columnName,
-                    bc.defaultExpr,
-                    ac.defaultExpr,
-                    false
-                ))
-            }
-        }
-
-        # Columns dropped (destructive) — fast positional check avoids O(C^2)
-        for ci in range(bColCount) {
-            bc = bt.columns[ci]
-            stillExists = false
-            if ci < aColCount && at.columns[ci].columnName == bc.columnName {
-                stillExists = true
-            } else if at.findColumn(bc.columnName) != nil {
-                stillExists = true
-            }
-            if !stillExists {
-                ops.push(SchemaDiffOp(
-                    DiffOpKind.DropColumn,
-                    at.tableName,
-                    bc.columnName,
-                    effectiveColType(bc),
-                    "",
-                    true,
-                    "DROP COLUMN '" + at.tableName + "." + bc.columnName + "' permanently deletes column data",
-                    "1) Deploy code that stops reading/writing '" + bc.columnName + "'; 2) Drop column in a subsequent contract release."
-                ))
-            }
-        }
-
-        # Indexes diff (fast-path when identical single index or both empty)
-        if len(bt.indexes) > 0 || len(at.indexes) > 0 {
-            if len(bt.indexes) == 1 && len(at.indexes) == 1 && bt.indexes[0].name == at.indexes[0].name && bt.indexes[0].unique == at.indexes[0].unique && bt.indexes[0].whereClause == at.indexes[0].whereClause && len(bt.indexes[0].columns) == len(at.indexes[0].columns) {
-                sameCols = true
-                for ci in range(len(bt.indexes[0].columns)) {
-                    if bt.indexes[0].columns[ci] != at.indexes[0].columns[ci] {
-                        sameCols = false
-                        break
-                    }
-                }
-                if !sameCols {
-                    ops.push(SchemaDiffOp(DiffOpKind.DropIndex, at.tableName, bt.indexes[0].name, indexSignature(bt.indexes[0]), "", false))
-                    ops.push(SchemaDiffOp(DiffOpKind.AddIndex, at.tableName, at.indexes[0].name, "", indexSignature(at.indexes[0]), false))
-                }
-            } else {
-                beforeIdxMap = Map<str, IndexMeta>()
-                for ii in range(len(bt.indexes)) { beforeIdxMap[bt.indexes[ii].name] = bt.indexes[ii] }
-                afterIdxMap = Map<str, IndexMeta>()
-                for ii in range(len(at.indexes)) { afterIdxMap[at.indexes[ii].name] = at.indexes[ii] }
-
-                for ii in range(len(bt.indexes)) {
-                    bi = bt.indexes[ii]
-                    if !afterIdxMap.has(bi.name) || indexSignature(afterIdxMap[bi.name]) != indexSignature(bi) {
-                        ops.push(SchemaDiffOp(DiffOpKind.DropIndex, at.tableName, bi.name, indexSignature(bi), "", false))
-                    }
-                }
-                for ii in range(len(at.indexes)) {
-                    ai = at.indexes[ii]
-                    if !beforeIdxMap.has(ai.name) || indexSignature(beforeIdxMap[ai.name]) != indexSignature(ai) {
-                        ops.push(SchemaDiffOp(DiffOpKind.AddIndex, at.tableName, ai.name, "", indexSignature(ai), false))
-                    }
-                }
-            }
-        }
-
-        # Foreign keys diff
-        if len(bt.foreignKeys) > 0 || len(at.foreignKeys) > 0 {
-            beforeFkMap = Map<str, ForeignKeyMeta>()
-            for fi in range(len(bt.foreignKeys)) { beforeFkMap[fkSignature(bt.foreignKeys[fi])] = bt.foreignKeys[fi] }
-            afterFkMap = Map<str, ForeignKeyMeta>()
-            for fi in range(len(at.foreignKeys)) { afterFkMap[fkSignature(at.foreignKeys[fi])] = at.foreignKeys[fi] }
-
-            for fi in range(len(bt.foreignKeys)) {
-                bfk = bt.foreignKeys[fi]
-                sig = fkSignature(bfk)
-                if !afterFkMap.has(sig) {
-                    ops.push(SchemaDiffOp(DiffOpKind.DropForeignKey, at.tableName, bfk.column, sig, "", false))
-                }
-            }
-            for fi in range(len(at.foreignKeys)) {
-                afk = at.foreignKeys[fi]
-                sig = fkSignature(afk)
-                if !beforeFkMap.has(sig) {
-                    ops.push(SchemaDiffOp(DiffOpKind.AddForeignKey, at.tableName, afk.column, "", sig, false))
-                }
-            }
-        }
-
-        # Check constraints diff
-        if len(bt.checks) > 0 || len(at.checks) > 0 {
-            beforeChkMap = Map<str, CheckMeta>()
-            for ki in range(len(bt.checks)) { beforeChkMap[bt.checks[ki].name] = bt.checks[ki] }
-            afterChkMap = Map<str, CheckMeta>()
-            for ki in range(len(at.checks)) { afterChkMap[at.checks[ki].name] = at.checks[ki] }
-
-            for ki in range(len(bt.checks)) {
-                bck = bt.checks[ki]
-                if !afterChkMap.has(bck.name) || afterChkMap[bck.name].expr != bck.expr {
-                    ops.push(SchemaDiffOp(DiffOpKind.DropCheck, at.tableName, bck.name, bck.expr, "", false))
-                }
-            }
-            for ki in range(len(at.checks)) {
-                ack = at.checks[ki]
-                if !beforeChkMap.has(ack.name) || beforeChkMap[ack.name].expr != ack.expr {
-                    ops.push(SchemaDiffOp(DiffOpKind.AddCheck, at.tableName, ack.name, "", ack.expr, false))
-                }
-            }
-        }
+        diffTableColumns(sharedBefore[i], sharedAfter[i], ops)
+        diffTableConstraints(sharedBefore[i], sharedAfter[i], ops)
     }
-
     return SchemaDiff(before, after, ops)
-}
-
-## Options controlling dialect-specific DDL emission during schema diff compilation.
-class DdlOptions {
-    allowDestructive: bool
-    concurrently: bool
-    indexMethod: str
-
-    ## Create DdlOptions.
-    ##
-    ## @param allowDestructive Permit destructive operations (DROP TABLE/COLUMN, narrowing types, NOT NULL without DEFAULT).
-    ## @param concurrently Emit `CREATE INDEX CONCURRENTLY` on PostgreSQL/CockroachDB when true.
-    ## @param indexMethod Optional PostgreSQL index access method (`btree`, `gin`, `hash`).
-    func init(allowDestructive: bool = false, concurrently: bool = false, indexMethod: str = "") {
-        this.allowDestructive = allowDestructive
-        this.concurrently = concurrently
-        this.indexMethod = indexMethod
-    }
-}
-
-## Compiled UP and DOWN DDL migration plan produced for a specific SQL dialect.
-class DdlPlan {
-    dialect: int
-    upSql: List<str>
-    downSql: List<str>
-    destructive: bool
-    warnings: List<str>
-
-    ## Create a DdlPlan.
-    ##
-    ## @param dialect DialectKind enum value.
-    ## @param upSql Ordered forward DDL statements.
-    ## @param downSql Ordered rollback DDL statements.
-    ## @param destructive True when any operation in the plan is destructive.
-    ## @param warnings Human-readable warning messages.
-    func init(dialect: int, upSql: List<str>, downSql: List<str>, destructive: bool, warnings: List<str>) {
-        this.dialect = dialect
-        this.upSql = upSql
-        this.downSql = downSql
-        this.destructive = destructive
-        this.warnings = warnings
-    }
-}
-
-## Compile a dialect-specific CREATE INDEX statement supporting PostgreSQL CONCURRENTLY and USING clauses.
-##
-## @param d Target SqlDialect.
-## @param tableName Table name.
-## @param idx IndexMeta definition.
-## @param opts DdlOptions controlling CONCURRENTLY / USING.
-## @return Compiled CREATE INDEX SQL statement.
-func compileIndexDdl(d: SqlDialect, tableName: str, idx: IndexMeta, opts: DdlOptions) -> str {
-    dk = d.kind()
-    if dk == DialectKind.Postgres || dk == DialectKind.CockroachDb {
-        sb = StrBuf()
-        sb.append("CREATE ")
-        if idx.unique { sb.append("UNIQUE ") }
-        sb.append("INDEX ")
-        if opts.concurrently { sb.append("CONCURRENTLY ") }
-        sb.append("IF NOT EXISTS " + d.quoteIdent(idx.name))
-        sb.append(" ON " + d.quoteIdent(tableName))
-        if len(opts.indexMethod) > 0 {
-            sb.append(" USING " + opts.indexMethod)
-        }
-        sb.append(" (")
-        for i in range(len(idx.columns)) {
-            if i > 0 { sb.append(", ") }
-            sb.append(d.quoteIdent(idx.columns[i]))
-        }
-        sb.append(")")
-        if len(idx.whereClause) > 0 {
-            sb.append(" WHERE " + idx.whereClause)
-        }
-        return sb.str()
-    }
-    return d.compileCreateIndex(tableName, idx, true)
-}
-
-## Compile a dialect-specific DROP INDEX statement.
-##
-## @param d Target SqlDialect.
-## @param tableName Owning table name (required for MySQL/MariaDB/MSSQL).
-## @param idxName Index name.
-## @param concurrently Emit DROP INDEX CONCURRENTLY on PostgreSQL when true.
-## @return Compiled DROP INDEX SQL statement.
-func compileDropIndexDdl(d: SqlDialect, tableName: str, idxName: str, concurrently: bool = false) -> str {
-    dk = d.kind()
-    if dk == DialectKind.Mysql || dk == DialectKind.MariaDb || dk == DialectKind.Mssql {
-        return "DROP INDEX " + d.quoteIdent(idxName) + " ON " + d.quoteIdent(tableName)
-    }
-    if dk == DialectKind.Postgres || dk == DialectKind.CockroachDb {
-        if concurrently {
-            return "DROP INDEX CONCURRENTLY IF EXISTS " + d.quoteIdent(idxName)
-        }
-        return "DROP INDEX IF EXISTS " + d.quoteIdent(idxName)
-    }
-    if dk == DialectKind.Oracle {
-        return "DROP INDEX " + d.quoteIdent(idxName)
-    }
-    return "DROP INDEX IF EXISTS " + d.quoteIdent(idxName)
-}
-
-## Compile a dialect-specific RENAME TABLE statement.
-##
-## @param d Target SqlDialect.
-## @param oldName Existing table name.
-## @param newName New table name.
-## @return Compiled RENAME TABLE SQL statement.
-func compileRenameTableDdl(d: SqlDialect, oldName: str, newName: str) -> str {
-    dk = d.kind()
-    if dk == DialectKind.Mssql {
-        return "EXEC sp_rename '" + oldName + "', '" + newName + "'"
-    }
-    if dk == DialectKind.Mysql || dk == DialectKind.MariaDb {
-        return "RENAME TABLE " + d.quoteIdent(oldName) + " TO " + d.quoteIdent(newName)
-    }
-    return "ALTER TABLE " + d.quoteIdent(oldName) + " RENAME TO " + d.quoteIdent(newName)
-}
-
-## Compile a SQLite / LibSQL 12-step table-recreation sequence to work around ALTER TABLE limitations.
-##
-## @param d SQLite/LibSQL SqlDialect.
-## @param beforeTbl Original TableMeta.
-## @param afterTbl Desired TableMeta.
-## @return Ordered list of SQL statements recreating the table while preserving shared column data.
-func compileSqliteTableRecreation(d: SqlDialect, beforeTbl: TableMeta, afterTbl: TableMeta) -> List<str> {
-    tmpName = "__uporm_new_" + afterTbl.tableName
-    tmpMeta = TableMeta(afterTbl.modelName, tmpName)
-    for i in range(len(afterTbl.columns)) {
-        _ = tmpMeta.addColumn(afterTbl.columns[i])
-    }
-    for i in range(len(afterTbl.checks)) {
-        _ = tmpMeta.addCheck(afterTbl.checks[i].name, afterTbl.checks[i].expr)
-    }
-
-    # Find columns shared between beforeTbl and afterTbl to copy existing rows safely
-    shared = List<str>()
-    for i in range(len(afterTbl.columns)) {
-        ac = afterTbl.columns[i]
-        if beforeTbl.findColumn(ac.columnName) != nil {
-            shared.push(ac.columnName)
-        }
-    }
-
-    stmts = List<str>()
-    stmts.push("PRAGMA foreign_keys = OFF")
-    stmts.push(d.compileCreateTable(tmpMeta, false))
-    if len(shared) > 0 {
-        colList = StrBuf()
-        for i in range(len(shared)) {
-            if i > 0 { colList.append(", ") }
-            colList.append(d.quoteIdent(shared[i]))
-        }
-        cs = colList.str()
-        stmts.push("INSERT INTO " + d.quoteIdent(tmpName) + " (" + cs + ") SELECT " + cs + " FROM " + d.quoteIdent(beforeTbl.tableName))
-    }
-    stmts.push("DROP TABLE " + d.quoteIdent(beforeTbl.tableName))
-    stmts.push("ALTER TABLE " + d.quoteIdent(tmpName) + " RENAME TO " + d.quoteIdent(afterTbl.tableName))
-    for i in range(len(afterTbl.indexes)) {
-        stmts.push(d.compileCreateIndex(afterTbl.tableName, afterTbl.indexes[i], true))
-    }
-    stmts.push("PRAGMA foreign_keys = ON")
-    return stmts
-}
-
-## Compile a SchemaDiff into dialect-optimal UP and DOWN DDL statements, enforcing destructive safety guards.
-##
-## @param diff SchemaDiff produced by `diffSchemaGraphs`.
-## @param dialectKind Target DialectKind enum value.
-## @param opts DdlOptions controlling safety guards and PostgreSQL index flags.
-## @return Compiled DdlPlan with UP/DOWN SQL lists and warnings.
-func compileDiffDdl(diff: SchemaDiff, dialectKind: int, opts: DdlOptions = DdlOptions()) -> DdlPlan {
-    diff.assertSafe(opts.allowDestructive)
-    d = dialectFor(dialectKind)
-    upStmts = List<str>()
-    downStmts = List<str>()
-    isSqliteFamily = dialectKind == DialectKind.Sqlite || dialectKind == DialectKind.LibSql
-
-    # Track tables that need full SQLite table-recreation (so multiple column edits emit one clean rebuild)
-    hasSqliteRebuild = false
-    sqliteRebuildTables = Map<str, int>()
-    if isSqliteFamily {
-        for i in range(len(diff.ops)) {
-            op = diff.ops[i]
-            if op.kind == DiffOpKind.DropColumn || op.kind == DiffOpKind.AlterColumnType || op.kind == DiffOpKind.AlterColumnNullable || op.kind == DiffOpKind.AlterColumnDefault || op.kind == DiffOpKind.AddForeignKey || op.kind == DiffOpKind.DropForeignKey || op.kind == DiffOpKind.AddCheck || op.kind == DiffOpKind.DropCheck {
-                sqliteRebuildTables[op.tableName] = 1
-                hasSqliteRebuild = true
-            }
-        }
-    }
-
-    rebuiltDone = Map<str, int>()
-    for i in range(len(diff.ops)) {
-        op = diff.ops[i]
-        if hasSqliteRebuild && sqliteRebuildTables.has(op.tableName) {
-            if !rebuiltDone.has(op.tableName) {
-                rebuiltDone[op.tableName] = 1
-                btOpt = diff.beforeGraph.findTable(op.tableName)
-                atOpt = diff.afterGraph.findTable(op.tableName)
-                if btOpt != nil && atOpt != nil {
-                    upRec = compileSqliteTableRecreation(d, btOpt as TableMeta, atOpt as TableMeta)
-                    for k in range(len(upRec)) { upStmts.push(upRec[k]) }
-                    dnRec = compileSqliteTableRecreation(d, atOpt as TableMeta, btOpt as TableMeta)
-                    for k in range(len(dnRec)) { downStmts.push(dnRec[k]) }
-                }
-            }
-            continue
-        }
-
-        if op.kind == DiffOpKind.CreateTable {
-            atOpt = diff.afterGraph.findTable(op.tableName)
-            if atOpt != nil {
-                at = atOpt as TableMeta
-                upStmts.push(d.compileCreateTable(at, true))
-                for k in range(len(at.indexes)) {
-                    upStmts.push(compileIndexDdl(d, at.tableName, at.indexes[k], opts))
-                }
-                downStmts.push(d.compileDropTable(at.tableName, true))
-            }
-        } else if op.kind == DiffOpKind.DropTable {
-            btOpt = diff.beforeGraph.findTable(op.tableName)
-            upStmts.push(d.compileDropTable(op.tableName, true))
-            if btOpt != nil {
-                bt = btOpt as TableMeta
-                downStmts.push(d.compileCreateTable(bt, true))
-                for k in range(len(bt.indexes)) {
-                    downStmts.push(compileIndexDdl(d, bt.tableName, bt.indexes[k], opts))
-                }
-            }
-        } else if op.kind == DiffOpKind.RenameTable {
-            upStmts.push(compileRenameTableDdl(d, op.tableName, op.targetName))
-            downStmts.push(compileRenameTableDdl(d, op.targetName, op.tableName))
-        } else if op.kind == DiffOpKind.AddColumn {
-            atOpt = diff.afterGraph.findTable(op.tableName)
-            if atOpt != nil {
-                cOpt = (atOpt as TableMeta).findColumn(op.targetName)
-                if cOpt != nil {
-                    colDef = d.columnDefSql(cOpt as ColumnMeta)
-                    if dialectKind == DialectKind.Mssql || dialectKind == DialectKind.Oracle {
-                        upStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " ADD " + colDef)
-                    } else {
-                        upStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " ADD COLUMN " + colDef)
-                    }
-                    downStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " DROP COLUMN " + d.quoteIdent(op.targetName))
-                }
-            }
-        } else if op.kind == DiffOpKind.DropColumn {
-            upStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " DROP COLUMN " + d.quoteIdent(op.targetName))
-            btOpt = diff.beforeGraph.findTable(op.tableName)
-            if btOpt != nil {
-                cOpt = (btOpt as TableMeta).findColumn(op.targetName)
-                if cOpt != nil {
-                    colDef = d.columnDefSql(cOpt as ColumnMeta)
-                    if dialectKind == DialectKind.Mssql || dialectKind == DialectKind.Oracle {
-                        downStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " ADD " + colDef)
-                    } else {
-                        downStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " ADD COLUMN " + colDef)
-                    }
-                }
-            }
-        } else if op.kind == DiffOpKind.AlterColumnType {
-            atOpt = diff.afterGraph.findTable(op.tableName)
-            btOpt = diff.beforeGraph.findTable(op.tableName)
-            if atOpt != nil && btOpt != nil {
-                acOpt = (atOpt as TableMeta).findColumn(op.targetName)
-                bcOpt = (btOpt as TableMeta).findColumn(op.targetName)
-                if acOpt != nil && bcOpt != nil {
-                    ac = acOpt as ColumnMeta
-                    bc = bcOpt as ColumnMeta
-                    newSqlT = d.columnTypeSql(ac)
-                    oldSqlT = d.columnTypeSql(bc)
-                    if dialectKind == DialectKind.Postgres || dialectKind == DialectKind.CockroachDb || dialectKind == DialectKind.DuckDb {
-                        upStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " ALTER COLUMN " + d.quoteIdent(op.targetName) + " TYPE " + newSqlT)
-                        downStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " ALTER COLUMN " + d.quoteIdent(op.targetName) + " TYPE " + oldSqlT)
-                    } else if dialectKind == DialectKind.Mysql || dialectKind == DialectKind.MariaDb {
-                        upStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " MODIFY COLUMN " + d.columnDefSql(ac))
-                        downStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " MODIFY COLUMN " + d.columnDefSql(bc))
-                    } else if dialectKind == DialectKind.Mssql {
-                        upStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " ALTER COLUMN " + d.columnDefSql(ac))
-                        downStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " ALTER COLUMN " + d.columnDefSql(bc))
-                    } else if dialectKind == DialectKind.Oracle {
-                        upStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " MODIFY (" + d.columnDefSql(ac) + ")")
-                        downStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " MODIFY (" + d.columnDefSql(bc) + ")")
-                    } else {
-                        upStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " ALTER COLUMN " + d.quoteIdent(op.targetName) + " TYPE " + newSqlT)
-                        downStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " ALTER COLUMN " + d.quoteIdent(op.targetName) + " TYPE " + oldSqlT)
-                    }
-                }
-            }
-        } else if op.kind == DiffOpKind.AlterColumnNullable {
-            atOpt = diff.afterGraph.findTable(op.tableName)
-            btOpt = diff.beforeGraph.findTable(op.tableName)
-            if atOpt != nil && btOpt != nil {
-                ac = (atOpt as TableMeta).findColumn(op.targetName) as ColumnMeta
-                bc = (btOpt as TableMeta).findColumn(op.targetName) as ColumnMeta
-                if dialectKind == DialectKind.Postgres || dialectKind == DialectKind.CockroachDb || dialectKind == DialectKind.DuckDb {
-                    if ac.nullable {
-                        upStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " ALTER COLUMN " + d.quoteIdent(op.targetName) + " DROP NOT NULL")
-                        downStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " ALTER COLUMN " + d.quoteIdent(op.targetName) + " SET NOT NULL")
-                    } else {
-                        upStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " ALTER COLUMN " + d.quoteIdent(op.targetName) + " SET NOT NULL")
-                        downStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " ALTER COLUMN " + d.quoteIdent(op.targetName) + " DROP NOT NULL")
-                    }
-                } else if dialectKind == DialectKind.Mysql || dialectKind == DialectKind.MariaDb {
-                    upStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " MODIFY COLUMN " + d.columnDefSql(ac))
-                    downStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " MODIFY COLUMN " + d.columnDefSql(bc))
-                } else if dialectKind == DialectKind.Oracle {
-                    upStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " MODIFY (" + d.columnDefSql(ac) + ")")
-                    downStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " MODIFY (" + d.columnDefSql(bc) + ")")
-                } else {
-                    upStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " ALTER COLUMN " + d.columnDefSql(ac))
-                    downStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " ALTER COLUMN " + d.columnDefSql(bc))
-                }
-            }
-        } else if op.kind == DiffOpKind.AlterColumnDefault {
-            if len(op.newDetail) > 0 {
-                upStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " ALTER COLUMN " + d.quoteIdent(op.targetName) + " SET DEFAULT " + op.newDetail)
-            } else {
-                upStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " ALTER COLUMN " + d.quoteIdent(op.targetName) + " DROP DEFAULT")
-            }
-            if len(op.oldDetail) > 0 {
-                downStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " ALTER COLUMN " + d.quoteIdent(op.targetName) + " SET DEFAULT " + op.oldDetail)
-            } else {
-                downStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " ALTER COLUMN " + d.quoteIdent(op.targetName) + " DROP DEFAULT")
-            }
-        } else if op.kind == DiffOpKind.AddIndex {
-            atOpt = diff.afterGraph.findTable(op.tableName)
-            if atOpt != nil {
-                at = atOpt as TableMeta
-                for k in range(len(at.indexes)) {
-                    if at.indexes[k].name == op.targetName {
-                        upStmts.push(compileIndexDdl(d, at.tableName, at.indexes[k], opts))
-                        downStmts.push(compileDropIndexDdl(d, at.tableName, at.indexes[k].name, opts.concurrently))
-                    }
-                }
-            }
-        } else if op.kind == DiffOpKind.DropIndex {
-            upStmts.push(compileDropIndexDdl(d, op.tableName, op.targetName, opts.concurrently))
-            btOpt = diff.beforeGraph.findTable(op.tableName)
-            if btOpt != nil {
-                bt = btOpt as TableMeta
-                for k in range(len(bt.indexes)) {
-                    if bt.indexes[k].name == op.targetName {
-                        downStmts.push(compileIndexDdl(d, bt.tableName, bt.indexes[k], opts))
-                    }
-                }
-            }
-        } else if op.kind == DiffOpKind.AddForeignKey {
-            atOpt = diff.afterGraph.findTable(op.tableName)
-            if atOpt != nil {
-                at = atOpt as TableMeta
-                for k in range(len(at.foreignKeys)) {
-                    fk = at.foreignKeys[k]
-                    if fk.column == op.targetName {
-                        cName = "fk_" + at.tableName + "_" + fk.column
-                        upStmts.push("ALTER TABLE " + d.quoteIdent(at.tableName) + " ADD CONSTRAINT " + d.quoteIdent(cName) + " FOREIGN KEY (" + d.quoteIdent(fk.column) + ") REFERENCES " + d.quoteIdent(fk.refTable) + " (" + d.quoteIdent(fk.refColumn) + ") ON DELETE " + fk.onDelete + " ON UPDATE " + fk.onUpdate)
-                        if dialectKind == DialectKind.Mysql || dialectKind == DialectKind.MariaDb {
-                            downStmts.push("ALTER TABLE " + d.quoteIdent(at.tableName) + " DROP FOREIGN KEY " + d.quoteIdent(cName))
-                        } else {
-                            downStmts.push("ALTER TABLE " + d.quoteIdent(at.tableName) + " DROP CONSTRAINT " + d.quoteIdent(cName))
-                        }
-                    }
-                }
-            }
-        } else if op.kind == DiffOpKind.DropForeignKey {
-            cName = "fk_" + op.tableName + "_" + op.targetName
-            if dialectKind == DialectKind.Mysql || dialectKind == DialectKind.MariaDb {
-                upStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " DROP FOREIGN KEY " + d.quoteIdent(cName))
-            } else {
-                upStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " DROP CONSTRAINT " + d.quoteIdent(cName))
-            }
-            btOpt = diff.beforeGraph.findTable(op.tableName)
-            if btOpt != nil {
-                bt = btOpt as TableMeta
-                for k in range(len(bt.foreignKeys)) {
-                    fk = bt.foreignKeys[k]
-                    if fk.column == op.targetName {
-                        downStmts.push("ALTER TABLE " + d.quoteIdent(bt.tableName) + " ADD CONSTRAINT " + d.quoteIdent(cName) + " FOREIGN KEY (" + d.quoteIdent(fk.column) + ") REFERENCES " + d.quoteIdent(fk.refTable) + " (" + d.quoteIdent(fk.refColumn) + ") ON DELETE " + fk.onDelete + " ON UPDATE " + fk.onUpdate)
-                    }
-                }
-            }
-        } else if op.kind == DiffOpKind.AddCheck {
-            upStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " ADD CONSTRAINT " + d.quoteIdent(op.targetName) + " CHECK (" + op.newDetail + ")")
-            if dialectKind == DialectKind.Mysql || dialectKind == DialectKind.MariaDb {
-                downStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " DROP CHECK " + d.quoteIdent(op.targetName))
-            } else {
-                downStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " DROP CONSTRAINT " + d.quoteIdent(op.targetName))
-            }
-        } else if op.kind == DiffOpKind.DropCheck {
-            if dialectKind == DialectKind.Mysql || dialectKind == DialectKind.MariaDb {
-                upStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " DROP CHECK " + d.quoteIdent(op.targetName))
-            } else {
-                upStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " DROP CONSTRAINT " + d.quoteIdent(op.targetName))
-            }
-            downStmts.push("ALTER TABLE " + d.quoteIdent(op.tableName) + " ADD CONSTRAINT " + d.quoteIdent(op.targetName) + " CHECK (" + op.oldDetail + ")")
-        }
-    }
-
-    return DdlPlan(dialectKind, upStmts, downStmts, diff.hasDestructive(), diff.warnings())
 }

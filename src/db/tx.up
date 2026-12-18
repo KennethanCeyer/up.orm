@@ -1,0 +1,225 @@
+# up.orm: RAII Transactions, nested SavepointScope guards, and exponential-backoff retry on deadlock / serialization failures
+
+import time
+import { ExecResult, IsolationLevel, ResultSet, SqlValue } from types
+import { DbDriver } from driver
+import { Database } from db.client
+
+## RAII savepoint guard compatible with `with tx.savepointScope("sp1") as sp { ... }`.
+## Automatically rolls back to the savepoint on scope exit unless `release()` is called.
+class SavepointScope {
+    driver: DbDriver
+    name: str
+    finished: bool
+
+    ## Create and immediately start a named savepoint.
+    ##
+    ## @param driver Active transaction DbDriver.
+    ## @param name Savepoint identifier.
+    func init(driver: DbDriver, name: str) {
+        this.driver = driver
+        this.name = name
+        this.finished = false
+        this.driver.savepoint(name)
+    }
+
+    ## Release this savepoint and keep its mutations.
+    func release() {
+        if !this.finished {
+            this.finished = true
+            this.driver.releaseSavepoint(this.name)
+        }
+    }
+
+    ## Explicitly roll back to this savepoint.
+    func rollback() {
+        if !this.finished {
+            this.finished = true
+            this.driver.rollbackToSavepoint(this.name)
+        }
+    }
+
+    ## RAII cleanup invoked automatically by `with`: rolls back if neither released nor rolled back.
+    func close() {
+        if !this.finished {
+            this.finished = true
+            this.driver.rollbackToSavepoint(this.name)
+        }
+    }
+}
+
+## RAII Transaction handle compatible with `with db.tx() as tx { ...; tx.commit() }`.
+## Rolls back automatically on early return or thrown exception if `commit()` has not been invoked.
+class Transaction {
+    db: Database
+    isolation: int
+    committed: bool
+    rolledBack: bool
+
+    ## Begin a database transaction on the owning Database's primary connection.
+    ##
+    ## @param db Owning Database.
+    ## @param isolation IsolationLevel variant.
+    func init(db: Database, isolation: int = IsolationLevel.ReadCommitted) {
+        this.db = db
+        this.isolation = isolation
+        this.committed = false
+        this.rolledBack = false
+        this.db.router.primary.begin(isolation)
+        this.db.inTx = true
+    }
+
+    ## Commit this transaction permanently.
+    func commit() {
+        if this.committed || this.rolledBack { return }
+        this.db.router.primary.commit()
+        this.committed = true
+        this.db.inTx = false
+    }
+
+    ## Roll back all changes performed in this transaction.
+    func rollback() {
+        if this.committed || this.rolledBack { return }
+        this.db.router.primary.rollback()
+        this.rolledBack = true
+        this.db.inTx = false
+    }
+
+    ## RAII cleanup invoked automatically at the end of a `with` block: rolls back if uncommitted.
+    func close() {
+        if !this.committed && !this.rolledBack {
+            try {
+                this.db.router.primary.rollback()
+            } catch e {
+                _ = 0
+            }
+            this.rolledBack = true
+            this.db.inTx = false
+        }
+    }
+
+    ## Create a named nested savepoint inside this transaction.
+    ##
+    ## @param name Savepoint identifier.
+    func savepoint(name: str) {
+        this.db.router.primary.savepoint(name)
+    }
+
+    ## Release a named nested savepoint.
+    ##
+    ## @param name Savepoint identifier.
+    func releaseSavepoint(name: str) {
+        this.db.router.primary.releaseSavepoint(name)
+    }
+
+    ## Roll back to a named nested savepoint without aborting the outer transaction.
+    ##
+    ## @param name Savepoint identifier.
+    func rollbackTo(name: str) {
+        this.db.router.primary.rollbackToSavepoint(name)
+    }
+
+    ## Open a RAII savepoint guard compatible with `with tx.savepointScope("sp1") as sp { ...; sp.release() }`.
+    ##
+    ## @param name Savepoint identifier.
+    ## @return SavepointScope RAII guard.
+    func savepointScope(name: str) -> SavepointScope {
+        return SavepointScope(this.db.router.primary, name)
+    }
+
+    ## Delete a row by primary key inside this transaction.
+    ##
+    ## @param table Target table name.
+    ## @param pkVal Primary key value.
+    ## @return ExecResult.
+    func delete(table: str, pkVal: SqlValue) -> ExecResult {
+        return this.db.delete(table, pkVal)
+    }
+
+    ## Execute parameterized raw SQL query inside this transaction.
+    ##
+    ## @param sql Raw SQL query with placeholders.
+    ## @param params Ordered bound SqlValue list.
+    ## @return ResultSet.
+    func rawQuery(sql: str, params: List<SqlValue>) -> ResultSet {
+        return this.db.rawQuery(sql, params)
+    }
+
+    ## Execute parameterized raw SQL DML inside this transaction.
+    ##
+    ## @param sql Raw SQL DML/DDL statement with placeholders.
+    ## @param params Ordered bound SqlValue list.
+    ## @return ExecResult.
+    func rawExec(sql: str, params: List<SqlValue>) -> ExecResult {
+        return this.db.rawExec(sql, params)
+    }
+}
+
+## Return true when a thrown error message represents a transient retryable concurrency conflict (deadlock, SQLSTATE 40001, SQLITE_BUSY, or optimistic lock conflict).
+##
+## @param msg Lowercased or raw error message.
+## @return True when automatic retry is safe and recommended.
+func isRetryableTxError(msg: str) -> bool {
+    low = msg.toLower()
+    return low.contains("40001") || low.contains("deadlock") || low.contains("serialization") || low.contains("optimistic lock") || low.contains("database is locked") || low.contains("sqlite_busy")
+}
+
+## Execute a closure with automatic retry on transient deadlock, serialization failure (SQLSTATE 40001), or optimistic lock conflict.
+##
+## @param maxRetries Maximum number of retries after the initial attempt (default 3).
+## @param fn Work closure to execute (typically wrapping a `with db.tx() as tx { ... }` block).
+## @return Total attempt count performed (1 means succeeded on first try).
+func Database.withRetry(maxRetries: int, fn: () -> nil) -> int {
+    return this.withRetryBackoff(maxRetries, 0, fn)
+}
+
+## Execute a closure with automatic exponential-backoff retry on transient deadlock, serialization failure (40001), or optimistic lock conflict.
+##
+## @param maxRetries Maximum number of retries after the initial attempt.
+## @param baseDelayMs Base backoff delay in milliseconds (doubled each attempt, capped at 500ms; 0 skips sleeping).
+## @param fn Work closure to execute.
+## @return Total attempt count performed.
+func Database.withRetryBackoff(maxRetries: int, baseDelayMs: int, fn: () -> nil) -> int {
+    limit = maxRetries
+    if limit < 0 { limit = 0 }
+    delay = baseDelayMs
+    if delay < 0 { delay = 0 }
+    attempt = 0
+    while true {
+        attempt += 1
+        try {
+            fn()
+            return attempt
+        } catch e {
+            if !isRetryableTxError(e.message()) || attempt > limit {
+                throw e
+            }
+            if delay > 0 {
+                time.sleepMs(delay)
+                delay = delay * 2
+                if delay > 500 { delay = 500 }
+            }
+        }
+    }
+    return attempt
+}
+
+## Start a RAII Transaction compatible with `with db.tx() as tx { ...; tx.commit() }`.
+## Automatically rolls back if the scope exits without calling `tx.commit()`.
+##
+## @param isolation IsolationLevel (default ReadCommitted).
+## @return Active RAII Transaction handle.
+func Database.tx(isolation: int = IsolationLevel.ReadCommitted) -> Transaction {
+    return Transaction(this, isolation)
+}
+
+## Execute a closure inside a transaction: auto-commits on normal return, auto-rolls back on throw.
+##
+## @param fn Transaction body closure receiving the Transaction handle.
+## @param isolation IsolationLevel (default ReadCommitted).
+func Database.transaction(fn: (Transaction) -> nil, isolation: int = IsolationLevel.ReadCommitted) {
+    with this.tx(isolation) as t {
+        fn(t)
+        t.commit()
+    }
+}

@@ -61,7 +61,7 @@ export func getRouteMeta(route) {
         }
     }
     if p === "/reference" || p.startsWith("/reference/") {
-        const slug = p === "/reference" ? "database" : p.slice(11)
+        const slug = p === "/reference" ? "db-client" : p.slice(11)
         const m = findReferenceModule(slug)
         return {
             title: m.title + " | API Reference | up.orm",
@@ -109,7 +109,7 @@ export func App({ initialPath }) {
                 { id: "pg-home", title: "Home", excerpt: "Overview, live TermrecPlayer demo, and GCP benchmark highlights.", keywords: "up.orm home install quickstart", path: "/", icon: "ri-home-4-line" },
                 { id: "pg-examples", title: "Runnable Examples", excerpt: "7 verified up.orm programs with real outputs.", keywords: "examples quickstart upquery migrations testing dialects", path: "/examples", icon: "ri-gallery-line" },
                 { id: "pg-play", title: "SQL Playground", excerpt: "Interactive 9-dialect SQL compiler, Schema Diff DDL, and ERD explorer.", keywords: "playground dialect postgres mysql sqlite mssql oracle", path: "/playground", icon: "ri-sliders-line" },
-                { id: "pg-ref", title: "API Reference", excerpt: "Browse all " + String(REFERENCE_STATS.totalSymbols) + " documented symbols across " + String(REFERENCE_STATS.moduleCount) + " modules.", keywords: "api reference classes functions methods", path: "/reference/database", icon: "ri-code-s-slash-line" },
+                { id: "pg-ref", title: "API Reference", excerpt: "Browse all " + String(REFERENCE_STATS.totalSymbols) + " documented symbols across " + String(REFERENCE_STATS.moduleCount) + " modules.", keywords: "api reference classes functions methods", path: "/reference/db-client", icon: "ri-code-s-slash-line" },
                 { id: "pg-bench", title: "Benchmarks", excerpt: "Isolated GCP n2-standard-8 benchmarks vs Diesel, GORM, Drizzle, and SQLAlchemy 2.0.", keywords: "benchmarks diesel gorm drizzle sqlalchemy rss sqlite", path: "/benchmarks", icon: "ri-bar-chart-horizontal-line" }
             ].concat(guidePages).concat(refPages),
             chapters: ORM_DOC_CHAPTERS,
@@ -191,7 +191,7 @@ export func App({ initialPath }) {
     } else if route === "/benchmarks" {
         page = <BenchmarksPage />
     } else if route === "/reference" || route.startsWith("/reference/") {
-        const slug = route === "/reference" ? "database" : route.slice(11)
+        const slug = route === "/reference" ? "db-client" : route.slice(11)
         page = <ReferencePage slug={slug} navigate={navigate} />
     }
 
@@ -204,7 +204,7 @@ export func App({ initialPath }) {
                 { label: "Guides", href: "/guides", matchPrefix: true },
                 { label: "Examples", href: "/examples" },
                 { label: "Playground", href: "/playground" },
-                { label: "Reference", href: "/reference/database", matchPrefix: true },
+                { label: "Reference", href: "/reference/db-client", matchPrefix: true },
                 { label: "Benchmarks", href: "/benchmarks" },
                 { label: "up", href: "https://uplang.dev", external: true }
             ]}
@@ -215,7 +215,7 @@ export func App({ initialPath }) {
                 { slug: "guides-link", title: "Cookbook Guides", subtitle: "7 step-by-step production recipes", href: "/guides" },
                 { slug: "ex-link", title: "Runnable Examples", subtitle: "7 verified up.orm programs", href: "/examples" },
                 { slug: "play-link", title: "SQL Playground", subtitle: "9-dialect live compiler & ERD", href: "/playground" },
-                { slug: "ref-link", title: "API Reference", subtitle: String(REFERENCE_STATS.totalSymbols) + " documented symbols (100%)", href: "/reference/database" },
+                { slug: "ref-link", title: "API Reference", subtitle: String(REFERENCE_STATS.totalSymbols) + " documented symbols (100%)", href: "/reference/db-client" },
                 { slug: "bench-link", title: "Benchmarks", subtitle: "GCP n2-standard-8 vs peer ORMs", href: "/benchmarks" }
             ]}
             route={route}
@@ -235,7 +235,7 @@ export func App({ initialPath }) {
                 { label: "Guides", href: "/guides" },
                 { label: "Examples", href: "/examples" },
                 { label: "Playground", href: "/playground" },
-                { label: "Reference", href: "/reference/database" },
+                { label: "Reference", href: "/reference/db-client" },
                 { label: "Benchmarks", href: "/benchmarks" },
                 { label: "Sponsor", href: "https://github.com/sponsors/KennethanCeyer", external: true },
                 { label: "GitHub", href: "https://github.com/KennethanCeyer/up.orm", external: true }

@@ -1,0 +1,638 @@
+# up.orm: Declarative table, column, index, foreign key, check, and relation schema metadata
+
+import { SqlType } from types
+
+## Convert a camelCase or PascalCase identifier into snake_case for SQL naming conventions.
+##
+## @param name Source identifier (for example "createdAt" or "UserProfile").
+## @return Normalized snake_case identifier (for example "created_at" or "user_profile").
+func camelToSnake(name: str) -> str {
+    n = len(name)
+    if n == 0 { return "" }
+    sb = StrBuf()
+    for i in range(n) {
+        b = name.byteAt(i)
+        if b >= 65 && b <= 90 {
+            if i > 0 {
+                prev = name.byteAt(i - 1)
+                if prev != 95 && !(prev >= 65 && prev <= 90) {
+                    sb.append("_")
+                }
+            }
+            sb.append(chr(b + 32))
+        } else {
+            sb.append(chr(b))
+        }
+    }
+    return sb.str()
+}
+
+## Map an `up` language field type string into a canonical SqlType variant.
+##
+## @param upType Field type string reported by reflect (for example "int", "str?", "Bytes").
+## @return SqlType enum value.
+func upTypeToSqlType(upType: str) -> int {
+    t = upType
+    if len(t) > 1 && t.endsWith("?") {
+        t = t.readN(0, len(t) - 1).toStr()
+    }
+    match t {
+        "bool" => return SqlType.Bool
+        "int", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64" => return SqlType.Int64
+        "float", "float32", "float64" => return SqlType.Float64
+        "Bytes" => return SqlType.Bytes
+        "Json" => return SqlType.Json
+        "str" => return SqlType.Str
+        _ => return SqlType.Str
+    }
+}
+
+## Return true if an `up` type string is optional (ends with "?").
+##
+## @param upType Field type string.
+## @return True when optional.
+func upTypeIsOptional(upType: str) -> bool {
+    return len(upType) > 1 && upType.endsWith("?")
+}
+
+## Foreign key constraint metadata attached to a column or table (supports single and composite foreign keys).
+class ForeignKeyMeta {
+    column: str
+    refTable: str
+    refColumn: str
+    columns: List<str>
+    refColumns: List<str>
+    onDelete: str
+    onUpdate: str
+
+    ## Create a ForeignKeyMeta descriptor.
+    ##
+    ## @param column Local column name (first column for composite foreign keys).
+    ## @param refTable Referenced parent table name.
+    ## @param refColumn Referenced parent column name (first column for composite foreign keys).
+    ## @param onDelete Referential action on delete (for example "CASCADE", "SET NULL", "RESTRICT", "NO ACTION").
+    ## @param onUpdate Referential action on update (for example "RESTRICT", "CASCADE").
+    ## @param columns Optional explicit list of local columns for composite foreign keys.
+    ## @param refColumns Optional explicit list of referenced columns for composite foreign keys.
+    func init(
+        column: str,
+        refTable: str,
+        refColumn: str,
+        onDelete: str = "RESTRICT",
+        onUpdate: str = "RESTRICT",
+        columns: List<str> = List<str>(),
+        refColumns: List<str> = List<str>()
+    ) {
+        this.column = column
+        this.refTable = refTable
+        this.refColumn = refColumn
+        if len(columns) > 0 {
+            this.columns = columns
+        } else if len(column) > 0 {
+            this.columns = [column]
+        } else {
+            this.columns = List<str>()
+        }
+        if len(refColumns) > 0 {
+            this.refColumns = refColumns
+        } else if len(refColumn) > 0 {
+            this.refColumns = [refColumn]
+        } else {
+            this.refColumns = List<str>()
+        }
+        this.onDelete = onDelete
+        this.onUpdate = onUpdate
+    }
+
+    ## Return true when this foreign key spans more than one column.
+    ##
+    ## @return True for composite foreign keys.
+    func isComposite() -> bool {
+        return len(this.columns) > 1
+    }
+}
+
+## Index definition attached to a table schema (supports standard, unique, partial, and expression indexes).
+class IndexMeta {
+    name: str
+    columns: List<str>
+    unique: bool
+    whereClause: str
+    isExpression: bool
+
+    ## Create an IndexMeta descriptor.
+    ##
+    ## @param name Index name.
+    ## @param columns Ordered list of indexed column names or SQL expressions (when `isExpression == true`).
+    ## @param unique True for a UNIQUE index.
+    ## @param whereClause Optional partial index predicate.
+    ## @param isExpression True when entries in `columns` are raw SQL expressions (for example `LOWER("email")`).
+    func init(
+        name: str,
+        columns: List<str>,
+        unique: bool = false,
+        whereClause: str = "",
+        isExpression: bool = false
+    ) {
+        this.name = name
+        this.columns = columns
+        this.unique = unique
+        this.whereClause = whereClause
+        this.isExpression = isExpression
+    }
+}
+
+## Construct an expression index definition (for example `LOWER("email")` or `COALESCE("nick", "name")`).
+##
+## @param name Index name.
+## @param expressions Ordered SQL index expressions.
+## @param unique True for a UNIQUE expression index.
+## @param whereClause Optional partial-index WHERE predicate.
+## @return IndexMeta with `isExpression = true`.
+func exprIndex(name: str, expressions: List<str>, unique: bool = false, whereClause: str = "") -> IndexMeta {
+    return IndexMeta(name, expressions, unique, whereClause, true)
+}
+
+## Relation kind constants for declarative associations.
+enum RelationKind {
+    HasMany,
+    BelongsTo,
+    HasOne,
+    ManyToMany
+}
+
+## Parse a string relation kind ("hasMany", "belongsTo", "hasOne", "manyToMany") to RelationKind.
+##
+## @param kindStr Relation kind name.
+## @return RelationKind enum value or -1 if invalid.
+func parseRelationKind(kindStr: str) -> int {
+    low = kindStr.toLower()
+    if low == "hasmany" || low == "has_many" { return RelationKind.HasMany }
+    if low == "belongsto" || low == "belongs_to" { return RelationKind.BelongsTo }
+    if low == "hasone" || low == "has_one" { return RelationKind.HasOne }
+    if low == "manytomany" || low == "many_to_many" { return RelationKind.ManyToMany }
+    return -1
+}
+
+## Declarative association metadata between two tables/models.
+class RelationMeta {
+    name: str
+    kind: int
+    targetModel: str
+    targetTable: str
+    localKey: str
+    foreignKey: str
+    throughTable: str
+    throughLocalKey: str
+    throughForeignKey: str
+
+    ## Create a RelationMeta descriptor.
+    ##
+    ## @param name Logical relation name (field or association alias).
+    ## @param kind RelationKind enum value.
+    ## @param targetModel Target model class name.
+    ## @param targetTable Target SQL table name.
+    ## @param localKey Local key column name (usually "id").
+    ## @param foreignKey Foreign key column name on child or owner table.
+    ## @param throughTable Optional join table for manyToMany relations.
+    ## @param throughLocalKey Optional join table column referencing localKey.
+    ## @param throughForeignKey Optional join table column referencing target table key.
+    func init(
+        name: str,
+        kind: int,
+        targetModel: str,
+        targetTable: str,
+        localKey: str,
+        foreignKey: str,
+        throughTable: str = "",
+        throughLocalKey: str = "",
+        throughForeignKey: str = ""
+    ) {
+        this.name = name
+        this.kind = kind
+        this.targetModel = targetModel
+        this.targetTable = targetTable
+        this.localKey = localKey
+        this.foreignKey = foreignKey
+        this.throughTable = throughTable
+        this.throughLocalKey = throughLocalKey
+        this.throughForeignKey = throughForeignKey
+    }
+}
+
+## Table-level or column-level CHECK constraint metadata.
+class CheckMeta {
+    name: str
+    expr: str
+
+    ## Create a CheckMeta descriptor.
+    ##
+    ## @param name Constraint name.
+    ## @param expr SQL boolean expression enforced by the database.
+    func init(name: str, expr: str) {
+        this.name = name
+        this.expr = expr
+    }
+}
+
+## Full column schema metadata derived from model annotations or explicit builder calls.
+class ColumnMeta {
+    fieldName: str
+    columnName: str
+    upType: str
+    sqlType: int
+    rawSqlType: str
+    nullable: bool
+    isPrimaryKey: bool
+    autoIncrement: bool
+    isUnique: bool
+    defaultExpr: str
+    checkExpr: str
+    isCreatedAt: bool
+    isUpdatedAt: bool
+    isSoftDelete: bool
+    isVersion: bool
+    isEncrypted: bool
+    isJson: bool
+    foreignKey: ForeignKeyMeta?
+
+    ## Construct a ColumnMeta with sensible defaults.
+    ##
+    ## @param fieldName Source model field name in camelCase.
+    ## @param columnName Target SQL column name.
+    ## @param sqlType Canonical SqlType variant.
+    ## @param nullable Whether SQL NULL is allowed.
+    func init(fieldName: str, columnName: str, sqlType: int, nullable: bool = false) {
+        this.fieldName = fieldName
+        this.columnName = columnName
+        this.upType = ""
+        this.sqlType = sqlType
+        this.rawSqlType = ""
+        this.nullable = nullable
+        this.isPrimaryKey = false
+        this.autoIncrement = false
+        this.isUnique = false
+        this.defaultExpr = ""
+        this.checkExpr = ""
+        this.isCreatedAt = false
+        this.isUpdatedAt = false
+        this.isSoftDelete = false
+        this.isVersion = false
+        this.isEncrypted = false
+        this.isJson = false
+        this.foreignKey = nil
+    }
+
+    ## Mark this column as a primary key and return self for chaining.
+    ##
+    ## @param auto True to enable auto-increment / identity / serial generation.
+    ## @return Self ColumnMeta.
+    func primaryKey(auto: bool = true) -> ColumnMeta {
+        this.isPrimaryKey = true
+        this.autoIncrement = auto
+        this.nullable = false
+        return this
+    }
+
+    ## Mark this column as UNIQUE and return self for chaining.
+    ##
+    ## @return Self ColumnMeta.
+    func unique() -> ColumnMeta {
+        this.isUnique = true
+        return this
+    }
+
+    ## Override the raw DDL column type (for example "VARCHAR(120)") and return self.
+    ##
+    ## @param sqlTypeText Explicit DDL type clause.
+    ## @return Self ColumnMeta.
+    func withRawType(sqlTypeText: str) -> ColumnMeta {
+        this.rawSqlType = sqlTypeText
+        return this
+    }
+
+    ## Attach a SQL default expression to this column and return self.
+    ##
+    ## @param expr SQL DEFAULT expression.
+    ## @return Self ColumnMeta.
+    func withDefault(expr: str) -> ColumnMeta {
+        this.defaultExpr = expr
+        return this
+    }
+
+    ## Attach a column CHECK constraint and return self.
+    ##
+    ## @param expr SQL CHECK predicate.
+    ## @return Self ColumnMeta.
+    func withCheck(expr: str) -> ColumnMeta {
+        this.checkExpr = expr
+        return this
+    }
+
+    ## Attach a foreign key reference to this column and return self.
+    ##
+    ## @param refTable Referenced parent table name.
+    ## @param refColumn Referenced parent column name.
+    ## @param onDelete Delete action ("CASCADE", "SET NULL", "RESTRICT").
+    ## @param onUpdate Update action ("RESTRICT", "CASCADE").
+    ## @return Self ColumnMeta.
+    func references(refTable: str, refColumn: str, onDelete: str = "RESTRICT", onUpdate: str = "RESTRICT") -> ColumnMeta {
+        this.foreignKey = ForeignKeyMeta(this.columnName, refTable, refColumn, onDelete, onUpdate)
+        return this
+    }
+
+    ## Mark this column as an automatic creation timestamp (@createdAt).
+    ##
+    ## @return Self ColumnMeta.
+    func createdAt() -> ColumnMeta {
+        this.isCreatedAt = true
+        return this
+    }
+
+    ## Mark this column as an automatic update timestamp (@updatedAt).
+    ##
+    ## @return Self ColumnMeta.
+    func updatedAt() -> ColumnMeta {
+        this.isUpdatedAt = true
+        return this
+    }
+
+    ## Mark this column as a soft-delete tombstone timestamp (@softDelete / @deletedAt).
+    ##
+    ## @return Self ColumnMeta.
+    func softDelete() -> ColumnMeta {
+        this.isSoftDelete = true
+        this.nullable = true
+        return this
+    }
+
+    ## Mark this column as an optimistic-locking version counter (@version).
+    ##
+    ## @return Self ColumnMeta.
+    func versioned() -> ColumnMeta {
+        this.isVersion = true
+        return this
+    }
+
+    ## Mark this column for transparent AEAD field encryption (@encrypted).
+    ##
+    ## @return Self ColumnMeta.
+    func encrypted() -> ColumnMeta {
+        this.isEncrypted = true
+        return this
+    }
+
+    ## Mark this column as structured JSON storage (@json).
+    ##
+    ## @return Self ColumnMeta.
+    func asJson() -> ColumnMeta {
+        this.isJson = true
+        this.sqlType = SqlType.Json
+        return this
+    }
+}
+
+## Complete declarative table schema metadata for a model (supports schema namespaces, composite PK/FK/UNIQUE, and expression indexes).
+class TableMeta {
+    modelName: str
+    tableName: str
+    schemaName: str
+    columns: List<ColumnMeta>
+    primaryKeys: List<str>
+    uniqueConstraints: List<List<str>>
+    indexes: List<IndexMeta>
+    foreignKeys: List<ForeignKeyMeta>
+    relations: List<RelationMeta>
+    checks: List<CheckMeta>
+
+    ## Create an empty TableMeta for a model/table pair.
+    ##
+    ## @param modelName Source `up` class name (or table alias).
+    ## @param tableName Physical SQL table name.
+    ## @param schemaName Optional SQL schema namespace (for example "public", "analytics", or "dbo").
+    func init(modelName: str, tableName: str, schemaName: str = "") {
+        this.modelName = modelName
+        this.tableName = tableName
+        this.schemaName = schemaName
+        this.columns = List<ColumnMeta>()
+        this.primaryKeys = List<str>()
+        this.uniqueConstraints = List<List<str>>()
+        this.indexes = List<IndexMeta>()
+        this.foreignKeys = List<ForeignKeyMeta>()
+        this.relations = List<RelationMeta>()
+        this.checks = List<CheckMeta>()
+    }
+
+    ## Assign a SQL schema namespace (for example "public" or "analytics") and return self.
+    ##
+    ## @param schemaName Schema namespace name.
+    ## @return Self TableMeta.
+    func inSchema(schemaName: str) -> TableMeta {
+        this.schemaName = schemaName
+        return this
+    }
+
+    ## Return the schema-qualified table name (`schema.table` when schemaName is set, otherwise `table`).
+    ##
+    ## @return Qualified table name string.
+    func qualifiedTableName() -> str {
+        if len(this.schemaName) > 0 {
+            return this.schemaName + "." + this.tableName
+        }
+        return this.tableName
+    }
+
+    ## Declare a composite primary key across two or more columns and return self.
+    ##
+    ## @param cols Ordered physical column names forming the composite primary key.
+    ## @return Self TableMeta.
+    func compositePrimaryKey(cols: List<str>) -> TableMeta {
+        this.primaryKeys = List<str>()
+        for i in range(len(cols)) {
+            cn = cols[i]
+            this.primaryKeys.push(cn)
+            cOpt = this.findColumn(cn)
+            if cOpt != nil {
+                c = cOpt as ColumnMeta
+                c.isPrimaryKey = true
+                c.autoIncrement = false
+                c.nullable = false
+            }
+        }
+        return this
+    }
+
+    ## Return true when this table declares a multi-column composite primary key.
+    ##
+    ## @return True when more than one column forms the primary key.
+    func hasCompositePrimaryKey() -> bool {
+        if len(this.primaryKeys) > 1 { return true }
+        cnt = 0
+        for i in range(len(this.columns)) {
+            if this.columns[i].isPrimaryKey { cnt += 1 }
+        }
+        return cnt > 1
+    }
+
+    ## Return all primary key column names in declaration order (single or composite).
+    ##
+    ## @return List of primary key column names.
+    func primaryKeyNames() -> List<str> {
+        if len(this.primaryKeys) > 0 { return this.primaryKeys }
+        out = List<str>()
+        for i in range(len(this.columns)) {
+            if this.columns[i].isPrimaryKey {
+                out.push(this.columns[i].columnName)
+            }
+        }
+        return out
+    }
+
+    ## Add a table-level composite UNIQUE constraint across one or more columns and return self.
+    ##
+    ## @param cols Ordered physical column names forming the UNIQUE constraint.
+    ## @return Self TableMeta.
+    func addUnique(cols: List<str>) -> TableMeta {
+        this.uniqueConstraints.push(cols)
+        return this
+    }
+
+    ## Add a composite foreign key referencing multiple columns on a parent table and return self.
+    ##
+    ## @param cols Local column names.
+    ## @param refTable Referenced parent table name.
+    ## @param refCols Referenced parent column names.
+    ## @param onDelete Delete action ("CASCADE", "SET NULL", "RESTRICT", "NO ACTION").
+    ## @param onUpdate Update action ("RESTRICT", "CASCADE").
+    ## @return Self TableMeta.
+    func addCompositeForeignKey(
+        cols: List<str>,
+        refTable: str,
+        refCols: List<str>,
+        onDelete: str = "RESTRICT",
+        onUpdate: str = "RESTRICT"
+    ) -> TableMeta {
+        firstCol = ""
+        firstRef = ""
+        if len(cols) > 0 { firstCol = cols[0] }
+        if len(refCols) > 0 { firstRef = refCols[0] }
+        this.foreignKeys.push(ForeignKeyMeta(firstCol, refTable, firstRef, onDelete, onUpdate, cols, refCols))
+        return this
+    }
+
+    ## Add a ColumnMeta definition to this table and return self for chaining.
+    ##
+    ## @param col ColumnMeta to append.
+    ## @return Self TableMeta.
+    func addColumn(col: ColumnMeta) -> TableMeta {
+        this.columns.push(col)
+        fk = col.foreignKey
+        if fk != nil {
+            this.foreignKeys.push(fk as ForeignKeyMeta)
+        }
+        return this
+    }
+
+    ## Add an IndexMeta definition to this table and return self for chaining.
+    ##
+    ## @param idx IndexMeta to append.
+    ## @return Self TableMeta.
+    func addIndex(idx: IndexMeta) -> TableMeta {
+        this.indexes.push(idx)
+        return this
+    }
+
+    ## Add a RelationMeta definition to this table and return self for chaining.
+    ##
+    ## @param rel RelationMeta to append.
+    ## @return Self TableMeta.
+    func addRelation(rel: RelationMeta) -> TableMeta {
+        this.relations.push(rel)
+        return this
+    }
+
+    ## Add a table-level CHECK constraint and return self for chaining.
+    ##
+    ## @param name Constraint name.
+    ## @param expr SQL boolean expression.
+    ## @return Self TableMeta.
+    func addCheck(name: str, expr: str) -> TableMeta {
+        this.checks.push(CheckMeta(name, expr))
+        return this
+    }
+
+    ## Look up a column by SQL column name or model field name.
+    ##
+    ## @param name Column or field name.
+    ## @return Matching ColumnMeta or nil.
+    func findColumn(name: str) -> ColumnMeta? {
+        n = len(this.columns)
+        for i in range(n) {
+            c = this.columns[i]
+            if c.columnName == name || c.fieldName == name {
+                return c
+            }
+        }
+        return nil
+    }
+
+    ## Return the primary key column metadata, or nil if none is declared.
+    ##
+    ## @return Primary key ColumnMeta or nil.
+    func primaryKeyColumn() -> ColumnMeta? {
+        for i in range(len(this.columns)) {
+            if this.columns[i].isPrimaryKey {
+                return this.columns[i]
+            }
+        }
+        return nil
+    }
+
+    ## Return the optimistic-locking version column if present.
+    ##
+    ## @return Version ColumnMeta or nil.
+    func versionColumn() -> ColumnMeta? {
+        for i in range(len(this.columns)) {
+            if this.columns[i].isVersion {
+                return this.columns[i]
+            }
+        }
+        return nil
+    }
+
+    ## Return the soft-delete column if present.
+    ##
+    ## @return Soft-delete ColumnMeta or nil.
+    func softDeleteColumn() -> ColumnMeta? {
+        for i in range(len(this.columns)) {
+            if this.columns[i].isSoftDelete {
+                return this.columns[i]
+            }
+        }
+        return nil
+    }
+
+    ## Find a declared relation by name.
+    ##
+    ## @param name Relation name.
+    ## @return RelationMeta or nil.
+    func findRelation(name: str) -> RelationMeta? {
+        for i in range(len(this.relations)) {
+            if this.relations[i].name == name {
+                return this.relations[i]
+            }
+        }
+        return nil
+    }
+
+    ## Return all physical SQL column names in declaration order.
+    ##
+    ## @return List of SQL column names.
+    func columnNames() -> List<str> {
+        out = List<str>()
+        for i in range(len(this.columns)) {
+            out.push(this.columns[i].columnName)
+        }
+        return out
+    }
+}

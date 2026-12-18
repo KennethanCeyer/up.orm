@@ -1,0 +1,648 @@
+# Strict tests for Keyset/Cursor Pagination, CursorStream, Batch Update, Mutation Builders, CTE/Derived/JSONB, Auto diffSchema, SQLite FTS5, Postgres Prepared Cache/COPY/LISTEN, and DuckDB/MSSQL/MySQL Type Codecs
+
+import bytes
+import net
+import tcp
+import {
+    DialectKind,
+    Row,
+    SqlType,
+    SqlValue,
+    sqlBool,
+    sqlBytes,
+    sqlDate,
+    sqlDecimal,
+    sqlFloat,
+    sqlInt,
+    sqlJson,
+    sqlNull,
+    sqlStr,
+    sqlTime,
+    sqlTimestamp,
+    sqlUuid
+} from mod
+import { ColumnMeta, IndexMeta, TableMeta } from mod
+import {
+    col,
+    deleteFrom,
+    fnJsonArrow,
+    fnJsonArrowText,
+    fnJsonContains,
+    fnSum,
+    insertInto,
+    queryFrom,
+    queryFromSubquery,
+    updateTable,
+    upsertInto
+} from mod
+import {
+    DdlOptions,
+    Migrator,
+    diffSchema,
+    dbMemory,
+    dbSqlite
+} from mod
+import { SqliteDriver } from drivers.sqlite
+import drivers.sqlite_fts
+import {
+    PostgresDriver
+} from drivers.postgres
+import {
+    pgEncodeBindExecute,
+    pgEncodeCloseStmt,
+    pgListToBytes,
+    pgPushBe16,
+    pgPushBe32,
+    pgPushCStr,
+    pgPushStr,
+    pgWrapMsg
+} from drivers.pg_wire
+import {
+    duckdbBindSql,
+    duckdbDecodeValue,
+    duckdbFormatLiteral
+} from drivers.duckdb
+import {
+    mssqlBindSql,
+    mssqlDecodeValue,
+    mssqlFormatLiteral
+} from drivers.mssql
+import {
+    mysqlBindTextParams,
+    mysqlDecodeTypedValue,
+    mysqlQuoteValue
+} from drivers.mysql
+
+test "keyset cursor pagination (forward & backward) + CursorStream: 0 duplicates, 0 gaps across 105 rows" {
+    with dbSqlite(":memory:") as db {
+        items = TableMeta("Item", "items")
+            .addColumn(ColumnMeta("id", "id", SqlType.Int64).primaryKey(false))
+            .addColumn(ColumnMeta("sku", "sku", SqlType.Str))
+            .addColumn(ColumnMeta("price", "price", SqlType.Int64))
+        db.registerTable(items)
+        db.syncSchema()
+
+        rows = List<List<SqlValue>>()
+        for i in range(1, 106) {
+            rows.push([sqlInt(i), sqlStr("SKU-" + str(i)), sqlInt(i * 10)])
+        }
+        assertEq(db.insertBatch("items", ["id", "sku", "price"], rows, 50), 105)
+
+        # Forward ascending traversal (page size 10 => 11 pages, 0 dupes, 0 gaps)
+        seenIds = List<int>()
+        cursor: SqlValue? = nil
+        pageCount = 0
+        while true {
+            pg = db.query("items").cursorPage("id", 10, cursor, false)
+            pageCount += 1
+            for i in range(pg.count()) {
+                seenIds.push(pg.rows.rows[i].getInt("id"))
+            }
+            if pageCount == 1 {
+                assertTrue(!pg.hasPrev)
+                assertTrue(pg.hasMore)
+            } else {
+                assertTrue(pg.hasPrev)
+            }
+            if !pg.hasMore { break }
+            cursor = pg.nextCursor
+        }
+        assertEq(pageCount, 11)
+        assertEq(len(seenIds), 105)
+        for i in range(105) { assertEq(seenIds[i], i + 1) }
+
+        # Backward traversal from page 4 (id 31..40) back to page 3 (id 21..30)
+        p4 = db.query("items").cursorPage("id", 10, sqlInt(30), false)
+        assertEq(p4.count(), 10)
+        assertEq(p4.rows.rows[0].getInt("id"), 31)
+        assertEq(p4.rows.rows[9].getInt("id"), 40)
+        p3Back = db.query("items").cursorPageBefore("id", 10, p4.prevCursor, false)
+        assertEq(p3Back.count(), 10)
+        assertTrue(p3Back.hasPrev)
+        assertTrue(p3Back.hasMore)
+        for i in range(10) { assertEq(p3Back.rows.rows[i].getInt("id"), 21 + i) }
+
+        # Descending forward cursor traversal (105 down to 1, 0 dupes, 0 gaps)
+        descIds = List<int>()
+        dCur: SqlValue? = nil
+        while true {
+            pg = db.query("items").cursorPage("id", 25, dCur, true)
+            for i in range(pg.count()) { descIds.push(pg.rows.rows[i].getInt("id")) }
+            if !pg.hasMore { break }
+            dCur = pg.nextCursor
+        }
+        assertEq(len(descIds), 105)
+        for i in range(105) { assertEq(descIds[i], 105 - i) }
+
+        # Bounded-memory CursorStream (batchSize = 17 => 7 batches totaling 105)
+        stream = db.query("items").streamCursor("id", 17, false)
+        streamIds = List<int>()
+        batches = 0
+        while !stream.isDone() {
+            b = stream.nextBatch()
+            if !b.isEmpty() {
+                batches += 1
+                for i in range(b.rowCount()) { streamIds.push(b.rows[i].getInt("id")) }
+            }
+        }
+        assertEq(batches, 7)
+        assertEq(stream.totalRead(), 105)
+        assertEq(len(streamIds), 105)
+        for i in range(105) { assertEq(streamIds[i], i + 1) }
+    }
+}
+
+test "batchUpdate + fluent InsertBuilder / UpsertBuilder / UpdateBuilder / DeleteBuilder on live SQLite" {
+    with dbSqlite(":memory:") as db {
+        prods = TableMeta("Product", "products")
+            .addColumn(ColumnMeta("id", "id", SqlType.Int64).primaryKey(false))
+            .addColumn(ColumnMeta("name", "name", SqlType.Str))
+            .addColumn(ColumnMeta("stock", "stock", SqlType.Int64))
+        db.registerTable(prods)
+        db.syncSchema()
+
+        # InsertBuilder multi-row + row(map) + returning
+        ib = insertInto("products").cols(["id", "name", "stock"])
+        for i in range(1, 26) {
+            _ = ib.values([sqlInt(i), sqlStr("P" + str(i)), sqlInt(10)])
+        }
+        erIns = db.execInsertBuilder(ib)
+        assertEq(erIns.affectedRows, 25)
+        assertEq(db.query("products").count(), 25)
+
+        rMap = Map<str, SqlValue>()
+        rMap["id"] = sqlInt(26)
+        rMap["name"] = sqlStr("P26")
+        rMap["stock"] = sqlInt(7)
+        erInsRet = db.execInsertBuilder(insertInto("products").row(rMap).returning(["id", "name"]))
+        assertEq(erInsRet.returning.rowCount(), 1)
+        assertEq(erInsRet.returning.rows[0].getStr("name"), "P26")
+
+        # Atomic batchUpdate across all 25 rows (outside tx and inside tx + empty + mismatch guard)
+        pks = List<SqlValue>()
+        patches = List<Map<str, SqlValue>>()
+        for i in range(1, 26) {
+            pks.push(sqlInt(i))
+            pm = Map<str, SqlValue>()
+            pm["stock"] = sqlInt(i * 5)
+            patches.push(pm)
+        }
+        updatedCnt = db.batchUpdate("products", pks, patches)
+        assertEq(updatedCnt, 25)
+        assertEq(db.batchUpdate("products", List<SqlValue>(), List<Map<str, SqlValue>>()), 0)
+        batchMismatch = false
+        try { _ = db.batchUpdate("products", [sqlInt(1)], List<Map<str, SqlValue>>()) } catch e { batchMismatch = true }
+        assertTrue(batchMismatch)
+        with db.tx() as tx {
+            p26 = Map<str, SqlValue>()
+            p26["stock"] = sqlInt(77)
+            assertEq(tx.db.batchUpdate("products", [sqlInt(26)], [p26]), 1)
+            txUp = Map<str, SqlValue>()
+            txUp["id"] = sqlInt(26)
+            txUp["name"] = sqlStr("P26-TxUp")
+            txUp["stock"] = sqlInt(88)
+            _ = tx.upsert("products", txUp, ["id"], ["name", "stock"])
+            tx.commit()
+        }
+        assertEq((db.findById("products", 10) as Row).getInt("stock"), 50)
+        assertEq((db.findById("products", 25) as Row).getInt("stock"), 125)
+        assertEq((db.findById("products", 26) as Row).getInt("stock"), 88)
+
+        # UpsertBuilder with valuesMap + returning
+        uMap = Map<str, SqlValue>()
+        uMap["id"] = sqlInt(10)
+        uMap["name"] = sqlStr("P10-Upserted")
+        uMap["stock"] = sqlInt(999)
+        ub = upsertInto("products")
+            .valuesMap(uMap)
+            .onConflict(["id"])
+            .doUpdate(["name", "stock"])
+            .returning(["id", "name"])
+        erUpRet = db.execUpsertBuilder(ub)
+        assertEq(erUpRet.returning.rowCount(), 1)
+        r10 = db.findById("products", 10) as Row
+        assertEq(r10.getStr("name"), "P10-Upserted")
+        assertEq(r10.getInt("stock"), 999)
+
+        # UpdateBuilder (setMap + returning) & DeleteBuilder (returning)
+        uPatch = Map<str, SqlValue>()
+        uPatch["stock"] = sqlInt(0)
+        upB = updateTable("products").setMap(uPatch).filter(col("id").ltInt(4)).returning(["id"])
+        assertEq(db.execUpdateBuilder(upB).returning.rowCount(), 3)
+        assertEq((db.findById("products", 2) as Row).getInt("stock"), 0)
+
+        delB = deleteFrom("products").filter(col("id").gtInt(20)).returning(["id"])
+        assertEq(db.execDeleteBuilder(delB).returning.rowCount(), 6)
+        assertEq(db.query("products").count(), 20)
+    }
+}
+
+test "derived tables (fromSubquery) & JSON/JSONB (->, ->>, @>) parity across SQLite and MemoryDriver" {
+    for mode in range(2) {
+        db = dbSqlite(":memory:")
+        if mode == 1 { db = dbMemory() }
+        events = TableMeta("Event", "events")
+            .addColumn(ColumnMeta("id", "id", SqlType.Int64).primaryKey(false))
+            .addColumn(ColumnMeta("region", "region", SqlType.Str))
+            .addColumn(ColumnMeta("amount", "amount", SqlType.Int64))
+            .addColumn(ColumnMeta("payload", "payload", SqlType.Json).asJson())
+        db.registerTable(events)
+        db.syncSchema()
+
+        seeds = [
+            [sqlInt(1), sqlStr("us"), sqlInt(100), sqlJson("{\"tier\":\"gold\",\"active\":true}")],
+            [sqlInt(2), sqlStr("us"), sqlInt(250), sqlJson("{\"tier\":\"silver\",\"active\":true}")],
+            [sqlInt(3), sqlStr("eu"), sqlInt(400), sqlJson("{\"tier\":\"gold\",\"active\":false}")],
+            [sqlInt(4), sqlStr("ap"), sqlInt(50), sqlJson("{\"tier\":\"bronze\",\"active\":true}")]
+        ]
+        assertEq(db.insertBatch("events", ["id", "region", "amount", "payload"], seeds, 10), 4)
+
+        # Derived table: aggregate by region, then filter derived table for sum >= 300
+        inner = queryFrom("events")
+            .select(["region"])
+            .selectExpr(fnSum(col("amount")).asAlias("total"))
+            .groupBy(["region"])
+        outer = db.query("")
+            .fromSubquery(inner, "regional")
+            .select(["region", "total"])
+            .filter(col("total").gtInt(300))
+            .orderByDesc("total")
+            .all()
+        assertEq(outer.rowCount(), 2)
+        assertEq(outer.rows[0].getStr("region"), "eu")
+        assertEq(outer.rows[0].getInt("total"), 400)
+        assertEq(outer.rows[1].getStr("region"), "us")
+        assertEq(outer.rows[1].getInt("total"), 350)
+
+        # JSON/JSONB text extraction (->>) and containment (@>)
+        gold = db.query("events")
+            .filter(col("payload").jsonText("tier").eqStr("gold"))
+            .orderBy("id")
+            .all()
+        assertEq(gold.rowCount(), 2)
+        assertEq(gold.rows[0].getInt("id"), 1)
+        assertEq(gold.rows[1].getInt("id"), 3)
+
+        contained = db.query("events")
+            .filter(col("payload").jsonContains("{\"tier\":\"gold\"}"))
+            .orderBy("id")
+            .all()
+        assertEq(contained.rowCount(), 2)
+        assertEq(contained.rows[0].getInt("id"), 1)
+
+        if mode == 1 {
+            # Verify MemoryDriver deep JSON array/nested containment and non-matching branches
+            ev5 = Map<str, SqlValue>()
+            ev5["id"] = sqlInt(5)
+            ev5["region"] = sqlStr("us")
+            ev5["amount"] = sqlInt(10)
+            ev5["payload"] = sqlJson("{\"tags\":[\"vip\",\"fast\"],\"nested\":{\"x\":1}}")
+            _ = db.insert("events", ev5)
+            arrMatch = db.query("events").filter(col("payload").jsonContains("{\"tags\":[\"vip\"]}")).all()
+            assertEq(arrMatch.rowCount(), 1)
+            arrMiss = db.query("events").filter(col("payload").jsonContains("{\"tags\":[\"none\"]}")).all()
+            assertEq(arrMiss.rowCount(), 0)
+            objMiss = db.query("events").filter(col("payload").jsonContains("{\"missing\":1}")).all()
+            assertEq(objMiss.rowCount(), 0)
+            typeMiss = db.query("events").filter(col("payload").jsonContains("[1,2]")).all()
+            assertEq(typeMiss.rowCount(), 0)
+            arrowProj = db.query("events").selectExpr(col("payload").jsonArrow("nested").asAlias("n")).filter(col("id").eqInt(5)).all()
+            assertEq(arrowProj.rowCount(), 1)
+        }
+
+        db.close()
+    }
+}
+
+test "auto diffSchema: live SQLite introspection -> UP/DOWN migration generation, roundtrip & destructive block" {
+    with dbSqlite(":memory:") as db {
+        v1 = TableMeta("Account", "accounts")
+            .addColumn(ColumnMeta("id", "id", SqlType.Int64).primaryKey(true))
+            .addColumn(ColumnMeta("email", "email", SqlType.Str))
+        db.registerTable(v1)
+        db.syncSchema()
+
+        r1 = Map<str, SqlValue>()
+        r1["email"] = sqlStr("a@uplang.dev")
+        _ = db.insert("accounts", r1)
+
+        # Evolve registered model: add nullable column + index + second table
+        v2 = TableMeta("Account", "accounts")
+            .addColumn(ColumnMeta("id", "id", SqlType.Int64).primaryKey(true))
+            .addColumn(ColumnMeta("email", "email", SqlType.Str))
+            .addColumn(ColumnMeta("plan", "plan", SqlType.Str, true))
+            .addIndex(IndexMeta("idx_accounts_email", ["email"], true))
+        audit = TableMeta("Audit", "audits")
+            .addColumn(ColumnMeta("id", "id", SqlType.Int64).primaryKey(true))
+            .addColumn(ColumnMeta("action", "action", SqlType.Str))
+        db.registerTable(v2)
+        db.registerTable(audit)
+
+        mig = diffSchema(db, "20260401_001", "add_plan_and_audits")
+        assertTrue(len(mig.upSql) >= 3)
+        assertTrue(len(mig.downSql) >= 2)
+        assertTrue(!mig.allowDestructive)
+
+        runner = Migrator(db)
+        runner.add(mig)
+        applied = runner.migrateUp()
+        assertEq(len(applied), 1)
+        assertTrue(runner.verify())
+
+        # Verify new column & table are live and existing row survived
+        assertEq(db.query("accounts").count(), 1)
+        aRec = Map<str, SqlValue>()
+        aRec["action"] = sqlStr("migrated")
+        _ = db.insert("audits", aRec)
+        assertEq(db.query("audits").count(), 1)
+
+        # Destructive diff (dropping column) is blocked by default without allowDestructive
+        v3 = TableMeta("Account", "accounts")
+            .addColumn(ColumnMeta("id", "id", SqlType.Int64).primaryKey(true))
+            .addColumn(ColumnMeta("email", "email", SqlType.Str))
+        db.registerTable(v3)
+        blocked = false
+        try {
+            _ = diffSchema(db, "20260401_002", "drop_plan", DdlOptions(false))
+        } catch e {
+            blocked = e.message().contains("Destructive") || e.message().contains("DROP COLUMN")
+        }
+        assertTrue(blocked)
+
+        # Allowed when allowDestructive=true
+        migDestr = diffSchema(db, "20260401_002", "drop_plan", DdlOptions(true))
+        assertTrue(migDestr.allowDestructive)
+        assertTrue(len(migDestr.upSql) > 0)
+    }
+}
+
+test "drivers: SQLite WAL/FK PRAGMAs and FTS5 full-text search (createFts5Table, fts5Insert, fts5Search, fts5Rebuild)" {
+    drv = SqliteDriver(":memory:", 5000, true, true)
+    assertTrue(drv.isForeignKeysEnabled())
+    # `:memory:` reports journal_mode="memory" (WAL applies to file-backed SQLite DBs)
+    assertTrue(!drv.isWalEnabled())
+
+    drv.createFts5Table("articles_fts", ["title", "body"], "unicode61")
+    _ = drv.fts5Insert("articles_fts", ["title", "body"], [sqlStr("Zero-GC ORM Engine"), sqlStr("up.orm compiles upquery to parameterized SQLite and PostgreSQL queries")])
+    _ = drv.fts5Insert("articles_fts", ["title", "body"], [sqlStr("Connection Pooling"), sqlStr("upflow fiber-safe pool with healthcheck and idle eviction")])
+    _ = drv.fts5Insert("articles_fts", ["title", "body"], [sqlStr("Schema Migrations"), sqlStr("SQLite 12-step table recreation and PostgreSQL concurrent indexes")])
+
+    res = drv.fts5Search("articles_fts", "SQLite", 10)
+    assertEq(res.rowCount(), 2)
+    assertTrue(res.rows[0].has("rank"))
+    assertTrue(res.rows[0].has("title"))
+
+    res2 = drv.fts5Search("articles_fts", "upquery", 10)
+    assertEq(res2.rowCount(), 1)
+    assertEq(res2.rows[0].getStr("title"), "Zero-GC ORM Engine")
+
+    drv.fts5Rebuild("articles_fts")
+    assertEq(drv.fts5Search("articles_fts", "upquery", 10).rowCount(), 1)
+    drv.close()
+}
+
+func runMockPgAdvanced(lfd: int) -> int {
+    cfd = net.accept(lfd)
+    if cfd < 0 { return -1 }
+    _ = net.readFd(cfd, 4096)
+    authOk = List<int>()
+    pgPushBe32(authOk, 0)
+    rfq = List<int>()
+    rfq.push(73)
+    _ = net.writeAllFd(cfd, pgWrapMsg(82, authOk).toStr() + pgWrapMsg(90, rfq).toStr())
+
+    parseCount = 0
+    bindCount = 0
+    closeCount = 0
+    copyOk = 0
+
+    while true {
+        req = net.readFd(cfd, 4096)
+        if len(req) == 0 { break }
+        first = req.byteAt(0)
+        if first == 88 { break }
+        if first == 80 {
+            parseCount += 1
+            bindCount += 1
+            tBody = List<int>()
+            pgPushBe16(tBody, 1)
+            pgPushCStr(tBody, "val")
+            pgPushBe32(tBody, 0)
+            pgPushBe16(tBody, 0)
+            pgPushBe32(tBody, 23)
+            pgPushBe16(tBody, 4)
+            pgPushBe32(tBody, -1)
+            pgPushBe16(tBody, 0)
+            dBody = List<int>()
+            pgPushBe16(dBody, 1)
+            pgPushBe32(dBody, 2)
+            pgPushStr(dBody, "42")
+            cBody = List<int>()
+            pgPushCStr(cBody, "SELECT 1")
+            _ = net.writeAllFd(cfd, pgWrapMsg(84, tBody).toStr() + pgWrapMsg(68, dBody).toStr() + pgWrapMsg(67, cBody).toStr() + pgWrapMsg(90, rfq).toStr())
+        } else if first == 66 {
+            bindCount += 1
+            tBody = List<int>()
+            pgPushBe16(tBody, 1)
+            pgPushCStr(tBody, "val")
+            pgPushBe32(tBody, 0)
+            pgPushBe16(tBody, 0)
+            pgPushBe32(tBody, 23)
+            pgPushBe16(tBody, 4)
+            pgPushBe32(tBody, -1)
+            pgPushBe16(tBody, 0)
+            dBody = List<int>()
+            pgPushBe16(dBody, 1)
+            pgPushBe32(dBody, 2)
+            pgPushStr(dBody, "99")
+            cBody = List<int>()
+            pgPushCStr(cBody, "SELECT 1")
+            _ = net.writeAllFd(cfd, pgWrapMsg(84, tBody).toStr() + pgWrapMsg(68, dBody).toStr() + pgWrapMsg(67, cBody).toStr() + pgWrapMsg(90, rfq).toStr())
+        } else if first == 67 {
+            closeCount += 1
+            _ = net.writeAllFd(cfd, pgWrapMsg(51, List<int>()).toStr() + pgWrapMsg(90, rfq).toStr())
+        } else if first == 81 {
+            qText = ""
+            if len(req) > 5 { qText = req.readN(5, len(req) - 5).toStr() }
+            if qText.contains("FROM STDIN") {
+                gBody = List<int>()
+                gBody.push(0)
+                pgPushBe16(gBody, 2)
+                pgPushBe16(gBody, 0)
+                pgPushBe16(gBody, 0)
+                _ = net.writeAllFd(cfd, pgWrapMsg(71, gBody).toStr())
+                # Read until CopyDone ('c' = 99) frame arrives
+                gotDone = false
+                while !gotDone {
+                    cbuf = net.readFd(cfd, 4096)
+                    if len(cbuf) == 0 { break }
+                    copyOk = 1
+                    for bi in range(len(cbuf)) {
+                        if cbuf.byteAt(bi) == 99 && bi + 4 < len(cbuf) && cbuf.byteAt(bi + 4) == 4 {
+                            gotDone = true
+                            break
+                        }
+                    }
+                }
+                cBody = List<int>()
+                pgPushCStr(cBody, "COPY 2")
+                _ = net.writeAllFd(cfd, pgWrapMsg(67, cBody).toStr() + pgWrapMsg(90, rfq).toStr())
+            } else if qText.contains("TO STDOUT") {
+                hBody = List<int>()
+                hBody.push(0)
+                pgPushBe16(hBody, 2)
+                pgPushBe16(hBody, 0)
+                pgPushBe16(hBody, 0)
+                d1 = List<int>()
+                pgPushStr(d1, "1\talpha\n")
+                d2 = List<int>()
+                pgPushStr(d2, "2\tbeta\n")
+                cBody = List<int>()
+                pgPushCStr(cBody, "COPY 2")
+                _ = net.writeAllFd(
+                    cfd,
+                    pgWrapMsg(72, hBody).toStr() +
+                    pgWrapMsg(100, d1).toStr() +
+                    pgWrapMsg(100, d2).toStr() +
+                    pgWrapMsg(99, List<int>()).toStr() +
+                    pgWrapMsg(67, cBody).toStr() +
+                    pgWrapMsg(90, rfq).toStr()
+                )
+            } else if qText.contains("LISTEN ") {
+                aBody = List<int>()
+                pgPushBe32(aBody, 1234)
+                pgPushCStr(aBody, "orders_ch")
+                pgPushCStr(aBody, "order_42")
+                cBody = List<int>()
+                pgPushCStr(cBody, "LISTEN")
+                _ = net.writeAllFd(cfd, pgWrapMsg(65, aBody).toStr() + pgWrapMsg(67, cBody).toStr() + pgWrapMsg(90, rfq).toStr())
+            } else {
+                cBody = List<int>()
+                pgPushCStr(cBody, "OK")
+                _ = net.writeAllFd(cfd, pgWrapMsg(67, cBody).toStr() + pgWrapMsg(90, rfq).toStr())
+            }
+        }
+    }
+    _ = net.closeFd(cfd)
+    return parseCount * 1000 + bindCount * 100 + closeCount * 10 + copyOk
+}
+
+test "drivers: PostgreSQL wire prepared-stmt cache, COPY FROM/TO, LISTEN/NOTIFY + DuckDB/MSSQL/MySQL typed codecs" {
+    # 1. Verify DuckDB, MSSQL, and MySQL full typed parameter codecs (Decimal, UUID, Timestamp, Date, Time, JSON, Bytes, Bool, Int, Float, Str, Null)
+    rawBin = bytes.fromStr("AB")
+    vals = [
+        sqlNull(),
+        sqlBool(true),
+        sqlInt(42),
+        sqlFloat(3.5),
+        sqlDecimal("12345.6789"),
+        sqlUuid("550e8400-e29b-41d4-a716-446655440000"),
+        sqlTimestamp("2026-04-01T12:00:00Z"),
+        sqlDate("2026-04-01"),
+        sqlTime("12:30:00"),
+        sqlJson("{\"k\":\"v\"}"),
+        sqlBytes(rawBin),
+        sqlStr("O'Brien")
+    ]
+    dBound = duckdbBindSql("SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12", vals)
+    assertTrue(dBound.contains("NULL"))
+    assertTrue(dBound.contains("TRUE"))
+    assertTrue(dBound.contains("CAST('12345.6789' AS DECIMAL(38,10))"))
+    assertTrue(dBound.contains("UUID '550e8400-e29b-41d4-a716-446655440000'"))
+    assertTrue(dBound.contains("TIMESTAMPTZ '2026-04-01T12:00:00Z'"))
+    assertTrue(dBound.contains("CAST('{\"k\":\"v\"}' AS JSON)"))
+    assertTrue(dBound.contains("\\x41\\x42'::BLOB"))
+    assertTrue(dBound.contains("'O''Brien'"))
+    assertEq(duckdbDecodeValue("DECIMAL", "99.95").asStr(), "99.95")
+    assertEq(duckdbDecodeValue("UUID", "550e8400-e29b-41d4-a716-446655440000").kind, SqlType.Uuid)
+    assertEq(duckdbDecodeValue("JSON", "{\"a\":1}").kind, SqlType.Json)
+    assertTrue(duckdbDecodeValue("BOOLEAN", "true").asBool())
+    assertTrue(duckdbDecodeValue("BIGINT", "", true).isNull())
+    assertTrue(!duckdbDecodeValue("BOOLEAN", "false").asBool())
+    assertEq(duckdbDecodeValue("DOUBLE", "2.5").asFloat(), 2.5)
+    assertEq(duckdbDecodeValue("DATE", "2026-04-01").kind, SqlType.Date)
+    assertEq(duckdbDecodeValue("TIME", "12:30:00").kind, SqlType.Time)
+    assertEq(duckdbDecodeValue("TIMESTAMP", "2026-04-01T12:00:00Z").kind, SqlType.TimestampTz)
+    assertEq(duckdbDecodeValue("BLOB", "ab").kind, SqlType.Bytes)
+    assertEq(duckdbDecodeValue("VARCHAR", "hi").asStr(), "hi")
+    assertTrue(duckdbBindSql("SELECT ?, ?", [sqlBool(false), sqlInt(1)]).contains("FALSE"))
+
+    mBound = mssqlBindSql("SELECT @p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,@p9,@p10,@p11,@p12", vals)
+    assertTrue(mBound.contains("CAST(1 AS BIT)"))
+    assertTrue(mBound.contains("CAST('12345.6789' AS DECIMAL(38,10))"))
+    assertTrue(mBound.contains("CAST('550e8400-e29b-41d4-a716-446655440000' AS UNIQUEIDENTIFIER)"))
+    assertTrue(mBound.contains("CAST('2026-04-01T12:00:00Z' AS DATETIMEOFFSET)"))
+    assertTrue(mBound.contains("0x4142"))
+    assertTrue(mBound.contains("N'O''Brien'"))
+    assertEq(mssqlDecodeValue("UNIQUEIDENTIFIER", "550e8400-e29b-41d4-a716-446655440000").kind, SqlType.Uuid)
+    assertEq(mssqlDecodeValue("DECIMAL", "10.50").kind, SqlType.Decimal)
+    assertTrue(mssqlDecodeValue("BIT", "1").asBool())
+    assertTrue(mssqlDecodeValue("NVARCHAR", "", true).isNull())
+    assertEq(mssqlDecodeValue("INT", "12").asInt(), 12)
+    assertEq(mssqlDecodeValue("FLOAT", "1.5").asFloat(), 1.5)
+    assertEq(mssqlDecodeValue("DATETIME2", "2026-04-01").kind, SqlType.TimestampTz)
+    assertEq(mssqlDecodeValue("DATE", "2026-04-01").kind, SqlType.Date)
+    assertEq(mssqlDecodeValue("TIME", "12:00:00").kind, SqlType.Time)
+    assertEq(mssqlDecodeValue("JSON", "{}").kind, SqlType.Json)
+    assertEq(mssqlDecodeValue("VARBINARY", "ab").kind, SqlType.Bytes)
+    assertEq(mssqlDecodeValue("NVARCHAR", "txt").asStr(), "txt")
+    assertTrue(mssqlBindSql("SELECT ?, ?", [sqlBool(false), sqlStr("ok")]).contains("CAST(0 AS BIT)"))
+
+    myBound = mysqlBindTextParams("INSERT INTO t VALUES (?,?,?,?)", [sqlDecimal("12.34"), sqlJson("{\"x\":1}"), sqlBytes(rawBin), sqlStr("a'b")])
+    assertTrue(myBound.contains("CAST('12.34' AS DECIMAL(38,10))"))
+    assertTrue(myBound.contains("CAST('{\"x\":1}' AS JSON)"))
+    assertTrue(myBound.contains("X'4142'"))
+    assertEq(mysqlDecodeTypedValue(245, "{\"x\":1}").kind, SqlType.Json)
+    assertEq(mysqlDecodeTypedValue(246, "12.34").kind, SqlType.Decimal)
+    assertEq(mysqlDecodeTypedValue(8, "99").asInt(), 99)
+    assertEq(mysqlDecodeTypedValue(5, "2.5").asFloat(), 2.5)
+    assertEq(mysqlDecodeTypedValue(7, "2026-04-01 00:00:00").kind, SqlType.TimestampTz)
+    assertEq(mysqlDecodeTypedValue(10, "2026-04-01").kind, SqlType.Date)
+    assertEq(mysqlDecodeTypedValue(11, "12:00:00").kind, SqlType.Time)
+    assertEq(mysqlDecodeTypedValue(253, "abc").asStr(), "abc")
+
+    # 2. Wire encoder verification for Postgres BindExecute & CloseStmt
+    be = pgEncodeBindExecute("uporm_s1", [sqlInt(7), sqlStr("ok")])
+    assertEq(be.get(0), 66)
+    cl = pgEncodeCloseStmt("uporm_s1")
+    assertEq(cl.get(0), 67)
+
+    # 3. Live TCP loopback mock PostgreSQL v3 server verifying prepared-stmt cache, COPY FROM/TO, and LISTEN/NOTIFY
+    pgLst = tcp.listen("127.0.0.1", 0, 4)
+    assertTrue(pgLst.isValid())
+    port = pgLst.port()
+    srv = up runMockPgAdvanced(pgLst.fd())
+
+    pg = PostgresDriver("postgres://uporm:pass@127.0.0.1:" + str(port) + "/testdb")
+    # 1st call parses & caches; 2nd call reuses cached statement WITHOUT sending Parse!
+    rs1 = pg.query("SELECT $1::int AS val", [sqlInt(42)])
+    assertEq(rs1.rows[0].getInt("val"), 42)
+    rs2 = pg.query("SELECT $1::int AS val", [sqlInt(99)])
+    assertEq(rs2.rows[0].getInt("val"), 99)
+
+    # Invalidate cached prepared statements -> sends Close ('C')
+    pg.invalidateStmtCache()
+
+    # COPY FROM STDIN & COPY TO STDOUT
+    copied = pg.copyFromStdin("COPY \"events\" (\"id\", \"name\") FROM STDIN", ["1\talpha", "2\tbeta"])
+    assertEq(copied, 2)
+    exported = pg.copyToStdout("COPY \"events\" TO STDOUT")
+    assertEq(len(exported), 2)
+    assertTrue(exported[0].contains("alpha"))
+    assertTrue(exported[1].contains("beta"))
+
+    # LISTEN / UNLISTEN / drainNotifications
+    pg.listen("orders_ch")
+    notes = pg.drainNotifications()
+    assertEq(len(notes), 1)
+    assertEq(notes[0].channel, "orders_ch")
+    assertEq(notes[0].payload, "order_42")
+    pg.unlisten("orders_ch")
+    pg.unlisten("*")
+    pg.close()
+    stats = down srv
+    _ = pgLst.close()
+
+    # parseCount=1, bindCount=2, closeCount=1, copyOk=1 => 1211
+    assertEq(stats, 1211)
+}

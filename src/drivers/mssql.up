@@ -1,4 +1,4 @@
-# up.orm: Microsoft SQL Server (MSSQL) driver with TDS 7.4 packet framing and lazy ODBC @c.extern bindings
+# up.orm: Microsoft SQL Server (MSSQL) driver with TDS 7.4 packet framing, typed T-SQL binding, and lazy ODBC @c.extern bindings
 
 import bytes
 import c
@@ -7,11 +7,22 @@ import {
     ExecResult,
     OrmErrorKind,
     ResultSet,
+    SqlType,
     SqlValue,
     emptyResultSet,
     ormErr,
+    sqlBool,
+    sqlBytes,
+    sqlDate,
+    sqlDecimal,
+    sqlFloat,
+    sqlInt,
+    sqlJson,
     sqlNull,
-    sqlStr
+    sqlStr,
+    sqlTime,
+    sqlTimestamp,
+    sqlUuid
 } from types
 import { DbDriver, DsnConfig, driverMissingErr, parseDsn } from driver
 
@@ -121,6 +132,109 @@ func mssqlBuildOdbcConnStr(dsnUri: str, driverName: str = "ODBC Driver 18 for SQ
     return sb.str()
 }
 
+## Format a typed SqlValue into a T-SQL literal supporting Decimal, UUID (UNIQUEIDENTIFIER), Timestamp (DATETIME2), Date, Time, JSON (NVARCHAR), Bytes (0x VARBINARY), Bool (BIT), Int, Float, Text, and Null.
+##
+## @param v Typed SqlValue to encode.
+## @return Safely escaped T-SQL literal.
+func mssqlFormatLiteral(v: SqlValue) -> str {
+    if v.isNull() { return "NULL" }
+    if v.kind == SqlType.Bool {
+        if v.boolVal { return "CAST(1 AS BIT)" }
+        return "CAST(0 AS BIT)"
+    }
+    if v.kind == SqlType.Int64 { return str(v.intVal) }
+    if v.kind == SqlType.Float64 { return str(v.floatVal) }
+    if v.kind == SqlType.Decimal {
+        escD = v.asStr().replace("'", "''")
+        return "CAST('" + escD + "' AS DECIMAL(38,10))"
+    }
+    if v.kind == SqlType.Uuid {
+        escU = v.asStr().replace("'", "''")
+        return "CAST('" + escU + "' AS UNIQUEIDENTIFIER)"
+    }
+    if v.kind == SqlType.TimestampTz {
+        escTs = v.asStr().replace("'", "''")
+        return "CAST('" + escTs + "' AS DATETIMEOFFSET)"
+    }
+    if v.kind == SqlType.Date {
+        escDt = v.asStr().replace("'", "''")
+        return "CAST('" + escDt + "' AS DATE)"
+    }
+    if v.kind == SqlType.Time {
+        escTm = v.asStr().replace("'", "''")
+        return "CAST('" + escTm + "' AS TIME)"
+    }
+    if v.kind == SqlType.Bytes {
+        return "0x" + v.asBytes().toHex()
+    }
+    return "N'" + v.asStr().replace("'", "''") + "'"
+}
+
+## Bind `@p1..@pN` or `?` placeholders safely into a T-SQL statement while preserving single-quoted string literals.
+##
+## @param sql Parameterized T-SQL statement.
+## @param params Ordered SqlValue parameters.
+## @return Bound T-SQL statement ready for ODBC or TDS execution.
+func mssqlBindSql(sql: str, params: List<SqlValue>) -> str {
+    if len(params) == 0 { return sql }
+    sb = StrBuf()
+    pIdx = 0
+    inSingle = false
+    n = len(sql)
+    i = 0
+    while i < n {
+        b = sql.byteAt(i)
+        if b == 39 {
+            inSingle = !inSingle
+            sb.append("'")
+            i += 1
+        } else if !inSingle && b == 63 && pIdx < len(params) {
+            sb.append(mssqlFormatLiteral(params[pIdx]))
+            pIdx += 1
+            i += 1
+        } else if !inSingle && b == 64 && i + 2 < n && (sql.byteAt(i + 1) == 112 || sql.byteAt(i + 1) == 80) && sql.byteAt(i + 2) >= 48 && sql.byteAt(i + 2) <= 57 {
+            j = i + 2
+            num = 0
+            while j < n && sql.byteAt(j) >= 48 && sql.byteAt(j) <= 57 {
+                num = num * 10 + (sql.byteAt(j) - 48)
+                j += 1
+            }
+            if num >= 1 && num <= len(params) {
+                sb.append(mssqlFormatLiteral(params[num - 1]))
+            } else {
+                sb.append(sql.readN(i, j - i).toStr())
+            }
+            i = j
+        } else {
+            sb.append(chr(b))
+            i += 1
+        }
+    }
+    return sb.str()
+}
+
+## Decode a T-SQL column value using its SQL Server type name into a typed SqlValue.
+##
+## @param tsqlType SQL Server type name (for example "BIT", "BIGINT", "DECIMAL", "UNIQUEIDENTIFIER", "DATETIMEOFFSET", "VARBINARY", "NVARCHAR").
+## @param raw Raw string payload.
+## @param isNull True when SQL NULL.
+## @return Typed SqlValue.
+func mssqlDecodeValue(tsqlType: str, raw: str, isNull: bool = false) -> SqlValue {
+    if isNull { return sqlNull() }
+    upT = tsqlType.toUpper()
+    if upT == "BIT" { return sqlBool(raw == "1" || raw.toLower() == "true") }
+    if upT.contains("INT") { return sqlInt(raw.toInt()) }
+    if upT == "FLOAT" || upT == "REAL" { return sqlFloat(raw.toFloat()) }
+    if upT.contains("DECIMAL") || upT.contains("NUMERIC") || upT.contains("MONEY") { return sqlDecimal(raw) }
+    if upT.contains("UNIQUEIDENTIFIER") { return sqlUuid(raw) }
+    if upT.contains("DATETIME") { return sqlTimestamp(raw) }
+    if upT == "DATE" { return sqlDate(raw) }
+    if upT == "TIME" { return sqlTime(raw) }
+    if upT.contains("JSON") { return sqlJson(raw) }
+    if upT.contains("BINARY") || upT == "IMAGE" { return sqlBytes(bytes.fromStr(raw)) }
+    return sqlStr(raw)
+}
+
 ## Encode a TDS 7.4 packet header (8 bytes) + payload.
 ##
 ## @param pktType TDS packet type (TDS_PKT_PRELOGIN, TDS_PKT_LOGIN7, TDS_PKT_SQL_BATCH, TDS_PKT_RPC).
@@ -151,7 +265,6 @@ func tdsEncodePacket(pktType: int, packetId: int, payload: Bytes) -> Bytes {
 ## @return Framed TDS 7.4 SQLBatch packet bytes.
 func tdsEncodeSqlBatch(sql: str, packetId: int = 1) -> Bytes {
     n = len(sql)
-    # 22-byte ALL_HEADERS (TotalLength=22, HeaderLen=18, Type=2 TransDescr, Descriptor=0, Outstanding=1) + UTF-16LE SQL
     body = bytes.alloc(22 + n * 2)
     _ = body.set(0, 22)
     _ = body.set(4, 18)
@@ -164,7 +277,7 @@ func tdsEncodeSqlBatch(sql: str, packetId: int = 1) -> Bytes {
     return tdsEncodePacket(TDS_PKT_SQL_BATCH, packetId, body)
 }
 
-## Microsoft SQL Server driver backed by lazy ODBC C-ABI bindings and TDS 7.4 wire helpers.
+## Microsoft SQL Server driver backed by lazy ODBC C-ABI bindings, typed T-SQL parameter binding, and TDS 7.4 wire helpers.
 class MssqlDriver : DbDriver {
     dsn: DsnConfig
     connStr: str
@@ -192,7 +305,6 @@ class MssqlDriver : DbDriver {
         if rc != SQL_SUCCESS && rc != SQL_SUCCESS_WITH_INFO {
             throw ormErr(OrmErrorKind.Connection, "ODBC SQLAllocHandle(ENV) failed")
         }
-        # SQL_ATTR_ODBC_VERSION = 200, SQL_OV_ODBC3 = 3
         _ = odbcSetEnvAttr(this.envHandle, 200 as int32, (3) as Ptr, 0 as int32)
 
         dbcMem = c.alloc(8)
@@ -250,22 +362,23 @@ class MssqlDriver : DbDriver {
         this.opened = false
     }
 
-    ## Execute a query through ODBC.
+    ## Execute a parameterized query through ODBC with typed T-SQL binding.
     override func query(sql: str, params: List<SqlValue>) -> ResultSet {
         if !this.isOpen() {
             throw ormErr(OrmErrorKind.Connection, "MSSQL connection is closed")
         }
+        boundSql = mssqlBindSql(sql, params)
         stMem = c.alloc(8)
         stMem.ptr().writeU64(0, 0)
         rc = int(odbcAllocHandle(SQL_HANDLE_STMT as int16, this.dbcHandle, stMem.ptr()))
         stmt = stMem.ptr().readPtr(0)
         if rc != SQL_SUCCESS && rc != SQL_SUCCESS_WITH_INFO {
-            throw ormErr(OrmErrorKind.Query, "ODBC SQLAllocHandle(STMT) failed", "", sql)
+            throw ormErr(OrmErrorKind.Query, "ODBC SQLAllocHandle(STMT) failed", "", boundSql)
         }
         try {
-            erc = int(odbcExecDirect(stmt, sql, (-3) as int32))
+            erc = int(odbcExecDirect(stmt, boundSql, (-3) as int32))
             if erc != SQL_SUCCESS && erc != SQL_SUCCESS_WITH_INFO {
-                throw ormErr(OrmErrorKind.Query, "ODBC SQLExecDirect failed with code " + str(erc), "", sql)
+                throw ormErr(OrmErrorKind.Query, "ODBC SQLExecDirect failed with code " + str(erc), "", boundSql)
             }
             _ = odbcFreeHandle(SQL_HANDLE_STMT as int16, stmt)
             return emptyResultSet()

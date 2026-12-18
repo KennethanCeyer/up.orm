@@ -1,7 +1,7 @@
 # up.orm: PostgreSQL SQL Dialect ($1..$n, RETURNING, JSONB, DISTINCT ON, ILIKE, ON CONFLICT, SKIP LOCKED)
 
 import { DialectKind, SqlType } from types
-import { ColumnMeta } from schema
+import { ColumnMeta } from schema.meta
 import { SqlDialect, quoteDoubleIdent } from dialect
 
 ## PostgreSQL 14+ dialect supporting `$1..$n` placeholders, JSONB, DISTINCT ON, ILIKE, RETURNING, and SKIP LOCKED.

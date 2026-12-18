@@ -1,0 +1,873 @@
+# up.orm: Core Database client handle, schema sync, query execution, fast PK lookups, and multi-DB constructors
+
+import cancel
+import time
+import {
+    DialectKind,
+    ExecResult,
+    ExplainPlan,
+    LockMode,
+    OrmErrorKind,
+    ResultSet,
+    Row,
+    SqlValue,
+    emptyResultSet,
+    ormErr,
+    sqlInt,
+    sqlNull,
+    sqlTimestamp,
+    validateParamBindings
+} from types
+import { ColumnMeta, TableMeta } from schema.meta
+import { SchemaRegistry, ormNowTimestamp } from schema.registry
+import { Expr, col } from query.expr
+import { QueryBuilder, QuerySpec } from query.select
+import { SqlDialect } from dialect
+import dialect_dml
+import { DbDriver, RowReader } from driver
+import { HookContext, HookEvent, HookRegistry, QueryLogger, SlowQueryEvent } from hooks
+import { PoolConfig, PreparedStmtLru, ReplicaRouter } from pool
+import {
+    enforceDbQueryTimeout,
+    explainRawOnRouter,
+    explainSpecOnRouter,
+    extractDbExplainLines,
+    wrapDbQueryError
+} from db.observability
+
+## High-level ORM Database handle unifying multi-DB drivers, schema registry, replica routing, hooks, query logging, and transactions.
+class Database {
+    router: ReplicaRouter
+    schema: SchemaRegistry
+    hooks: HookRegistry
+    logger: QueryLogger
+    stmtCache: PreparedStmtLru
+    strictLazyMode: bool
+    inTx: bool
+    cancelHandle: int
+    faultKinds: List<int>
+    faultMessages: List<str>
+    faultStates: List<str>
+    sqlTemplates: Map<str, str>
+    lastPkTable: str
+    lastPkSql: str
+    queryTimeoutMs: int
+
+    ## Construct a Database wrapping a primary DbDriver and optional configuration.
+    ##
+    ## @param primary Primary read-write DbDriver.
+    ## @param config Optional PoolConfig settings (stmt cache capacity, strictLazyMode, queryTimeoutMs).
+    ## @param encryptionKey Optional secret key for `@encrypted` columns.
+    func init(primary: DbDriver, config: PoolConfig = PoolConfig(), encryptionKey: str = "") {
+        this.router = ReplicaRouter(primary)
+        this.schema = SchemaRegistry(encryptionKey)
+        this.hooks = HookRegistry()
+        this.logger = QueryLogger(true)
+        this.stmtCache = PreparedStmtLru(config.stmtCacheCapacity)
+        this.strictLazyMode = config.strictLazyMode
+        this.inTx = false
+        this.cancelHandle = 0
+        this.faultKinds = List<int>()
+        this.faultMessages = List<str>()
+        this.faultStates = List<str>()
+        this.sqlTemplates = Map<str, str>()
+        this.lastPkTable = ""
+        this.lastPkSql = ""
+        this.queryTimeoutMs = config.queryTimeoutMs
+    }
+
+    ## Return the primary SqlDialect instance.
+    ##
+    ## @return Active SqlDialect.
+    func dialect() -> SqlDialect { return this.router.primary.dialect() }
+
+    ## Return the active DialectKind variant.
+    ##
+    ## @return DialectKind enum value.
+    func dialectKind() -> int { return this.router.primary.dialectKind() }
+
+    ## Return the primary driver name.
+    ##
+    ## @return Driver identifier string.
+    func driverName() -> str { return this.router.primary.driverName() }
+
+    ## Attach a read-only replica DbDriver for automatic read/write routing.
+    ##
+    ## @param replica Read replica DbDriver.
+    func addReadReplica(replica: DbDriver) { this.router.addReplica(replica) }
+
+    ## Attach a cooperative cancellation token handle (`cancel.new()` / `cancel.withTimeout(ms)`).
+    ##
+    ## @param token Cancel handle (0 to clear).
+    func setCancelToken(token: int) { this.cancelHandle = token }
+
+    ## Configure the default per-query execution timeout in milliseconds (0 disables timeout enforcement).
+    ##
+    ## @param ms Maximum query execution time in milliseconds.
+    func setQueryTimeoutMs(ms: int) {
+        t = ms
+        if t < 0 { t = 0 }
+        this.queryTimeoutMs = t
+        drv = this.router.primary
+        if drv.isOpen() && !drv.supportsStructuredExec() {
+            cmd = drv.dialect().compileStatementTimeoutSql(t)
+            if len(cmd) > 0 {
+                try { _ = drv.execute(cmd, List<SqlValue>()) } catch e { _ = 0 }
+            }
+        }
+    }
+
+    ## Return the active default per-query timeout in milliseconds.
+    ##
+    ## @return Default query timeout in milliseconds (0 when disabled).
+    func queryTimeout() -> int { return this.queryTimeoutMs }
+
+    ## Register a slow-query callback fired whenever a query takes at least `thresholdMs` milliseconds.
+    ##
+    ## @param thresholdMs Latency threshold in milliseconds (0 fires on every query).
+    ## @param cb Callback receiving SlowQueryEvent with redacted parameters.
+    func onSlowQuery(thresholdMs: int, cb: (SlowQueryEvent) -> nil) {
+        this.logger.onSlowQuery(thresholdMs, cb)
+    }
+
+    ## Remove all registered slow-query callbacks.
+    func clearSlowQueryHooks() { this.logger.clearSlowQueryHooks() }
+
+    ## Enable or disable full parameter redaction in structured query logs and slow-query hooks.
+    ##
+    ## @param maskAll True to mask every non-NULL bound parameter as `[REDACTED]`.
+    func setMaskParams(maskAll: bool) { this.logger.setMaskParams(maskAll) }
+
+    ## Enable or disable automatic sensitive-column parameter masking (password, token, secret, api_key, etc.).
+    ##
+    ## @param enabled True to redact sensitive column values automatically.
+    func setMaskSensitiveParams(enabled: bool) { this.logger.setMaskSensitive(enabled) }
+
+    ## Register an additional sensitive column name or substring whose bound parameters are redacted from logs.
+    ##
+    ## @param colName Column name or substring to redact.
+    func addSensitiveField(colName: str) { this.logger.addSensitiveField(colName) }
+
+    ## Resolve the effective timeout in milliseconds for a single query (per-query override takes precedence over Database default).
+    ##
+    ## @param overrideMs Per-query timeout override (0 inherits Database default).
+    ## @return Effective timeout in milliseconds (0 disables timeout check).
+    func resolveTimeoutMs(overrideMs: int) -> int {
+        if overrideMs > 0 { return overrideMs }
+        return this.queryTimeoutMs
+    }
+
+    ## Enforce the configured query timeout against measured execution latency.
+    ##
+    ## @param sql SQL statement that executed.
+    ## @param elapsedUs Measured elapsed latency in microseconds.
+    ## @param timeoutMs Effective timeout threshold in milliseconds.
+    func enforceQueryTimeout(sql: str, elapsedUs: int, timeoutMs: int) {
+        enforceDbQueryTimeout(sql, elapsedUs, timeoutMs)
+    }
+
+    ## Enrich a raw driver Error with the executed SQL snippet, masked parameter count, and actionable fix hint.
+    ##
+    ## @param e Original thrown Error.
+    ## @param sql SQL statement associated with the failure.
+    ## @param params Bound parameters.
+    ## @return Enriched diagnostic Error.
+    func wrapQueryError(e: Error, sql: str, params: List<SqlValue>) -> Error {
+        return wrapDbQueryError(e, sql, params)
+    }
+
+    ## Queue one or more synthetic faults to fire on the next Database operations (used by testing fault injection).
+    ##
+    ## @param kind OrmErrorKind to throw.
+    ## @param message Synthetic error message.
+    ## @param sqlState Optional ANSI SQLSTATE code.
+    ## @param times Number of consecutive operations that should fail.
+    func queueFault(kind: int, message: str, sqlState: str = "", times: int = 1) {
+        n = times
+        if n < 1 { n = 1 }
+        for _ in range(n) {
+            this.faultKinds.push(kind)
+            this.faultMessages.push(message)
+            this.faultStates.push(sqlState)
+        }
+    }
+
+    ## Clear any pending synthetic faults queued on this Database.
+    func clearFaults() {
+        this.faultKinds = List<int>()
+        this.faultMessages = List<str>()
+        this.faultStates = List<str>()
+    }
+
+    ## Check whether the attached cancellation token or a queued synthetic fault has fired.
+    func checkCancelled() {
+        if len(this.faultKinds) > 0 {
+            fk = this.faultKinds[0]
+            fm = this.faultMessages[0]
+            fs = this.faultStates[0]
+            nk = List<int>()
+            nm = List<str>()
+            ns = List<str>()
+            for i in range(1, len(this.faultKinds)) {
+                nk.push(this.faultKinds[i])
+                nm.push(this.faultMessages[i])
+                ns.push(this.faultStates[i])
+            }
+            this.faultKinds = nk
+            this.faultMessages = nm
+            this.faultStates = ns
+            throw ormErr(fk, fm, fs)
+        }
+        if this.cancelHandle != 0 && cancel.isCancelled(this.cancelHandle) {
+            reason = cancel.reason(this.cancelHandle)
+            if len(reason) == 0 { reason = "query cancelled or timed out" }
+            throw ormErr(OrmErrorKind.Cancelled, reason)
+        }
+    }
+
+    ## Ping the primary database connection.
+    ##
+    ## @return True when healthy.
+    func ping() -> bool { return this.router.primary.ping() }
+
+    ## Close primary and replica connections deterministically (compatible with `with db as d { ... }`).
+    func close() {
+        this.router.closeReplicas()
+        this.router.primary.close()
+    }
+
+    ## Register and validate a declarative TableMeta schema.
+    ##
+    ## @param meta TableMeta (from `schemaFromTypeInfo(...)` or explicit builder).
+    ## @param validate Throw SchemaValidationError if invalid (default true).
+    func registerTable(meta: TableMeta, validate: bool = true) {
+        this.schema.register(meta, validate)
+    }
+
+    ## Invalidate all cached SQL templates and native driver prepared statements (called automatically after DDL).
+    func invalidateStmtCache() {
+        this.stmtCache.clear()
+        this.sqlTemplates = Map<str, str>()
+        this.lastPkTable = ""
+        this.lastPkSql = ""
+        this.router.primary.invalidateStmtCache()
+        for i in range(len(this.router.replicas)) {
+            this.router.replicas[i].invalidateStmtCache()
+        }
+    }
+
+    ## Create a single table (and its declared indexes) in the database.
+    ##
+    ## @param meta TableMeta to materialize.
+    ## @param ifNotExists Emit IF NOT EXISTS (default true).
+    func createTable(meta: TableMeta, ifNotExists: bool = true) {
+        this.checkCancelled()
+        if !this.schema.has(meta.tableName) {
+            this.schema.register(meta, true)
+        }
+        drv = this.router.forWrite()
+        t0 = time.nowNs()
+        sql = drv.dialect().compileCreateTable(meta, ifNotExists)
+        try {
+            drv.execCreateTable(meta, ifNotExists)
+            this.invalidateStmtCache()
+            this.logger.record(sql, List<SqlValue>(), drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, true)
+        } catch e {
+            this.logger.record(sql, List<SqlValue>(), drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            throw e
+        }
+    }
+
+    ## Materialize all registered tables in the database (`CREATE TABLE IF NOT EXISTS`) in foreign-key dependency order.
+    func syncSchema() {
+        allT = this.schema.allTables()
+        created = Map<str, bool>()
+        remaining = List<TableMeta>()
+        for i in range(len(allT)) { remaining.push(allT[i]) }
+        while len(remaining) > 0 {
+            nextRem = List<TableMeta>()
+            progressed = false
+            for i in range(len(remaining)) {
+                t = remaining[i]
+                depsReady = true
+                for j in range(len(t.foreignKeys)) {
+                    refT = t.foreignKeys[j].refTable
+                    if refT != t.tableName && this.schema.has(refT) && !created.has(refT) {
+                        depsReady = false
+                        break
+                    }
+                }
+                if depsReady {
+                    this.createTable(t, true)
+                    created[t.tableName] = true
+                    progressed = true
+                } else {
+                    nextRem.push(t)
+                }
+            }
+            if !progressed {
+                for i in range(len(nextRem)) {
+                    this.createTable(nextRem[i], true)
+                    created[nextRem[i].tableName] = true
+                }
+                break
+            }
+            remaining = nextRem
+        }
+    }
+
+    ## Drop a table by name.
+    ##
+    ## @param table Table name.
+    ## @param ifExists Emit IF EXISTS (default true).
+    func dropTable(table: str, ifExists: bool = true) {
+        this.checkCancelled()
+        drv = this.router.forWrite()
+        t0 = time.nowNs()
+        sql = drv.dialect().compileDropTable(table, ifExists)
+        try {
+            drv.execDropTable(table, ifExists)
+            this.invalidateStmtCache()
+            this.logger.record(sql, List<SqlValue>(), drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, true)
+        } catch e {
+            this.logger.record(sql, List<SqlValue>(), drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            throw e
+        }
+    }
+
+    ## Apply default `@softDelete` / `@deletedAt` global scope filter (`IS NULL` or `IS NOT NULL` for `onlyTrashed`) to a QuerySpec copy.
+    func applySoftDeleteFilter(spec: QuerySpec) -> QuerySpec {
+        if spec.includeSoftDeleted && !spec.onlySoftDeleted { return spec }
+        if spec.fromSubqueryIdx >= 0 { return spec }
+        metaOpt = this.schema.get(spec.table)
+        if metaOpt == nil { return spec }
+        sdOpt = (metaOpt as TableMeta).softDeleteColumn()
+        if sdOpt == nil { return spec }
+        sdCol = (sdOpt as ColumnMeta).columnName
+        cp = spec.clone()
+        prefix = spec.tableAlias
+        if len(prefix) == 0 && len(spec.joins) > 0 { prefix = spec.table }
+        targetCol = sdCol
+        if len(prefix) > 0 { targetCol = prefix + "." + sdCol }
+        if spec.onlySoftDeleted {
+            cp.wheres.push(col(targetCol).isNotNull())
+        } else {
+            cp.wheres.push(col(targetCol).isNull())
+        }
+        return cp
+    }
+
+    ## Decrypt any `@encrypted` columns across all rows in a ResultSet.
+    func decryptResultSet(table: str, rs: ResultSet) -> ResultSet {
+        if len(this.schema.encryptionKey) == 0 || rs.isEmpty() { return rs }
+        metaOpt = this.schema.get(table)
+        if metaOpt == nil { return rs }
+        newRows = List<List<SqlValue>>()
+        for i in range(rs.rowCount()) {
+            dec = this.schema.decryptRow(table, rs.rows[i])
+            newRows.push(dec.values)
+        }
+        return ResultSet(rs.columns, newRows, rs.affectedRows, rs.lastInsertId)
+    }
+
+    ## Execute a QuerySpec IR, routing reads to replicas (unless in transaction or locked), caching prepared SQL, enforcing timeouts, and logging latency.
+    ##
+    ## @param spec QuerySpec IR to execute.
+    ## @return ResultSet.
+    func executeQuerySpec(spec: QuerySpec) -> ResultSet {
+        this.checkCancelled()
+        effSpec = this.applySoftDeleteFilter(spec)
+        forcePrimary = this.inTx || effSpec.lockMode != LockMode.None
+        drv = this.router.forRead(forcePrimary)
+        compiled = drv.dialect().compileSelect(effSpec)
+        _ = this.stmtCache.getOrPrepare(compiled.sql)
+        effTimeout = this.resolveTimeoutMs(effSpec.timeoutMs)
+        needTime = this.logger.needsTiming() || effTimeout > 0
+        t0 = 0
+        if needTime { t0 = time.nowNs() }
+        try {
+            rs = emptyResultSet()
+            if drv.supportsStructuredExec() {
+                rs = drv.execQuerySpec(effSpec)
+            } else {
+                rs = drv.query(compiled.sql, compiled.params)
+            }
+            rs = this.decryptResultSet(effSpec.table, rs)
+            elapsedUs = 0
+            if needTime { elapsedUs = (time.nowNs() - t0) / 1000 }
+            this.enforceQueryTimeout(compiled.sql, elapsedUs, effTimeout)
+            if this.logger.needsTiming() {
+                this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), elapsedUs, rs.rowCount(), true)
+            }
+            return rs
+        } catch e {
+            elapsedUs = 0
+            if needTime { elapsedUs = (time.nowNs() - t0) / 1000 }
+            wrapped = this.wrapQueryError(e, compiled.sql, compiled.params)
+            if this.logger.needsTiming() {
+                this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), elapsedUs, 0, false, wrapped.message())
+            }
+            throw wrapped
+        }
+    }
+
+    ## Format execution plan rows returned by a SQL driver into clean human-readable plan lines.
+    func extractExplainLines(rs: ResultSet) -> List<str> {
+        return extractDbExplainLines(rs)
+    }
+
+    ## Inspect the execution plan (`EXPLAIN` or `EXPLAIN ANALYZE`) for a QuerySpec on the active driver.
+    ##
+    ## @param spec QuerySpec IR to explain.
+    ## @param analyze When true, runs `EXPLAIN ANALYZE` (and captures real execution timing/row count).
+    ## @return Structured ExplainPlan object.
+    func explainSpec(spec: QuerySpec, analyze: bool = false) -> ExplainPlan {
+        this.checkCancelled()
+        effSpec = this.applySoftDeleteFilter(spec)
+        return explainSpecOnRouter(this.router, this.inTx, effSpec, analyze)
+    }
+
+    ## Inspect the execution plan (`EXPLAIN` or `EXPLAIN ANALYZE`) for a parameterized raw SQL query.
+    ##
+    ## @param sql Raw SQL SELECT statement with dialect placeholders.
+    ## @param params Ordered bound SqlValue list (validated against placeholders).
+    ## @param analyze When true, runs `EXPLAIN ANALYZE` with execution timing.
+    ## @return Structured ExplainPlan object.
+    func explainRaw(sql: str, params: List<SqlValue> = List<SqlValue>(), analyze: bool = false) -> ExplainPlan {
+        this.checkCancelled()
+        return explainRawOnRouter(this.router, this.inTx, sql, params, analyze)
+    }
+
+    ## Resolve or compile the cached primary-key SELECT SQL template for a table on the given driver.
+    func resolvePkSql(drv: DbDriver, table: str) -> str {
+        if this.lastPkTable == table && len(this.lastPkSql) > 0 {
+            return this.lastPkSql
+        }
+        tplKey = "pk:" + str(drv.dialectKind()) + ":" + table
+        sql = ""
+        if this.sqlTemplates.has(tplKey) {
+            sql = this.sqlTemplates[tplKey]
+        } else {
+            pkCol = "id"
+            sdCol = ""
+            metaOpt = this.schema.get(table)
+            if metaOpt != nil {
+                meta = metaOpt as TableMeta
+                pkOpt = meta.primaryKeyColumn()
+                if pkOpt != nil { pkCol = (pkOpt as ColumnMeta).columnName }
+                sdOpt = meta.softDeleteColumn()
+                if sdOpt != nil { sdCol = (sdOpt as ColumnMeta).columnName }
+            }
+            qb = QueryBuilder(table).filter(col(pkCol).eqInt(0)).limit(1)
+            if len(sdCol) > 0 { _ = qb.filter(col(sdCol).isNull()) }
+            sql = drv.dialect().compileSelect(qb.spec).sql
+            this.sqlTemplates[tplKey] = sql
+        }
+        this.lastPkTable = table
+        this.lastPkSql = sql
+        return sql
+    }
+
+    ## Look up a single row by primary key using a cached parameterized SQL template and prepared statement.
+    ##
+    ## @param table Target table name.
+    ## @param pkVal Primary key SqlValue.
+    ## @return Matching Row or nil if not found.
+    func findByPk(table: str, pkVal: SqlValue) -> Row? {
+        this.checkCancelled()
+        drv = this.router.forRead(this.inTx)
+        if drv.supportsStructuredExec() {
+            pkColMem = "id"
+            mOpt = this.schema.get(table)
+            if mOpt != nil {
+                pkOptM = (mOpt as TableMeta).primaryKeyColumn()
+                if pkOptM != nil { pkColMem = (pkOptM as ColumnMeta).columnName }
+            }
+            spec = QueryBuilder(table).filter(col(pkColMem).eqVal(pkVal)).limit(1).spec
+            return this.executeQuerySpec(spec).first()
+        }
+        sql = this.resolvePkSql(drv, table)
+        params = [pkVal]
+        logOn = this.logger.enabled
+        t0 = 0
+        if logOn { t0 = time.nowNs() }
+        try {
+            rs = drv.query(sql, params)
+            if len(this.schema.encryptionKey) > 0 && !rs.isEmpty() {
+                rs = this.decryptResultSet(table, rs)
+            }
+            if logOn {
+                this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, rs.rowCount(), true)
+            }
+            return rs.first()
+        } catch e {
+            if logOn {
+                this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            }
+            throw e
+        }
+    }
+
+    ## Look up a single row by integer primary key ID using a zero-ResultSet native fast path.
+    ##
+    ## @param table Target table name.
+    ## @param id Integer primary key value.
+    ## @return Matching Row or nil if not found.
+    func findById(table: str, id: int) -> Row? {
+        this.checkCancelled()
+        drv = this.router.forRead(this.inTx)
+        if drv.supportsStructuredExec() { return this.findByPk(table, sqlInt(id)) }
+        sql = this.resolvePkSql(drv, table)
+        logOn = this.logger.enabled
+        t0 = 0
+        if logOn { t0 = time.nowNs() }
+        try {
+            rowOpt = drv.queryOneInt(sql, id)
+            if rowOpt != nil && len(this.schema.encryptionKey) > 0 {
+                rowOpt = this.schema.decryptRow(table, rowOpt as Row)
+            }
+            if logOn {
+                rc = 0
+                if rowOpt != nil { rc = 1 }
+                this.logger.record(sql, [sqlInt(id)], drv.dialect().name(), (time.nowNs() - t0) / 1000, rc, true)
+            }
+            return rowOpt
+        } catch e {
+            if logOn {
+                this.logger.record(sql, [sqlInt(id)], drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            }
+            throw e
+        }
+    }
+
+    ## Look up a single row by integer primary key ID and stream it directly to `onRow` without ResultSet or SqlValue boxing.
+    ##
+    ## @param table Target table name.
+    ## @param id Integer primary key value.
+    ## @param onRow Callback receiving a zero-copy RowReader positioned on the matched row.
+    ## @return True when a row was found.
+    func findByIdEach(table: str, id: int, onRow: (RowReader) -> nil) -> bool {
+        this.checkCancelled()
+        drv = this.router.forRead(this.inTx)
+        if drv.supportsStructuredExec() {
+            rOpt = this.findByPk(table, sqlInt(id))
+            if rOpt == nil { return false }
+            onRow(RowReader(rOpt))
+            return true
+        }
+        sql = this.resolvePkSql(drv, table)
+        logOn = this.logger.enabled
+        t0 = 0
+        if logOn { t0 = time.nowNs() }
+        try {
+            found = drv.queryOneIntEach(sql, id, onRow)
+            if logOn {
+                rc = 0
+                if found { rc = 1 }
+                this.logger.record(sql, [sqlInt(id)], drv.dialect().name(), (time.nowNs() - t0) / 1000, rc, true)
+            }
+            return found
+        } catch e {
+            if logOn {
+                this.logger.record(sql, [sqlInt(id)], drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            }
+            throw e
+        }
+    }
+
+    ## Stream all rows matching a QuerySpec directly through a zero-copy RowReader callback.
+    ##
+    ## @param spec QuerySpec IR to execute.
+    ## @param onRow Callback invoked once per result row.
+    func queryEachSpec(spec: QuerySpec, onRow: (RowReader) -> nil) {
+        this.checkCancelled()
+        effSpec = this.applySoftDeleteFilter(spec)
+        forcePrimary = this.inTx || effSpec.lockMode != LockMode.None
+        drv = this.router.forRead(forcePrimary)
+        compiled = drv.dialect().compileSelect(effSpec)
+        _ = this.stmtCache.getOrPrepare(compiled.sql)
+        logOn = this.logger.enabled
+        t0 = 0
+        if logOn { t0 = time.nowNs() }
+        try {
+            if drv.supportsStructuredExec() {
+                rs = drv.execQuerySpec(effSpec)
+                for i in range(rs.rowCount()) { onRow(RowReader(rs.rows[i])) }
+            } else {
+                drv.queryEach(compiled.sql, compiled.params, onRow)
+            }
+            if logOn {
+                this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, true)
+            }
+        } catch e {
+            if logOn {
+                this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            }
+            throw e
+        }
+    }
+
+    ## Preload child rows matching an integer foreign-key set via chunked batched `IN (...)` queries and zero-copy RowReader streaming (0 N+1).
+    ##
+    ## @param table Child table name.
+    ## @param fkCol Foreign key column name on the child table.
+    ## @param keys Ordered list of parent integer keys.
+    ## @param onRow Callback invoked once per child row.
+    ## @param chunkSize Maximum keys per `IN (...)` batch (default 500).
+    func preloadIntIn(table: str, fkCol: str, keys: List<int>, onRow: (RowReader) -> nil, chunkSize: int = 500) {
+        this.checkCancelled()
+        if len(keys) == 0 { return }
+        step = chunkSize
+        if step < 1 { step = 1 }
+        drv = this.router.forRead(this.inTx)
+        dKind = drv.dialectKind()
+        kIdx = 0
+        while kIdx < len(keys) {
+            kEnd = kIdx + step
+            if kEnd > len(keys) { kEnd = len(keys) }
+            nChunk = kEnd - kIdx
+            if drv.supportsStructuredExec() {
+                params = List<SqlValue>()
+                for ki in range(kIdx, kEnd) { params.push(sqlInt(keys[ki])) }
+                spec = QueryBuilder(table).filter(col(fkCol).inValues(params)).spec
+                this.queryEachSpec(spec, onRow)
+            } else {
+                tplKey = "in:" + str(dKind) + ":" + table + ":" + fkCol + ":" + str(nChunk)
+                sql = ""
+                if this.sqlTemplates.has(tplKey) {
+                    sql = this.sqlTemplates[tplKey]
+                } else {
+                    dummyParams = List<SqlValue>()
+                    for _ in range(nChunk) { dummyParams.push(sqlInt(0)) }
+                    spec = QueryBuilder(table).filter(col(fkCol).inValues(dummyParams)).spec
+                    eff = this.applySoftDeleteFilter(spec)
+                    sql = drv.dialect().compileSelect(eff).sql
+                    this.sqlTemplates[tplKey] = sql
+                }
+                logOn = this.logger.enabled
+                t0 = 0
+                if logOn { t0 = time.nowNs() }
+                try {
+                    drv.queryEachInts(sql, keys, kIdx, kEnd, onRow)
+                    if logOn {
+                        logParams = List<SqlValue>()
+                        for ki in range(kIdx, kEnd) { logParams.push(sqlInt(keys[ki])) }
+                        this.logger.record(sql, logParams, drv.dialect().name(), (time.nowNs() - t0) / 1000, nChunk, true)
+                    }
+                } catch e {
+                    if logOn {
+                        logParams = List<SqlValue>()
+                        for ki in range(kIdx, kEnd) { logParams.push(sqlInt(keys[ki])) }
+                        this.logger.record(sql, logParams, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+                    }
+                    throw e
+                }
+            }
+            kIdx = kEnd
+        }
+    }
+
+    ## Execute a single-column primary-key patch used internally by soft-delete and restore.
+    func patchColumnByPk(table: str, pkVal: SqlValue, colName: str, val: SqlValue) -> ExecResult {
+        pkCol = "id"
+        metaOpt = this.schema.get(table)
+        if metaOpt != nil {
+            pkOpt = (metaOpt as TableMeta).primaryKeyColumn()
+            if pkOpt != nil { pkCol = (pkOpt as ColumnMeta).columnName }
+        }
+        patch = Map<str, SqlValue>()
+        patch[colName] = val
+        prepared = this.schema.prepareUpdateValues(table, patch)
+        cols = prepared.keys()
+        cols.sort()
+        vals = List<SqlValue>()
+        for i in range(len(cols)) { vals.push(prepared[cols[i]]) }
+        drv = this.router.forWrite()
+        if drv.supportsStructuredExec() {
+            return drv.execUpdateRows(table, cols, vals, [col(pkCol).eqVal(pkVal)])
+        }
+        compiled = drv.dialect().compileUpdate(table, cols, vals, [col(pkCol).eqVal(pkVal)])
+        return drv.execute(compiled.sql, compiled.params)
+    }
+
+    ## Delete a row by primary key — automatically performs a soft delete when `@softDelete` / `@deletedAt` is declared on the table.
+    ##
+    ## @param table Target table name.
+    ## @param pkVal Primary key SqlValue.
+    ## @return ExecResult.
+    func delete(table: str, pkVal: SqlValue) -> ExecResult {
+        this.checkCancelled()
+        bCtx = HookContext(HookEvent.BeforeDelete, table, Map<str, SqlValue>(), pkVal)
+        this.hooks.emit(bCtx)
+        if bCtx.cancelled {
+            throw ormErr(OrmErrorKind.Cancelled, "beforeDelete cancelled: " + bCtx.cancelReason)
+        }
+        metaOpt = this.schema.get(table)
+        if metaOpt != nil {
+            sdOpt = (metaOpt as TableMeta).softDeleteColumn()
+            if sdOpt != nil {
+                sdCol = (sdOpt as ColumnMeta).columnName
+                tsVal = sqlTimestamp(ormNowTimestamp())
+                er = this.patchColumnByPk(table, pkVal, sdCol, tsVal)
+                patch = Map<str, SqlValue>()
+                patch[sdCol] = tsVal
+                this.hooks.emit(HookContext(HookEvent.AfterDelete, table, patch, pkVal))
+                return er
+            }
+        }
+        er = this.hardDelete(table, pkVal)
+        this.hooks.emit(HookContext(HookEvent.AfterDelete, table, Map<str, SqlValue>(), pkVal))
+        return er
+    }
+
+    ## Permanently delete a row by primary key even on tables with `@softDelete` / `@deletedAt`.
+    ##
+    ## @param table Target table name.
+    ## @param pkVal Primary key SqlValue.
+    ## @return ExecResult.
+    func hardDelete(table: str, pkVal: SqlValue) -> ExecResult {
+        this.checkCancelled()
+        pkCol = "id"
+        metaOpt = this.schema.get(table)
+        if metaOpt != nil {
+            pkOpt = (metaOpt as TableMeta).primaryKeyColumn()
+            if pkOpt != nil { pkCol = (pkOpt as ColumnMeta).columnName }
+        }
+        return this.deleteWhere(table, col(pkCol).eqVal(pkVal))
+    }
+
+    ## Alias for `hardDelete(table, pkVal)` permanently removing a row regardless of `@softDelete` / `@deletedAt`.
+    ##
+    ## @param table Target table name.
+    ## @param pkVal Primary key SqlValue.
+    ## @return ExecResult.
+    func forceDelete(table: str, pkVal: SqlValue) -> ExecResult {
+        return this.hardDelete(table, pkVal)
+    }
+
+    ## Restore a soft-deleted row by setting its `@softDelete` / `@deletedAt` column back to NULL.
+    ##
+    ## @param table Target table name.
+    ## @param pkVal Primary key SqlValue.
+    ## @return ExecResult.
+    func restore(table: str, pkVal: SqlValue) -> ExecResult {
+        metaOpt = this.schema.get(table)
+        if metaOpt == nil {
+            throw ormErr(OrmErrorKind.Query, "restore() requires registered TableMeta for '" + table + "'")
+        }
+        sdOpt = (metaOpt as TableMeta).softDeleteColumn()
+        if sdOpt == nil {
+            throw ormErr(OrmErrorKind.Unsupported, "table '" + table + "' does not declare a @softDelete column")
+        }
+        return this.patchColumnByPk(table, pkVal, (sdOpt as ColumnMeta).columnName, sqlNull())
+    }
+
+    ## Permanently delete all rows matching a WHERE predicate expression.
+    ##
+    ## @param table Target table name.
+    ## @param pred WHERE predicate Expr.
+    ## @param returningCols Optional RETURNING columns.
+    ## @return ExecResult.
+    func deleteWhere(table: str, pred: Expr, returningCols: List<str> = List<str>()) -> ExecResult {
+        this.checkCancelled()
+        drv = this.router.forWrite()
+        logOn = this.logger.enabled
+        t0 = 0
+        if logOn { t0 = time.nowNs() }
+        if drv.supportsStructuredExec() {
+            sqlMem = ""
+            if logOn { sqlMem = drv.dialect().compileDelete(table, [pred], returningCols).sql }
+            try {
+                er = drv.execDeleteRows(table, [pred], returningCols)
+                if logOn { this.logger.record(sqlMem, List<SqlValue>(), drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true) }
+                return er
+            } catch e {
+                if logOn { this.logger.record(sqlMem, List<SqlValue>(), drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message()) }
+                throw e
+            }
+        }
+        compiled = drv.dialect().compileDelete(table, [pred], returningCols)
+        try {
+            er = ExecResult(0, 0, emptyResultSet())
+            if len(returningCols) > 0 && drv.dialect().supportsReturning() {
+                rs = drv.query(compiled.sql, compiled.params)
+                er = ExecResult(rs.rowCount(), 0, rs)
+            } else {
+                er = drv.execute(compiled.sql, compiled.params)
+            }
+            if logOn { this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true) }
+            return er
+        } catch e {
+            if logOn { this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message()) }
+            throw e
+        }
+    }
+
+    ## Execute a parameterized raw SQL SELECT escape hatch (validates parameter binding count and enforces timeout).
+    ##
+    ## @param sql Raw SQL query with dialect placeholders.
+    ## @param params Ordered bound SqlValue list.
+    ## @param timeoutMs Optional per-query timeout override in milliseconds (0 inherits Database default).
+    ## @return ResultSet.
+    func rawQuery(sql: str, params: List<SqlValue>, timeoutMs: int = 0) -> ResultSet {
+        this.checkCancelled()
+        validateParamBindings(sql, params)
+        drv = this.router.forRead(this.inTx)
+        effTimeout = this.resolveTimeoutMs(timeoutMs)
+        needTime = this.logger.needsTiming() || effTimeout > 0
+        t0 = 0
+        if needTime { t0 = time.nowNs() }
+        try {
+            rs = drv.query(sql, params)
+            elapsedUs = 0
+            if needTime { elapsedUs = (time.nowNs() - t0) / 1000 }
+            this.enforceQueryTimeout(sql, elapsedUs, effTimeout)
+            if this.logger.needsTiming() {
+                this.logger.record(sql, params, drv.dialect().name(), elapsedUs, rs.rowCount(), true)
+            }
+            return rs
+        } catch e {
+            elapsedUs = 0
+            if needTime { elapsedUs = (time.nowNs() - t0) / 1000 }
+            wrapped = this.wrapQueryError(e, sql, params)
+            if this.logger.needsTiming() {
+                this.logger.record(sql, params, drv.dialect().name(), elapsedUs, 0, false, wrapped.message())
+            }
+            throw wrapped
+        }
+    }
+
+    ## Execute a parameterized raw SQL DML/DDL escape hatch (validates parameter binding count and enforces timeout).
+    ##
+    ## @param sql Raw SQL statement with dialect placeholders.
+    ## @param params Ordered bound SqlValue list.
+    ## @param timeoutMs Optional per-query timeout override in milliseconds (0 inherits Database default).
+    ## @return ExecResult.
+    func rawExec(sql: str, params: List<SqlValue>, timeoutMs: int = 0) -> ExecResult {
+        this.checkCancelled()
+        validateParamBindings(sql, params)
+        drv = this.router.forWrite()
+        effTimeout = this.resolveTimeoutMs(timeoutMs)
+        needTime = this.logger.needsTiming() || effTimeout > 0
+        t0 = 0
+        if needTime { t0 = time.nowNs() }
+        try {
+            er = drv.execute(sql, params)
+            elapsedUs = 0
+            if needTime { elapsedUs = (time.nowNs() - t0) / 1000 }
+            this.enforceQueryTimeout(sql, elapsedUs, effTimeout)
+            if this.logger.needsTiming() {
+                this.logger.record(sql, params, drv.dialect().name(), elapsedUs, er.affectedRows, true)
+            }
+            return er
+        } catch e {
+            elapsedUs = 0
+            if needTime { elapsedUs = (time.nowNs() - t0) / 1000 }
+            wrapped = this.wrapQueryError(e, sql, params)
+            if this.logger.needsTiming() {
+                this.logger.record(sql, params, drv.dialect().name(), elapsedUs, 0, false, wrapped.message())
+            }
+            throw wrapped
+        }
+    }
+}

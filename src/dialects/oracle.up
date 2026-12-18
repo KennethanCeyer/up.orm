@@ -1,7 +1,7 @@
 # up.orm: Oracle Database SQL Dialect ("IDENT", :1..:n, FETCH FIRST, MERGE INTO, NUMBER/VARCHAR2/CLOB/RAW)
 
 import { DialectKind, IsolationLevel, SqlType } from types
-import { ColumnMeta, TableMeta } from schema
+import { ColumnMeta, TableMeta } from schema.meta
 import { SqlDialect, quoteDoubleIdent } from dialect
 
 ## Oracle Database 19c/23ai dialect supporting `"IDENT"` quoting, `:1..:n` binds, IDENTITY, FETCH FIRST, LISTAGG, and MERGE INTO.

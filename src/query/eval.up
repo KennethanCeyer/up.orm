@@ -1,0 +1,447 @@
+# up.orm: In-memory SQL expression, JSON/JSONB, and aggregate evaluators for MemoryDriver and upquery verification
+
+import json
+import { SqlType, SqlValue, sqlBool, sqlFloat, sqlInt, sqlNull, sqlStr } from types
+import { Expr, ExprKind } from query.expr
+
+## Evaluate a SQL LIKE pattern (`%` matches any sequence, `_` matches any single character) against text.
+##
+## @param text Candidate string.
+## @param pattern SQL LIKE pattern.
+## @param caseInsensitive True for ILIKE matching.
+## @return True when text matches pattern.
+func sqlLikeMatch(text: str, pattern: str, caseInsensitive: bool) -> bool {
+    s = text
+    p = pattern
+    if caseInsensitive {
+        s = text.toLower()
+        p = pattern.toLower()
+    }
+    si = 0
+    pi = 0
+    starIdx = -1
+    matchIdx = 0
+    sn = len(s)
+    pn = len(p)
+    while si < sn {
+        if pi < pn && (p.byteAt(pi) == 95 || p.byteAt(pi) == s.byteAt(si)) {
+            si += 1
+            pi += 1
+        } else if pi < pn && p.byteAt(pi) == 37 {
+            starIdx = pi
+            matchIdx = si
+            pi += 1
+        } else if starIdx != -1 {
+            pi = starIdx + 1
+            matchIdx += 1
+            si = matchIdx
+        } else {
+            return false
+        }
+    }
+    while pi < pn && p.byteAt(pi) == 37 {
+        pi += 1
+    }
+    return pi == pn
+}
+
+## Recursively traverse a parsed Json DOM along dot-separated path segments without aliasing parent handles.
+##
+## @param node Current Json DOM node.
+## @param segs Ordered path segments.
+## @param idx Current segment index.
+## @return Extracted SqlValue (or sqlNull() when missing/null).
+func jsonWalkSegs(node: Json, segs: List<str>, idx: int) -> SqlValue {
+    if idx >= len(segs) {
+        if node.isNull() { return sqlNull() }
+        k = node.kind()
+        if k == "string" { return sqlStr(node.asStr()) }
+        if k == "bool" { return sqlBool(node.asBool()) }
+        return sqlStr(node.stringify())
+    }
+    seg = segs[idx].trim()
+    if len(seg) == 0 {
+        return jsonWalkSegs(node, segs, idx + 1)
+    }
+    if !node.has(seg) { return sqlNull() }
+    child = node.get(seg)
+    return jsonWalkSegs(child, segs, idx + 1)
+}
+
+## Recursively test whether `container` structurally contains every key/value in `subset` (PostgreSQL JSONB `@>` semantics).
+##
+## @param container Parsed container Json DOM node.
+## @param subset Parsed subset Json DOM node.
+## @return True when `container @> subset`.
+func jsonDomContains(container: Json, subset: Json) -> bool {
+    sk = subset.kind()
+    ck = container.kind()
+    if sk != ck { return false }
+    if sk == "object" {
+        ks = subset.keys()
+        for i in range(len(ks)) {
+            k = ks[i]
+            if !container.has(k) { return false }
+            if !jsonDomContains(container.get(k), subset.get(k)) { return false }
+        }
+        return true
+    }
+    if sk == "array" {
+        for i in range(subset.len()) {
+            sv = subset.at(i)
+            matched = false
+            for j in range(container.len()) {
+                if jsonDomContains(container.at(j), sv) {
+                    matched = true
+                    break
+                }
+            }
+            if !matched { return false }
+        }
+        return true
+    }
+    return container.stringify() == subset.stringify()
+}
+
+## Evaluate a binary SQL operator expression (`AND`, `OR`, comparisons, arithmetic) against a row map.
+##
+## @param expr Binary Expr node.
+## @param row Input row map.
+## @return Evaluated SqlValue.
+func evalBinaryOnRow(expr: Expr, row: Map<str, SqlValue>) -> SqlValue {
+    if expr.op == "AND" {
+        lv = evalExprOnRow(expr.left as Expr, row)
+        if lv.isNull() || !lv.asBool() { return sqlBool(false) }
+        rv = evalExprOnRow(expr.right as Expr, row)
+        if rv.isNull() { return sqlBool(false) }
+        return sqlBool(rv.asBool())
+    }
+    if expr.op == "OR" {
+        lv = evalExprOnRow(expr.left as Expr, row)
+        if !lv.isNull() && lv.asBool() { return sqlBool(true) }
+        rv = evalExprOnRow(expr.right as Expr, row)
+        if rv.isNull() { return sqlBool(false) }
+        return sqlBool(rv.asBool())
+    }
+    lv = evalExprOnRow(expr.left as Expr, row)
+    rv = evalExprOnRow(expr.right as Expr, row)
+    if expr.op == "=" {
+        if lv.isNull() || rv.isNull() { return sqlBool(false) }
+        return sqlBool(lv.equals(rv))
+    }
+    if expr.op == "<>" || expr.op == "!=" {
+        if lv.isNull() || rv.isNull() { return sqlBool(false) }
+        return sqlBool(!lv.equals(rv))
+    }
+    if expr.op == "<" {
+        if lv.isNull() || rv.isNull() { return sqlBool(false) }
+        return sqlBool(lv.compare(rv) < 0)
+    }
+    if expr.op == "<=" {
+        if lv.isNull() || rv.isNull() { return sqlBool(false) }
+        return sqlBool(lv.compare(rv) <= 0)
+    }
+    if expr.op == ">" {
+        if lv.isNull() || rv.isNull() { return sqlBool(false) }
+        return sqlBool(lv.compare(rv) > 0)
+    }
+    if expr.op == ">=" {
+        if lv.isNull() || rv.isNull() { return sqlBool(false) }
+        return sqlBool(lv.compare(rv) >= 0)
+    }
+    if lv.isNull() || rv.isNull() { return sqlNull() }
+    if expr.op == "+" {
+        if lv.kind == SqlType.Float64 || rv.kind == SqlType.Float64 { return sqlFloat(lv.asFloat() + rv.asFloat()) }
+        return sqlInt(lv.asInt() + rv.asInt())
+    }
+    if expr.op == "-" {
+        if lv.kind == SqlType.Float64 || rv.kind == SqlType.Float64 { return sqlFloat(lv.asFloat() - rv.asFloat()) }
+        return sqlInt(lv.asInt() - rv.asInt())
+    }
+    if expr.op == "*" {
+        if lv.kind == SqlType.Float64 || rv.kind == SqlType.Float64 { return sqlFloat(lv.asFloat() * rv.asFloat()) }
+        return sqlInt(lv.asInt() * rv.asInt())
+    }
+    if expr.op == "/" {
+        denom = rv.asFloat()
+        if denom == 0.0 { return sqlNull() }
+        return sqlFloat(lv.asFloat() / denom)
+    }
+    return sqlNull()
+}
+
+## Evaluate scalar SQL functions (`COALESCE`, `NULLIF`, `LOWER`, `UPPER`, `LENGTH`) against a row map.
+##
+## @param expr Function Expr node.
+## @param row Input row map.
+## @return Evaluated SqlValue.
+func evalScalarFuncOnRow(expr: Expr, row: Map<str, SqlValue>) -> SqlValue {
+    upName = expr.op.toUpper()
+    if upName == "COALESCE" {
+        for i in range(len(expr.args)) {
+            av = evalExprOnRow(expr.args[i], row)
+            if !av.isNull() { return av }
+        }
+        return sqlNull()
+    }
+    if upName == "NULLIF" && len(expr.args) >= 2 {
+        a = evalExprOnRow(expr.args[0], row)
+        b = evalExprOnRow(expr.args[1], row)
+        if a.isNull() { return sqlNull() }
+        if !b.isNull() && a.equals(b) { return sqlNull() }
+        return a
+    }
+    if upName == "LOWER" && len(expr.args) >= 1 {
+        av = evalExprOnRow(expr.args[0], row)
+        if av.isNull() { return sqlNull() }
+        return sqlStr(av.asStr().toLower())
+    }
+    if upName == "UPPER" && len(expr.args) >= 1 {
+        av = evalExprOnRow(expr.args[0], row)
+        if av.isNull() { return sqlNull() }
+        return sqlStr(av.asStr().toUpper())
+    }
+    if upName == "LENGTH" && len(expr.args) >= 1 {
+        av = evalExprOnRow(expr.args[0], row)
+        if av.isNull() { return sqlNull() }
+        return sqlInt(len(av.asStr()))
+    }
+    return sqlNull()
+}
+
+## Evaluate an Expr against a single Row for in-memory `upquery` equivalence and pure-`up` driver execution.
+##
+## @param expr Expression AST node.
+## @param row Input row map.
+## @return Evaluated SqlValue.
+func evalExprOnRow(expr: Expr, row: Map<str, SqlValue>) -> SqlValue {
+    if expr.kind == ExprKind.Param { return expr.val }
+    if expr.kind == ExprKind.Column {
+        if len(expr.tableName) > 0 {
+            full = expr.tableName + "." + expr.colName
+            if row.has(full) { return row[full] }
+        }
+        if row.has(expr.colName) { return row[expr.colName] }
+        low = expr.colName.toLower()
+        if row.has(low) { return row[low] }
+        return sqlNull()
+    }
+    if expr.kind == ExprKind.Unary {
+        lv = evalExprOnRow(expr.left as Expr, row)
+        if expr.op == "NOT" {
+            if lv.isNull() { return sqlBool(false) }
+            return sqlBool(!lv.asBool())
+        }
+        if expr.op == "-" {
+            if lv.kind == SqlType.Float64 { return sqlFloat(-lv.asFloat()) }
+            return sqlInt(-lv.asInt())
+        }
+        return lv
+    }
+    if expr.kind == ExprKind.IsNull { return sqlBool(evalExprOnRow(expr.left as Expr, row).isNull()) }
+    if expr.kind == ExprKind.IsNotNull { return sqlBool(!evalExprOnRow(expr.left as Expr, row).isNull()) }
+    if expr.kind == ExprKind.InList || expr.kind == ExprKind.NotInList {
+        lv = evalExprOnRow(expr.left as Expr, row)
+        found = false
+        for i in range(len(expr.params)) {
+            if lv.equals(expr.params[i]) {
+                found = true
+                break
+            }
+        }
+        if expr.kind == ExprKind.NotInList { return sqlBool(!found) }
+        return sqlBool(found)
+    }
+    if expr.kind == ExprKind.Between {
+        lv = evalExprOnRow(expr.left as Expr, row)
+        lo = evalExprOnRow(expr.right as Expr, row)
+        hi = evalExprOnRow(expr.extra as Expr, row)
+        if lv.isNull() { return sqlBool(false) }
+        return sqlBool(lv.compare(lo) >= 0 && lv.compare(hi) <= 0)
+    }
+    if expr.kind == ExprKind.Like || expr.kind == ExprKind.ILike {
+        lv = evalExprOnRow(expr.left as Expr, row)
+        pv = evalExprOnRow(expr.right as Expr, row)
+        if lv.isNull() || pv.isNull() { return sqlBool(false) }
+        return sqlBool(sqlLikeMatch(lv.asStr(), pv.asStr(), expr.kind == ExprKind.ILike))
+    }
+    if expr.kind == ExprKind.Binary { return evalBinaryOnRow(expr, row) }
+    if expr.kind == ExprKind.Cast { return evalExprOnRow(expr.left as Expr, row) }
+    if expr.kind == ExprKind.CaseWhen {
+        cv = evalExprOnRow(expr.left as Expr, row)
+        if !cv.isNull() && cv.asBool() { return evalExprOnRow(expr.right as Expr, row) }
+        return evalExprOnRow(expr.extra as Expr, row)
+    }
+    if expr.kind == ExprKind.Func { return evalScalarFuncOnRow(expr, row) }
+    if (expr.kind == ExprKind.JsonExtract || expr.kind == ExprKind.JsonArrow || expr.kind == ExprKind.JsonArrowText) && expr.left != nil {
+        baseVal = evalExprOnRow(expr.left as Expr, row)
+        if baseVal.isNull() { return sqlNull() }
+        doc = json.parse(baseVal.asStr())
+        p = expr.rawSql
+        if p.startsWith("$.") { p = p.readN(2, len(p) - 2).toStr() }
+        else if p.startsWith("$") { p = p.readN(1, len(p) - 1).toStr() }
+        return jsonWalkSegs(doc, p.split("."), 0)
+    }
+    if expr.kind == ExprKind.JsonContains && expr.left != nil {
+        baseVal = evalExprOnRow(expr.left as Expr, row)
+        if baseVal.isNull() { return sqlBool(false) }
+        cDoc = json.parse(baseVal.asStr())
+        sDoc = json.parse(expr.rawSql)
+        return sqlBool(jsonDomContains(cDoc, sDoc))
+    }
+    return sqlNull()
+}
+
+## Evaluate an aggregate function (`COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `STRING_AGG`) over a filtered row slice.
+##
+## @param expr Aggregate function Expr node.
+## @param rowsToEval Rows already filtered by optional `FILTER (WHERE ...)`.
+## @return Aggregated SqlValue.
+func evalAggFuncOnRows(expr: Expr, rowsToEval: List<Map<str, SqlValue>>) -> SqlValue {
+    upName = expr.op.toUpper()
+    if upName == "COUNT" {
+        if len(expr.args) == 0 || expr.args[0].kind == ExprKind.Star {
+            return sqlInt(len(rowsToEval))
+        }
+        if expr.kind == ExprKind.FuncDistinct {
+            seen = Map<str, int>()
+            for i in range(len(rowsToEval)) {
+                v = evalExprOnRow(expr.args[0], rowsToEval[i])
+                if !v.isNull() { seen[v.keyStr()] = 1 }
+            }
+            return sqlInt(len(seen.keys()))
+        }
+        cnt = 0
+        for i in range(len(rowsToEval)) {
+            if !evalExprOnRow(expr.args[0], rowsToEval[i]).isNull() { cnt += 1 }
+        }
+        return sqlInt(cnt)
+    }
+    if upName == "SUM" && len(expr.args) >= 1 {
+        hasAny = false
+        isFlt = false
+        sumI = 0
+        sumF = 0.0
+        for i in range(len(rowsToEval)) {
+            v = evalExprOnRow(expr.args[0], rowsToEval[i])
+            if v.isNull() { continue }
+            hasAny = true
+            if v.kind == SqlType.Float64 {
+                if !isFlt {
+                    sumF = float(sumI)
+                    isFlt = true
+                }
+                sumF += v.asFloat()
+            } else if isFlt {
+                sumF += v.asFloat()
+            } else {
+                sumI += v.asInt()
+            }
+        }
+        if !hasAny { return sqlNull() }
+        if isFlt { return sqlFloat(sumF) }
+        return sqlInt(sumI)
+    }
+    if upName == "AVG" && len(expr.args) >= 1 {
+        cnt = 0
+        total = 0.0
+        for i in range(len(rowsToEval)) {
+            v = evalExprOnRow(expr.args[0], rowsToEval[i])
+            if v.isNull() { continue }
+            total += v.asFloat()
+            cnt += 1
+        }
+        if cnt == 0 { return sqlNull() }
+        return sqlFloat(total / float(cnt))
+    }
+    if upName == "MIN" && len(expr.args) >= 1 {
+        hasMin = false
+        best = sqlNull()
+        for i in range(len(rowsToEval)) {
+            v = evalExprOnRow(expr.args[0], rowsToEval[i])
+            if v.isNull() { continue }
+            if !hasMin || v.compare(best) < 0 {
+                best = v
+                hasMin = true
+            }
+        }
+        return best
+    }
+    if upName == "MAX" && len(expr.args) >= 1 {
+        hasMax = false
+        best = sqlNull()
+        for i in range(len(rowsToEval)) {
+            v = evalExprOnRow(expr.args[0], rowsToEval[i])
+            if v.isNull() { continue }
+            if !hasMax || v.compare(best) > 0 {
+                best = v
+                hasMax = true
+            }
+        }
+        return best
+    }
+    if upName == "STRING_AGG" && len(expr.args) >= 2 {
+        sep = evalExprOnRow(expr.args[1], Map<str, SqlValue>()).asStr()
+        sb = StrBuf()
+        cnt = 0
+        for i in range(len(rowsToEval)) {
+            v = evalExprOnRow(expr.args[0], rowsToEval[i])
+            if v.isNull() { continue }
+            if cnt > 0 { sb.append(sep) }
+            sb.append(v.asStr())
+            cnt += 1
+        }
+        if cnt == 0 { return sqlNull() }
+        return sqlStr(sb.str())
+    }
+    return sqlNull()
+}
+
+## Evaluate an aggregate Expr over a group of rows for in-memory `upquery` semantic verification.
+##
+## @param expr Aggregate or group-key expression.
+## @param groupRows Rows belonging to one group.
+## @return Aggregated SqlValue.
+func evalAggOnGroup(expr: Expr, groupRows: List<Map<str, SqlValue>>) -> SqlValue {
+    rowsToEval = groupRows
+    if expr.filterExpr != nil {
+        fPred = expr.filterExpr as Expr
+        filtered = List<Map<str, SqlValue>>()
+        for i in range(len(groupRows)) {
+            fv = evalExprOnRow(fPred, groupRows[i])
+            if !fv.isNull() && fv.asBool() {
+                filtered.push(groupRows[i])
+            }
+        }
+        rowsToEval = filtered
+    }
+    if expr.kind == ExprKind.Func || expr.kind == ExprKind.FuncDistinct {
+        return evalAggFuncOnRows(expr, rowsToEval)
+    }
+    if expr.kind == ExprKind.Binary {
+        if expr.op == "AND" {
+            lv = evalAggOnGroup(expr.left as Expr, groupRows)
+            if lv.isNull() || !lv.asBool() { return sqlBool(false) }
+            rv = evalAggOnGroup(expr.right as Expr, groupRows)
+            if rv.isNull() { return sqlBool(false) }
+            return sqlBool(rv.asBool())
+        }
+        if expr.op == "OR" {
+            lv = evalAggOnGroup(expr.left as Expr, groupRows)
+            if !lv.isNull() && lv.asBool() { return sqlBool(true) }
+            rv = evalAggOnGroup(expr.right as Expr, groupRows)
+            if rv.isNull() { return sqlBool(false) }
+            return sqlBool(rv.asBool())
+        }
+        lv = evalAggOnGroup(expr.left as Expr, groupRows)
+        rv = evalAggOnGroup(expr.right as Expr, groupRows)
+        if expr.op == ">" { return sqlBool(!lv.isNull() && !rv.isNull() && lv.compare(rv) > 0) }
+        if expr.op == ">=" { return sqlBool(!lv.isNull() && !rv.isNull() && lv.compare(rv) >= 0) }
+        if expr.op == "<" { return sqlBool(!lv.isNull() && !rv.isNull() && lv.compare(rv) < 0) }
+        if expr.op == "<=" { return sqlBool(!lv.isNull() && !rv.isNull() && lv.compare(rv) <= 0) }
+        if expr.op == "=" { return sqlBool(!lv.isNull() && !rv.isNull() && lv.equals(rv)) }
+        if expr.op == "<>" || expr.op == "!=" { return sqlBool(!lv.isNull() && !rv.isNull() && !lv.equals(rv)) }
+    }
+    if len(groupRows) == 0 { return sqlNull() }
+    return evalExprOnRow(expr, groupRows[0])
+}

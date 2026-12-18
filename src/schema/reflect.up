@@ -1,0 +1,508 @@
+# up.orm: Schema validation and compile-time @ annotation reflection via reflect
+
+import json
+import reflect
+import { OrmErrorKind, SqlType, ormErr } from types
+import {
+    CheckMeta,
+    ColumnMeta,
+    ForeignKeyMeta,
+    IndexMeta,
+    RelationKind,
+    RelationMeta,
+    TableMeta,
+    camelToSnake,
+    parseRelationKind,
+    upTypeIsOptional,
+    upTypeToSqlType
+} from schema.meta
+
+## Diagnostic issue reported by compile-time / registration-time schema validation.
+class SchemaIssue {
+    code: str
+    table: str
+    column: str
+    message: str
+
+    ## Create a SchemaIssue record.
+    ##
+    ## @param code Stable diagnostic code (for example "E_MISSING_PK").
+    ## @param table Affected table name.
+    ## @param column Affected column name (empty for table-level issues).
+    ## @param message Actionable diagnostic message.
+    func init(code: str, table: str, column: str, message: str) {
+        this.code = code
+        this.table = table
+        this.column = column
+        this.message = message
+    }
+
+    ## Format this issue as a single-line diagnostic.
+    ##
+    ## @return Formatted string.
+    func format() -> str {
+        loc = this.table
+        if len(this.column) > 0 {
+            loc = loc + "." + this.column
+        }
+        return "[" + this.code + "] " + loc + ": " + this.message
+    }
+}
+
+## Validation summary for one or more TableMeta definitions.
+class SchemaValidationResult {
+    issues: List<SchemaIssue>
+
+    ## Create an empty SchemaValidationResult.
+    func init() {
+        this.issues = List<SchemaIssue>()
+    }
+
+    ## Return true when zero validation issues were found.
+    ##
+    ## @return True if schema is valid.
+    func isValid() -> bool {
+        return len(this.issues) == 0
+    }
+
+    ## Add a diagnostic issue.
+    ##
+    ## @param code Diagnostic code.
+    ## @param table Table name.
+    ## @param column Column name.
+    ## @param message Diagnostic explanation.
+    func add(code: str, table: str, column: str, message: str) {
+        this.issues.push(SchemaIssue(code, table, column, message))
+    }
+
+    ## Throw SchemaValidationError if any issues exist.
+    func assertValid() {
+        if this.isValid() { return }
+        sb = StrBuf()
+        for i in range(len(this.issues)) {
+            if i > 0 { sb.append("; ") }
+            sb.append(this.issues[i].format())
+        }
+        throw ormErr(OrmErrorKind.SchemaValidation, sb.str())
+    }
+}
+
+## Check whether a SQL identifier contains only safe characters (ASCII letters, digits, underscore).
+##
+## @param name Identifier to validate.
+## @return True if non-empty and syntactically safe.
+func isSafeSqlIdent(name: str) -> bool {
+    n = len(name)
+    if n == 0 { return false }
+    first = name.byteAt(0)
+    if !((first >= 65 && first <= 90) || (first >= 97 && first <= 122) || first == 95) {
+        return false
+    }
+    for i in range(n) {
+        b = name.byteAt(i)
+        ok = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95
+        if !ok { return false }
+    }
+    return true
+}
+
+## Validate table-level indexes, foreign keys, composite PKs, and relations on a TableMeta.
+##
+## @param meta TableMeta under validation.
+## @param res Accumulator SchemaValidationResult.
+func validateTableConstraints(meta: TableMeta, res: SchemaValidationResult) {
+    if len(meta.schemaName) > 0 && !isSafeSqlIdent(meta.schemaName) {
+        res.add("E_INVALID_SCHEMA_NAME", meta.tableName, meta.schemaName, "invalid SQL schema namespace identifier")
+    }
+    for i in range(len(meta.primaryKeys)) {
+        if meta.findColumn(meta.primaryKeys[i]) == nil {
+            res.add("E_PK_UNKNOWN_COLUMN", meta.tableName, meta.primaryKeys[i], "composite primary key references unknown column")
+        }
+    }
+    for i in range(len(meta.indexes)) {
+        idx = meta.indexes[i]
+        if len(idx.columns) == 0 {
+            res.add("E_EMPTY_INDEX", meta.tableName, idx.name, "index must reference at least one column")
+        }
+        if !idx.isExpression {
+            for j in range(len(idx.columns)) {
+                colName = idx.columns[j]
+                if meta.findColumn(colName) == nil {
+                    res.add("E_INDEX_UNKNOWN_COLUMN", meta.tableName, colName, "index '" + idx.name + "' references unknown column")
+                }
+            }
+        }
+    }
+    for i in range(len(meta.foreignKeys)) {
+        fk = meta.foreignKeys[i]
+        for j in range(len(fk.columns)) {
+            if meta.findColumn(fk.columns[j]) == nil {
+                res.add("E_FK_UNKNOWN_COLUMN", meta.tableName, fk.columns[j], "foreign key references unknown local column")
+            }
+        }
+        if len(fk.columns) != len(fk.refColumns) || len(fk.columns) == 0 {
+            res.add("E_FK_ARITY_MISMATCH", meta.tableName, fk.column, "foreign key local and referenced column counts must match")
+        }
+        if !isSafeSqlIdent(fk.refTable) {
+            res.add("E_FK_INVALID_REF", meta.tableName, fk.column, "foreign key target '" + fk.refTable + "." + fk.refColumn + "' is invalid")
+        } else {
+            for j in range(len(fk.refColumns)) {
+                if !isSafeSqlIdent(fk.refColumns[j]) {
+                    res.add("E_FK_INVALID_REF", meta.tableName, fk.column, "foreign key target column '" + fk.refColumns[j] + "' is invalid")
+                }
+            }
+        }
+    }
+    for i in range(len(meta.relations)) {
+        rel = meta.relations[i]
+        if rel.kind < 0 {
+            res.add("E_RELATION_INVALID_KIND", meta.tableName, rel.name, "unsupported @relation kind")
+        }
+        if len(rel.targetTable) == 0 {
+            res.add("E_RELATION_MISSING_TARGET", meta.tableName, rel.name, "@relation requires a target model or table")
+        }
+        if rel.kind == RelationKind.ManyToMany && len(rel.throughTable) == 0 {
+            res.add("E_RELATION_MISSING_THROUGH", meta.tableName, rel.name, "manyToMany @relation requires through = \"...\"")
+        }
+    }
+}
+
+## Validate a single TableMeta for missing PK, invalid column names, duplicates, and annotation type errors.
+##
+## @param meta TableMeta to inspect.
+## @return SchemaValidationResult containing all detected issues.
+func validateTableMeta(meta: TableMeta) -> SchemaValidationResult {
+    res = SchemaValidationResult()
+    if !isSafeSqlIdent(meta.tableName) {
+        res.add("E_INVALID_TABLE_NAME", meta.tableName, "", "invalid SQL table identifier")
+    }
+    if len(meta.columns) == 0 {
+        res.add("E_EMPTY_TABLE", meta.tableName, "", "table must declare at least one column")
+        return res
+    }
+    seenCols = Map<str, int>()
+    pkCount = 0
+    verCount = 0
+    softDelCount = 0
+    for i in range(len(meta.columns)) {
+        c = meta.columns[i]
+        if !isSafeSqlIdent(c.columnName) {
+            res.add("E_INVALID_COLUMN_NAME", meta.tableName, c.columnName, "invalid SQL column identifier")
+        }
+        if seenCols.has(c.columnName) {
+            res.add("E_DUPLICATE_COLUMN", meta.tableName, c.columnName, "duplicate column name")
+        } else {
+            seenCols[c.columnName] = 1
+        }
+        if c.isPrimaryKey { pkCount += 1 }
+        if c.autoIncrement && c.sqlType != SqlType.Int64 && c.sqlType != SqlType.Uuid && c.sqlType != SqlType.Str {
+            res.add("E_INVALID_AUTO_TYPE", meta.tableName, c.columnName, "@id(auto = true) requires int, uuid, or str column")
+        }
+        if c.isVersion {
+            verCount += 1
+            if c.sqlType != SqlType.Int64 {
+                res.add("E_INVALID_VERSION_TYPE", meta.tableName, c.columnName, "@version column must have integer type")
+            }
+        }
+        if c.isSoftDelete {
+            softDelCount += 1
+            if !c.nullable {
+                res.add("E_SOFT_DELETE_NOT_NULLABLE", meta.tableName, c.columnName, "@softDelete column must be nullable")
+            }
+        }
+    }
+    if pkCount == 0 && len(meta.primaryKeys) == 0 {
+        res.add("E_MISSING_PK", meta.tableName, "", "table must declare a primary key (@id)")
+    }
+    if verCount > 1 {
+        res.add("E_MULTIPLE_VERSIONS", meta.tableName, "", "table may declare at most one @version column")
+    }
+    if softDelCount > 1 {
+        res.add("E_MULTIPLE_SOFT_DELETE", meta.tableName, "", "table may declare at most one @softDelete column")
+    }
+    validateTableConstraints(meta, res)
+    return res
+}
+
+## Extract a named string property from a Json object, falling back to defaultVal.
+##
+## @param obj Json object node.
+## @param key Property name.
+## @param defaultVal Fallback string.
+## @return Extracted string value.
+func jsonStrOr(obj: Json, key: str, defaultVal: str) -> str {
+    if !obj.has(key) { return defaultVal }
+    v = obj.get(key)
+    if v.isNull() { return defaultVal }
+    return v.asStr()
+}
+
+## Extract a named boolean property from a Json object, falling back to defaultVal.
+##
+## @param obj Json object node.
+## @param key Property name.
+## @param defaultVal Fallback boolean.
+## @return Extracted boolean value.
+func jsonBoolOr(obj: Json, key: str, defaultVal: bool) -> bool {
+    if !obj.has(key) { return defaultVal }
+    v = obj.get(key)
+    if v.isNull() { return defaultVal }
+    if v.kind() == "bool" { return v.asBool() }
+    if v.kind() == "number" { return v.asInt() != 0 }
+    return defaultVal
+}
+
+## Split a comma-separated list of column names and trim surrounding whitespace.
+##
+## @param csv Comma-separated column names (for example "email, createdAt").
+## @return Trimmed list of column names.
+func splitCsvTrimmed(csv: str) -> List<str> {
+    raw = csv.split(",")
+    out = List<str>()
+    for i in range(len(raw)) {
+        part = raw[i].trim()
+        if len(part) > 0 {
+            out.push(part)
+        }
+    }
+    return out
+}
+
+## Apply a single field-level `@` annotation record to `col` or `meta`, returning true when the field represents a relation.
+##
+## @param a Annotation Json node.
+## @param modelName Owning model class name.
+## @param tableName Physical SQL table name.
+## @param fName Model field name.
+## @param col Target ColumnMeta to mutate.
+## @param meta Target TableMeta for relation registration.
+## @param classIndexes Accumulator for field-level `@index` annotations.
+## @return True when `@relation` was applied (meaning the field is not a physical column).
+func applyFieldAnnotation(
+    a: Json,
+    modelName: str,
+    tableName: str,
+    fName: str,
+    col: ColumnMeta,
+    meta: TableMeta,
+    classIndexes: List<IndexMeta>
+) -> bool {
+    aName = jsonStrOr(a, "name", "")
+    args = a.get("args")
+    named = a.get("named")
+    if aName == "column" {
+        if args.len() > 0 {
+            col.columnName = args.at(0).asStr()
+        } else {
+            cArg = jsonStrOr(named, "name", "")
+            if len(cArg) > 0 { col.columnName = cArg }
+        }
+        rawT = jsonStrOr(named, "type", "")
+        if len(rawT) > 0 { col.rawSqlType = rawT }
+        if named.has("nullable") {
+            col.nullable = jsonBoolOr(named, "nullable", col.nullable)
+        }
+    } else if aName == "id" {
+        col.isPrimaryKey = true
+        col.nullable = false
+        col.autoIncrement = jsonBoolOr(named, "auto", true)
+    } else if aName == "unique" {
+        col.isUnique = true
+    } else if aName == "index" {
+        idxName = jsonStrOr(named, "name", "idx_" + tableName + "_" + col.columnName)
+        uniq = jsonBoolOr(named, "unique", false)
+        wh = jsonStrOr(named, "where", "")
+        classIndexes.push(IndexMeta(idxName, [col.columnName], uniq, wh))
+    } else if aName == "foreignKey" {
+        refStr = jsonStrOr(named, "ref", "")
+        if len(refStr) == 0 && args.len() > 0 {
+            refStr = args.at(0).asStr()
+        }
+        parts = refStr.split(".")
+        refTbl = ""
+        refCol = "id"
+        if len(parts) >= 1 { refTbl = parts[0].trim() }
+        if len(parts) >= 2 { refCol = parts[1].trim() }
+        onDel = jsonStrOr(named, "onDelete", "RESTRICT")
+        onUpd = jsonStrOr(named, "onUpdate", "RESTRICT")
+        col.foreignKey = ForeignKeyMeta(col.columnName, refTbl, refCol, onDel, onUpd)
+    } else if aName == "relation" {
+        kindStr = jsonStrOr(named, "kind", "")
+        if len(kindStr) == 0 && args.len() > 0 {
+            kindStr = args.at(0).asStr()
+        }
+        targetModel = jsonStrOr(named, "target", "")
+        targetTbl = jsonStrOr(named, "table", "")
+        if len(targetTbl) == 0 && len(targetModel) > 0 {
+            targetTbl = camelToSnake(targetModel) + "s"
+        }
+        fkCol = jsonStrOr(named, "foreignKey", "")
+        if len(fkCol) > 0 { fkCol = camelToSnake(fkCol) }
+        localCol = jsonStrOr(named, "localKey", "id")
+        throughTbl = jsonStrOr(named, "through", "")
+        tLocal = jsonStrOr(named, "throughLocalKey", camelToSnake(modelName) + "_id")
+        tForeign = jsonStrOr(named, "throughForeignKey", camelToSnake(targetModel) + "_id")
+        meta.addRelation(RelationMeta(fName, parseRelationKind(kindStr), targetModel, targetTbl, localCol, fkCol, throughTbl, tLocal, tForeign))
+        return true
+    } else if aName == "default" {
+        if args.len() > 0 {
+            v = args.at(0)
+            if v.kind() == "string" {
+                col.defaultExpr = v.asStr()
+            } else if v.kind() == "bool" {
+                if v.asBool() { col.defaultExpr = "TRUE" } else { col.defaultExpr = "FALSE" }
+            } else {
+                col.defaultExpr = v.stringify()
+            }
+        } else {
+            col.defaultExpr = jsonStrOr(named, "value", "")
+        }
+    } else if aName == "check" {
+        if args.len() > 0 {
+            col.checkExpr = args.at(0).asStr()
+        } else {
+            col.checkExpr = jsonStrOr(named, "expr", "")
+        }
+    } else if aName == "createdAt" {
+        col.isCreatedAt = true
+        col.sqlType = SqlType.TimestampTz
+    } else if aName == "updatedAt" {
+        col.isUpdatedAt = true
+        col.sqlType = SqlType.TimestampTz
+    } else if aName == "softDelete" || aName == "deletedAt" {
+        col.isSoftDelete = true
+        col.nullable = true
+        col.sqlType = SqlType.TimestampTz
+    } else if aName == "version" {
+        col.isVersion = true
+        col.sqlType = SqlType.Int64
+    } else if aName == "encrypted" {
+        col.isEncrypted = true
+    } else if aName == "json" {
+        col.isJson = true
+        col.sqlType = SqlType.Json
+    }
+    return false
+}
+
+## Parse a table schema from compile-time `reflect.typeInfoJson<T>()` and `reflect.annotationsJson()` payloads.
+##
+## @param typeInfoJsonStr Output of `reflect.typeInfoJson<T>()`.
+## @param annotationsJsonStr Output of `reflect.annotationsJson()`.
+## @return Populated TableMeta incorporating all class-level and field-level ORM annotations.
+func schemaFromReflectJson(typeInfoJsonStr: str, annotationsJsonStr: str) -> TableMeta {
+    tinfo = json.parse(typeInfoJsonStr)
+    anns = json.parse(annotationsJsonStr)
+    modelName = jsonStrOr(tinfo, "name", "Model")
+    tableName = camelToSnake(modelName)
+
+    classChecks = List<CheckMeta>()
+    classIndexes = List<IndexMeta>()
+    annCount = anns.len()
+    for i in range(annCount) {
+        a = anns.at(i)
+        aKind = jsonStrOr(a, "kind", "")
+        aOwner = jsonStrOr(a, "owner", "")
+        aTarget = jsonStrOr(a, "target", "")
+        aName = jsonStrOr(a, "name", "")
+        if aKind == "class" && (aTarget == modelName || aOwner == modelName) {
+            args = a.get("args")
+            named = a.get("named")
+            if aName == "table" {
+                if args.len() > 0 {
+                    tableName = args.at(0).asStr()
+                } else {
+                    tArg = jsonStrOr(named, "name", "")
+                    if len(tArg) > 0 { tableName = tArg }
+                }
+            } else if aName == "index" {
+                colsCsv = jsonStrOr(named, "columns", "")
+                if len(colsCsv) == 0 && args.len() > 0 {
+                    colsCsv = args.at(0).asStr()
+                }
+                cols = splitCsvTrimmed(colsCsv)
+                idxName = jsonStrOr(named, "name", "idx_" + tableName + "_" + str(len(classIndexes)))
+                uniq = jsonBoolOr(named, "unique", false)
+                wh = jsonStrOr(named, "where", "")
+                classIndexes.push(IndexMeta(idxName, cols, uniq, wh))
+            } else if aName == "check" {
+                expr = jsonStrOr(named, "expr", "")
+                if len(expr) == 0 && args.len() > 0 {
+                    expr = args.at(0).asStr()
+                }
+                chkName = jsonStrOr(named, "name", "chk_" + tableName + "_" + str(len(classChecks)))
+                classChecks.push(CheckMeta(chkName, expr))
+            }
+        }
+    }
+
+    meta = TableMeta(modelName, tableName)
+    fields = tinfo.get("fields")
+    for fi in range(fields.len()) {
+        fObj = fields.at(fi)
+        fName = jsonStrOr(fObj, "name", "")
+        fType = jsonStrOr(fObj, "type", "str")
+        col = ColumnMeta(fName, camelToSnake(fName), upTypeToSqlType(fType), upTypeIsOptional(fType))
+        col.upType = fType
+        isRelationField = false
+        for ai in range(annCount) {
+            a = anns.at(ai)
+            if jsonStrOr(a, "kind", "") != "field" || jsonStrOr(a, "owner", "") != modelName || jsonStrOr(a, "target", "") != fName {
+                continue
+            }
+            if applyFieldAnnotation(a, modelName, tableName, fName, col, meta, classIndexes) {
+                isRelationField = true
+            }
+        }
+        if !isRelationField {
+            meta.addColumn(col)
+        }
+    }
+
+    for i in range(len(classIndexes)) {
+        idx = classIndexes[i]
+        resolved = List<str>()
+        for j in range(len(idx.columns)) {
+            cn = idx.columns[j]
+            found = meta.findColumn(cn)
+            if found != nil {
+                resolved.push((found as ColumnMeta).columnName)
+            } else {
+                resolved.push(camelToSnake(cn))
+            }
+        }
+        meta.addIndex(IndexMeta(idx.name, resolved, idx.unique, idx.whereClause))
+    }
+    for i in range(len(classChecks)) {
+        meta.checks.push(classChecks[i])
+    }
+    return meta
+}
+
+## Reflect a TableMeta from a compile-time `reflect.typeInfoJson<T>()` string and the program's `reflect.annotationsJson()`.
+##
+## @param typeInfoJsonStr Output of `reflect.typeInfoJson<MyModel>()`.
+## @return TableMeta populated from compile-time type info and `@` annotations.
+func schemaFromTypeInfo(typeInfoJsonStr: str) -> TableMeta {
+    return schemaFromReflectJson(typeInfoJsonStr, reflect.annotationsJson())
+}
+
+## List all model class names decorated with `@table(...)` across the compiled program.
+##
+## @return Ordered list of `@table`-annotated model class names.
+func schemaDiscoverTableModelNames() -> List<str> {
+    anns = json.parse(reflect.annotationsJson())
+    seen = Map<str, int>()
+    out = List<str>()
+    for i in range(anns.len()) {
+        a = anns.at(i)
+        if jsonStrOr(a, "kind", "") == "class" && jsonStrOr(a, "name", "") == "table" {
+            mName = jsonStrOr(a, "target", "")
+            if len(mName) > 0 && !seen.has(mName) {
+                seen[mName] = 1
+                out.push(mName)
+            }
+        }
+    }
+    return out
+}
