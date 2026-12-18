@@ -267,9 +267,11 @@ class MssqlDriver : DbDriver {
             if erc != SQL_SUCCESS && erc != SQL_SUCCESS_WITH_INFO {
                 throw ormErr(OrmErrorKind.Query, "ODBC SQLExecDirect failed with code " + str(erc), "", sql)
             }
-            return emptyResultSet()
-        } finally {
             _ = odbcFreeHandle(SQL_HANDLE_STMT as int16, stmt)
+            return emptyResultSet()
+        } catch e {
+            _ = odbcFreeHandle(SQL_HANDLE_STMT as int16, stmt)
+            throw e
         }
     }
 

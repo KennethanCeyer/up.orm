@@ -137,9 +137,11 @@ class DuckDbDriver : DbDriver {
             if rc != 0 {
                 throw ormErr(OrmErrorKind.Query, "duckdb_query failed", "", sql)
             }
-            return emptyResultSet()
-        } finally {
             duckDestroyResult(resMem.ptr())
+            return emptyResultSet()
+        } catch e {
+            duckDestroyResult(resMem.ptr())
+            throw e
         }
     }
 

@@ -352,9 +352,11 @@ class SqliteDriver : DbDriver {
                     throw ormErr(kind, errText, "", sql)
                 }
             }
-        } finally {
+        } catch e {
             _ = sqliteFinalize(stmt)
+            throw e
         }
+        _ = sqliteFinalize(stmt)
         changes = int(sqliteChanges(this.handle))
         lastId = sqliteLastInsertRowid(this.handle)
         return ResultSet(cols, rawRows, changes, lastId)

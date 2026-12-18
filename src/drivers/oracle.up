@@ -196,9 +196,11 @@ class OracleDriver : DbDriver {
             if erc != 0 {
                 throw ormErr(OrmErrorKind.Query, "Oracle dpiStmt_execute failed", "", sql)
             }
-            return emptyResultSet()
-        } finally {
             _ = odpiStmtRelease(stmt)
+            return emptyResultSet()
+        } catch e {
+            _ = odpiStmtRelease(stmt)
+            throw e
         }
     }
 
