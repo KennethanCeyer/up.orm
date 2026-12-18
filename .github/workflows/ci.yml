@@ -109,6 +109,29 @@ jobs:
           & .\quickstart.exe 2>&1 | ForEach-Object { Write-Host $_ }
           $qsExit = $LASTEXITCODE
           Remove-Item -Force quickstart.exe -ErrorAction SilentlyContinue
-          if ($qsExit -ne 0) { throw "quickstart failed on Windows (exit $qsExit)" }
+          if ($qsExit -ne 0) {
+            @'
+import { SqlValue, col, dbSqlite, sqlStr, sqliteIsAvailable, sqliteVersion } from src.mod
+func main() {
+    print("STEP1 avail=", sqliteIsAvailable())
+    print("STEP2 ver=", sqliteVersion())
+    db = dbSqlite(":memory:")
+    print("STEP3 opened=", db.isOpen())
+    _ = db.rawExec("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)")
+    print("STEP4 ddl ok")
+    _ = db.rawExec("INSERT INTO t (v) VALUES (?)", [sqlStr("hello")])
+    print("STEP5 insert ok")
+    rs = db.rawQuery("SELECT id, v FROM t")
+    print("STEP6 rows=", rs.rowCount(), "v=", rs.one().getStr("v"))
+    db.close()
+    print("STEP7 closed ok")
+}
+'@ | Set-Content -Path _win_probe.up -Encoding UTF8
+            & up.exe build -o _win_probe.exe _win_probe.up
+            & .\_win_probe.exe 2>&1 | ForEach-Object { Write-Host $_ }
+            Write-Host "PROBE EXIT: $LASTEXITCODE"
+            Remove-Item -Force _win_probe.up, _win_probe.exe -ErrorAction SilentlyContinue
+            throw "quickstart failed on Windows (exit $qsExit)"
+          }
           & up.exe test --no-cache tests/
           if ($LASTEXITCODE -ne 0) { throw "up test failed on Windows" }
