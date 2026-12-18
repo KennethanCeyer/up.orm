@@ -1,0 +1,879 @@
+# up.orm: Versioned Migration Runner, SHA-256 Checksum Verification, Distributed Lock, Database Introspection, Model Codegen, and Mermaid/DOT ERD Exporters
+
+import crypto
+import time
+import {
+    DialectKind,
+    OrmErrorKind,
+    SqlType,
+    SqlValue,
+    ormErr,
+    sqlInt,
+    sqlStr,
+    sqlTypeName
+} from types
+import {
+    ColumnMeta,
+    ForeignKeyMeta,
+    IndexMeta,
+    TableMeta
+} from schema
+import { col } from query
+import { Database } from database
+import {
+    DdlOptions,
+    DdlPlan,
+    SchemaGraph,
+    compileDiffDdl,
+    diffSchemaGraphs,
+    parseSqlTypeName
+} from migrations.graph
+
+## Internal migration history table name managed by Migrator.
+const MIGRATIONS_TABLE: str = "_up_orm_migrations"
+
+## Internal distributed migration lock lease table name managed by Migrator.
+const MIGRATION_LOCK_TABLE: str = "_up_orm_migration_lock"
+
+## Advisory lock key hash used on PostgreSQL and CockroachDB.
+const PG_ADVISORY_LOCK_KEY: int = 738192641
+
+## Declarative versioned database migration containing forward (`upSql`) and rollback (`downSql`) SQL statements.
+class Migration {
+    version: str
+    name: str
+    upSql: List<str>
+    downSql: List<str>
+    allowDestructive: bool
+
+    ## Construct a versioned Migration.
+    ##
+    ## @param version Monotonically sortable version identifier (for example "20260101_001").
+    ## @param name Short descriptive migration slug (for example "create_users").
+    ## @param upSql Ordered list of forward DDL/DML SQL statements.
+    ## @param downSql Ordered list of rollback DDL/DML SQL statements.
+    ## @param allowDestructive True when this migration explicitly permits destructive changes.
+    func init(
+        version: str,
+        name: str,
+        upSql: List<str>,
+        downSql: List<str> = List<str>(),
+        allowDestructive: bool = false
+    ) {
+        this.version = version
+        this.name = name
+        this.upSql = upSql
+        this.downSql = downSql
+        this.allowDestructive = allowDestructive
+    }
+
+    ## Compute the canonical SHA-256 hex checksum of this migration's version, name, and UP SQL statements.
+    ##
+    ## @return 64-character lowercase SHA-256 hex digest.
+    func checksum() -> str {
+        sb = StrBuf()
+        sb.append(this.version + "|" + this.name + "|")
+        for i in range(len(this.upSql)) {
+            sb.append(this.upSql[i].trim() + ";\n")
+        }
+        return crypto.sha256(sb.str())
+    }
+}
+
+## Build a Migration directly from a compiled DdlPlan.
+##
+## @param version Monotonic version identifier.
+## @param name Descriptive migration name.
+## @param plan Compiled DdlPlan from `compileDiffDdl`.
+## @return Ready-to-apply Migration.
+func migrationFromPlan(version: str, name: str, plan: DdlPlan) -> Migration {
+    return Migration(version, name, plan.upSql, plan.downSql, plan.destructive)
+}
+
+## Record of a migration persisted in `_up_orm_migrations`.
+class AppliedMigration {
+    version: str
+    name: str
+    checksum: str
+    appliedAt: int
+    executionMs: int
+
+    ## Create an AppliedMigration entry.
+    ##
+    ## @param version Migration version identifier.
+    ## @param name Migration descriptive name.
+    ## @param checksum SHA-256 digest recorded at apply time.
+    ## @param appliedAt Epoch millisecond timestamp when applied.
+    ## @param executionMs Execution duration in milliseconds.
+    func init(version: str, name: str, checksum: str, appliedAt: int, executionMs: int) {
+        this.version = version
+        this.name = name
+        this.checksum = checksum
+        this.appliedAt = appliedAt
+        this.executionMs = executionMs
+    }
+}
+
+## Summary of applied, pending, and checksum-drifted migrations returned by `Migrator.status()`.
+class MigrationStatus {
+    applied: List<AppliedMigration>
+    pending: List<Migration>
+    drifted: List<str>
+
+    ## Create a MigrationStatus snapshot.
+    ##
+    ## @param applied Migrations currently recorded in `_up_orm_migrations`.
+    ## @param pending Migrations registered in code but not yet applied.
+    ## @param drifted Version IDs whose recorded checksum no longer matches current migration SQL.
+    func init(applied: List<AppliedMigration>, pending: List<Migration>, drifted: List<str>) {
+        this.applied = applied
+        this.pending = pending
+        this.drifted = drifted
+    }
+
+    ## Return true when all registered migrations are applied and zero checksum drift exists.
+    ##
+    ## @return True when database schema is completely up to date and verified.
+    func isUpToDate() -> bool {
+        return len(this.pending) == 0 && len(this.drifted) == 0
+    }
+}
+
+## Build TableMeta for the internal `_up_orm_migrations` history table.
+##
+## @return TableMeta for `_up_orm_migrations`.
+func migrationHistoryTableMeta() -> TableMeta {
+    return TableMeta("UpOrmMigration", MIGRATIONS_TABLE)
+        .addColumn(ColumnMeta("version", "version", SqlType.Str, false).primaryKey(false))
+        .addColumn(ColumnMeta("name", "name", SqlType.Str, false))
+        .addColumn(ColumnMeta("checksum", "checksum", SqlType.Str, false))
+        .addColumn(ColumnMeta("appliedAt", "applied_at", SqlType.Int64, false))
+        .addColumn(ColumnMeta("executionMs", "execution_ms", SqlType.Int64, false))
+}
+
+## Build TableMeta for the internal `_up_orm_migration_lock` distributed lease table.
+##
+## @return TableMeta for `_up_orm_migration_lock`.
+func migrationLockTableMeta() -> TableMeta {
+    return TableMeta("UpOrmMigrationLock", MIGRATION_LOCK_TABLE)
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("owner", "owner", SqlType.Str, false))
+        .addColumn(ColumnMeta("acquiredAt", "acquired_at", SqlType.Int64, false))
+        .addColumn(ColumnMeta("expiresAt", "expires_at", SqlType.Int64, false))
+}
+
+## Distributed migration lock supporting PostgreSQL advisory locks, MySQL GET_LOCK, and lease-table eviction with stale-lock timeout.
+class MigrationLock {
+    db: Database
+    ownerId: str
+    leaseMs: int
+    acquired: bool
+
+    ## Create a MigrationLock bound to a Database.
+    ##
+    ## @param db Target Database.
+    ## @param ownerId Unique process/runner owner identifier.
+    ## @param leaseMs Lock lease TTL in milliseconds before considered stale (default 30000ms).
+    func init(db: Database, ownerId: str = "uporm-runner", leaseMs: int = 30000) {
+        this.db = db
+        this.ownerId = ownerId
+        this.leaseMs = leaseMs
+        this.acquired = false
+    }
+
+    ## Compile the dialect-native advisory lock acquire statement, or empty string when using lease-table locking.
+    ##
+    ## @param dialectKind DialectKind enum value.
+    ## @return Advisory lock SQL statement or "".
+    func nativeAcquireSql(dialectKind: int) -> str {
+        if dialectKind == DialectKind.Postgres || dialectKind == DialectKind.CockroachDb {
+            return "SELECT pg_advisory_lock(" + str(PG_ADVISORY_LOCK_KEY) + ")"
+        }
+        if dialectKind == DialectKind.Mysql || dialectKind == DialectKind.MariaDb {
+            secs = this.leaseMs / 1000
+            if secs < 1 { secs = 1 }
+            return "SELECT GET_LOCK('up_orm_migrations', " + str(secs) + ")"
+        }
+        return ""
+    }
+
+    ## Compile the dialect-native advisory lock release statement, or empty string when using lease-table locking.
+    ##
+    ## @param dialectKind DialectKind enum value.
+    ## @return Advisory unlock SQL statement or "".
+    func nativeReleaseSql(dialectKind: int) -> str {
+        if dialectKind == DialectKind.Postgres || dialectKind == DialectKind.CockroachDb {
+            return "SELECT pg_advisory_unlock(" + str(PG_ADVISORY_LOCK_KEY) + ")"
+        }
+        if dialectKind == DialectKind.Mysql || dialectKind == DialectKind.MariaDb {
+            return "SELECT RELEASE_LOCK('up_orm_migrations')"
+        }
+        return ""
+    }
+
+    ## Acquire the migration lock, automatically evicting expired stale leases and throwing MigrationError if currently held.
+    func acquire() {
+        this.db.createTable(migrationLockTableMeta(), true)
+        dk = this.db.dialectKind()
+        nativeSql = this.nativeAcquireSql(dk)
+        if len(nativeSql) > 0 && !this.db.router.primary.supportsStructuredExec() {
+            _ = this.db.rawQuery(nativeSql, List<SqlValue>())
+        }
+        now = time.nowMs()
+        rs = this.db.query(MIGRATION_LOCK_TABLE).filter(col("id").eqInt(1)).all()
+        if !rs.isEmpty() {
+            existing = rs.rows[0]
+            exp = existing.getInt("expires_at")
+            curOwner = existing.getStr("owner")
+            if exp > now && curOwner != this.ownerId {
+                throw ormErr(
+                    OrmErrorKind.Migration,
+                    "migration lock currently held by '" + curOwner + "' until " + str(exp)
+                )
+            }
+            _ = this.db.deleteWhere(MIGRATION_LOCK_TABLE, col("id").eqInt(1))
+        }
+        row = Map<str, SqlValue>()
+        row["id"] = sqlInt(1)
+        row["owner"] = sqlStr(this.ownerId)
+        row["acquired_at"] = sqlInt(now)
+        row["expires_at"] = sqlInt(now + this.leaseMs)
+        _ = this.db.insert(MIGRATION_LOCK_TABLE, row)
+        this.acquired = true
+    }
+
+    ## Release the migration lock if currently acquired.
+    func release() {
+        if !this.acquired { return }
+        this.acquired = false
+        try {
+            _ = this.db.deleteWhere(MIGRATION_LOCK_TABLE, col("id").eqInt(1).andExpr(col("owner").eqStr(this.ownerId)))
+            dk = this.db.dialectKind()
+            nativeSql = this.nativeReleaseSql(dk)
+            if len(nativeSql) > 0 && !this.db.router.primary.supportsStructuredExec() {
+                _ = this.db.rawQuery(nativeSql, List<SqlValue>())
+            }
+        } catch e {
+            _ = 0
+        }
+    }
+
+    ## RAII cleanup invoked automatically by `with lock as lk { ... }`.
+    func close() {
+        this.release()
+    }
+}
+
+## Sort migrations deterministically by version string ascending.
+##
+## @param items Input migrations list.
+## @return Sorted copy.
+func sortMigrations(items: List<Migration>) -> List<Migration> {
+    out = List<Migration>()
+    for i in range(len(items)) { out.push(items[i]) }
+    for i in range(1, len(out)) {
+        cur = out[i]
+        j = i - 1
+        while j >= 0 && out[j].version > cur.version {
+            out[j + 1] = out[j]
+            j -= 1
+        }
+        out[j + 1] = cur
+    }
+    return out
+}
+
+## Versioned database migration runner with SHA-256 integrity checks, locking, rollback, squash, introspection, and ERD export.
+class Migrator {
+    db: Database
+    migrations: List<Migration>
+    ownerId: str
+    leaseMs: int
+
+    ## Construct a Migrator bound to a Database and ordered list of Migrations.
+    ##
+    ## @param db Target Database.
+    ## @param migrations Registered Migration definitions (automatically sorted by version).
+    ## @param ownerId Lock owner identifier for distributed locking.
+    ## @param leaseMs Stale lock timeout in milliseconds (default 30000).
+    func init(
+        db: Database,
+        migrations: List<Migration> = List<Migration>(),
+        ownerId: str = "uporm-migrator",
+        leaseMs: int = 30000
+    ) {
+        this.db = db
+        this.migrations = sortMigrations(migrations)
+        this.ownerId = ownerId
+        this.leaseMs = leaseMs
+    }
+
+    ## Register an additional Migration and maintain deterministic version ordering.
+    ##
+    ## @param m Migration to register.
+    ## @return Self Migrator for chaining.
+    func add(m: Migration) -> Migrator {
+        this.migrations.push(m)
+        this.migrations = sortMigrations(this.migrations)
+        return this
+    }
+
+    ## Ensure internal `_up_orm_migrations` and `_up_orm_migration_lock` tables exist.
+    func ensureTables() {
+        this.db.createTable(migrationHistoryTableMeta(), true)
+        this.db.createTable(migrationLockTableMeta(), true)
+    }
+
+    ## Load all applied migration rows from `_up_orm_migrations` ordered by version ascending.
+    ##
+    ## @return List of AppliedMigration records.
+    func loadApplied() -> List<AppliedMigration> {
+        this.ensureTables()
+        rs = this.db.query(MIGRATIONS_TABLE).orderBy("version").all()
+        out = List<AppliedMigration>()
+        for i in range(rs.rowCount()) {
+            r = rs.rows[i]
+            out.push(AppliedMigration(
+                r.getStr("version"),
+                r.getStr("name"),
+                r.getStr("checksum"),
+                r.getInt("applied_at"),
+                r.getInt("execution_ms")
+            ))
+        }
+        return out
+    }
+
+    ## Inspect applied, pending, and checksum-drifted migrations without mutating the database.
+    ##
+    ## @return MigrationStatus summary.
+    func status() -> MigrationStatus {
+        applied = this.loadApplied()
+        appliedMap = Map<str, AppliedMigration>()
+        for i in range(len(applied)) {
+            appliedMap[applied[i].version] = applied[i]
+        }
+        pending = List<Migration>()
+        drifted = List<str>()
+        for i in range(len(this.migrations)) {
+            m = this.migrations[i]
+            if appliedMap.has(m.version) {
+                rec = appliedMap[m.version]
+                if rec.checksum != m.checksum() {
+                    drifted.push(m.version)
+                }
+            } else {
+                pending.push(m)
+            }
+        }
+        return MigrationStatus(applied, pending, drifted)
+    }
+
+    ## Verify SHA-256 checksum integrity for all applied migrations, throwing MigrationError immediately on tampering.
+    ##
+    ## @return True when every applied migration matches its registered checksum.
+    func verify() -> bool {
+        st = this.status()
+        if len(st.drifted) > 0 {
+            sb = StrBuf()
+            sb.append("migration checksum mismatch (tampered or edited after apply): ")
+            for i in range(len(st.drifted)) {
+                if i > 0 { sb.append(", ") }
+                sb.append(st.drifted[i])
+            }
+            throw ormErr(OrmErrorKind.Migration, sb.str())
+        }
+        return true
+    }
+
+    ## Preview all SQL statements that `migrateUp()` would execute without mutating the database.
+    ##
+    ## @return Flat list of pending UP SQL statements.
+    func plan() -> List<str> {
+        _ = this.verify()
+        st = this.status()
+        stmts = List<str>()
+        for i in range(len(st.pending)) {
+            m = st.pending[i]
+            for j in range(len(m.upSql)) {
+                stmts.push(m.upSql[j])
+            }
+        }
+        return stmts
+    }
+
+    ## Execute a single DDL/DML migration statement against the underlying database.
+    func execStatement(sql: str) {
+        s = sql.trim()
+        if len(s) == 0 { return }
+        _ = this.db.rawExec(s, List<SqlValue>())
+    }
+
+    ## Apply all pending migrations under a distributed migration lock after verifying existing checksums.
+    ##
+    ## @return List of newly AppliedMigration records.
+    func migrateUp() -> List<AppliedMigration> {
+        this.ensureTables()
+        lock = MigrationLock(this.db, this.ownerId, this.leaseMs)
+        lock.acquire()
+        newlyApplied = List<AppliedMigration>()
+        try {
+            _ = this.verify()
+            st = this.status()
+            for i in range(len(st.pending)) {
+                m = st.pending[i]
+                t0 = time.nowMs()
+                for j in range(len(m.upSql)) {
+                    this.execStatement(m.upSql[j])
+                }
+                elapsed = time.nowMs() - t0
+                now = time.nowMs()
+                chk = m.checksum()
+                rec = Map<str, SqlValue>()
+                rec["version"] = sqlStr(m.version)
+                rec["name"] = sqlStr(m.name)
+                rec["checksum"] = sqlStr(chk)
+                rec["applied_at"] = sqlInt(now)
+                rec["execution_ms"] = sqlInt(elapsed)
+                _ = this.db.insert(MIGRATIONS_TABLE, rec)
+                newlyApplied.push(AppliedMigration(m.version, m.name, chk, now, elapsed))
+            }
+            lock.release()
+            return newlyApplied
+        } catch e {
+            lock.release()
+            throw e
+        }
+    }
+
+    ## Roll back the most recently applied `steps` migrations under a distributed migration lock.
+    ##
+    ## @param steps Number of applied migrations to revert (default 1).
+    ## @return List of reverted migration version strings in rollback order.
+    func migrateDown(steps: int = 1) -> List<str> {
+        this.ensureTables()
+        if steps <= 0 { return List<str>() }
+        lock = MigrationLock(this.db, this.ownerId, this.leaseMs)
+        lock.acquire()
+        reverted = List<str>()
+        try {
+            applied = this.loadApplied()
+            byVer = Map<str, Migration>()
+            for i in range(len(this.migrations)) {
+                byVer[this.migrations[i].version] = this.migrations[i]
+            }
+            remaining = steps
+            idx = len(applied) - 1
+            while idx >= 0 && remaining > 0 {
+                ver = applied[idx].version
+                if !byVer.has(ver) {
+                    throw ormErr(OrmErrorKind.Migration, "cannot roll back unknown migration version '" + ver + "'")
+                }
+                m = byVer[ver]
+                for j in range(len(m.downSql)) {
+                    this.execStatement(m.downSql[j])
+                }
+                _ = this.db.deleteWhere(MIGRATIONS_TABLE, col("version").eqStr(ver))
+                reverted.push(ver)
+                remaining -= 1
+                idx -= 1
+            }
+            lock.release()
+            return reverted
+        } catch e {
+            lock.release()
+            throw e
+        }
+    }
+
+    ## Migrate forward or backward to an exact target migration version.
+    ##
+    ## @param targetVersion Desired version string (use "" to roll back all migrations).
+    ## @return List of applied or reverted version identifiers.
+    func migrateTo(targetVersion: str) -> List<str> {
+        this.ensureTables()
+        if len(targetVersion) == 0 {
+            applied = this.loadApplied()
+            return this.migrateDown(len(applied))
+        }
+        # Verify target exists
+        foundTarget = false
+        for i in range(len(this.migrations)) {
+            if this.migrations[i].version == targetVersion { foundTarget = true }
+        }
+        if !foundTarget {
+            throw ormErr(OrmErrorKind.Migration, "target migration version '" + targetVersion + "' not found")
+        }
+        applied = this.loadApplied()
+        currentVer = ""
+        if len(applied) > 0 { currentVer = applied[len(applied) - 1].version }
+        if currentVer == targetVersion { return List<str>() }
+
+        # Roll back if ahead of target
+        if len(currentVer) > 0 && currentVer > targetVersion {
+            toDrop = 0
+            for i in range(len(applied)) {
+                if applied[i].version > targetVersion { toDrop += 1 }
+            }
+            return this.migrateDown(toDrop)
+        }
+
+        # Apply forward up to and including targetVersion
+        lock = MigrationLock(this.db, this.ownerId, this.leaseMs)
+        lock.acquire()
+        touched = List<str>()
+        try {
+            _ = this.verify()
+            st = this.status()
+            for i in range(len(st.pending)) {
+                m = st.pending[i]
+                if m.version > targetVersion { break }
+                t0 = time.nowMs()
+                for j in range(len(m.upSql)) {
+                    this.execStatement(m.upSql[j])
+                }
+                elapsed = time.nowMs() - t0
+                now = time.nowMs()
+                rec = Map<str, SqlValue>()
+                rec["version"] = sqlStr(m.version)
+                rec["name"] = sqlStr(m.name)
+                rec["checksum"] = sqlStr(m.checksum())
+                rec["applied_at"] = sqlInt(now)
+                rec["execution_ms"] = sqlInt(elapsed)
+                _ = this.db.insert(MIGRATIONS_TABLE, rec)
+                touched.push(m.version)
+            }
+            lock.release()
+            return touched
+        } catch e {
+            lock.release()
+            throw e
+        }
+    }
+
+    ## Roll back all applied migrations and return the count of reverted migrations.
+    ##
+    ## @return Number of migrations rolled back.
+    func reset() -> int {
+        applied = this.loadApplied()
+        reverted = this.migrateDown(len(applied))
+        return len(reverted)
+    }
+
+    ## Squash all registered migrations into a single consolidated Migration with reversed DOWN statements.
+    ##
+    ## @param newVersion Version identifier for the squashed migration.
+    ## @param newName Descriptive name for the squashed migration.
+    ## @return Single squashed Migration combining all UP statements in order and DOWN statements in reverse order.
+    func squash(newVersion: str, newName: str) -> Migration {
+        allUp = List<str>()
+        allDown = List<str>()
+        anyDestructive = false
+        for i in range(len(this.migrations)) {
+            m = this.migrations[i]
+            if m.allowDestructive { anyDestructive = true }
+            for j in range(len(m.upSql)) { allUp.push(m.upSql[j]) }
+        }
+        i = len(this.migrations) - 1
+        while i >= 0 {
+            m = this.migrations[i]
+            for j in range(len(m.downSql)) { allDown.push(m.downSql[j]) }
+            i -= 1
+        }
+        return Migration(newVersion, newName, allUp, allDown, anyDestructive)
+    }
+
+    ## Compute a compiled DdlPlan comparing the live introspected database schema against a desired target SchemaGraph.
+    ##
+    ## @param target Desired SchemaGraph.
+    ## @param opts DdlOptions controlling destructive safety and dialect flags.
+    ## @return Compiled DdlPlan for the active Database dialect.
+    func diff(target: SchemaGraph, opts: DdlOptions = DdlOptions()) -> DdlPlan {
+        current = introspectDatabase(this.db)
+        sd = diffSchemaGraphs(current, target)
+        return compileDiffDdl(sd, this.db.dialectKind(), opts)
+    }
+
+    ## Introspect the live database and return a normalized SchemaGraph.
+    ##
+    ## @return Introspected SchemaGraph.
+    func introspect() -> SchemaGraph {
+        return introspectDatabase(this.db)
+    }
+}
+
+## Convert a snake_case table or column name into PascalCase (for model names) or camelCase (for field names).
+##
+## @param snake Input snake_case string.
+## @param pascal True for PascalCase, false for camelCase.
+## @return Converted identifier string.
+func snakeToCamel(snake: str, pascal: bool = false) -> str {
+    parts = snake.split("_")
+    sb = StrBuf()
+    for i in range(len(parts)) {
+        p = parts[i]
+        if len(p) == 0 { continue }
+        first = p.byteAt(0)
+        rest = ""
+        if len(p) > 1 { rest = p.readN(1, len(p) - 1).toStr() }
+        cap = (i == 0 && pascal) || i > 0
+        if cap && first >= 97 && first <= 122 {
+            sb.append(chr(first - 32) + rest)
+        } else if !cap && first >= 65 && first <= 90 {
+            sb.append(chr(first + 32) + rest)
+        } else {
+            sb.append(p)
+        }
+    }
+    return sb.str()
+}
+
+## Map a canonical SqlType back into an idiomatic `up` field type string.
+##
+## @param sqlType SqlType enum discriminant.
+## @param nullable When true, appends "?" optional suffix.
+## @return `up` type string (for example "int", "str?", "Bytes").
+func sqlTypeToUpType(sqlType: int, nullable: bool = false) -> str {
+    base = "str"
+    match sqlType {
+        SqlType.Bool => base = "bool"
+        SqlType.Int64 => base = "int"
+        SqlType.Float64 => base = "float"
+        SqlType.Bytes => base = "Bytes"
+        SqlType.Json => base = "str"
+        _ => base = "str"
+    }
+    if nullable { return base + "?" }
+    return base
+}
+
+## Return the dialect-specific SQL query used to list user tables via `information_schema` or system catalogs.
+##
+## @param dialectKind DialectKind enum value.
+## @return Catalog introspection SQL string.
+func introspectionTablesSql(dialectKind: int) -> str {
+    if dialectKind == DialectKind.Sqlite || dialectKind == DialectKind.LibSql {
+        return "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_up_orm_%' ORDER BY name"
+    }
+    if dialectKind == DialectKind.Postgres || dialectKind == DialectKind.CockroachDb || dialectKind == DialectKind.DuckDb {
+        return "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name NOT LIKE '_up_orm_%' ORDER BY table_name"
+    }
+    if dialectKind == DialectKind.Mysql || dialectKind == DialectKind.MariaDb {
+        return "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' AND table_name NOT LIKE '_up_orm_%' ORDER BY table_name"
+    }
+    if dialectKind == DialectKind.Mssql {
+        return "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'BASE TABLE' AND TABLE_NAME NOT LIKE '_up_orm_%' ORDER BY TABLE_NAME"
+    }
+    if dialectKind == DialectKind.Oracle {
+        return "SELECT TABLE_NAME FROM USER_TABLES WHERE TABLE_NAME NOT LIKE '_UP_ORM_%' ORDER BY TABLE_NAME"
+    }
+    return "SELECT name FROM sqlite_master WHERE type = 'table'"
+}
+
+## Introspect a live Database (SQLite/LibSQL catalog PRAGMAs, MemoryDriver metadata, or SQL catalog queries) into a SchemaGraph.
+##
+## @param db Live Database handle.
+## @param version Optional version tag for the returned SchemaGraph.
+## @return Normalized SchemaGraph representing the current database schema.
+func introspectDatabase(db: Database, version: str = "introspected") -> SchemaGraph {
+    dk = db.dialectKind()
+    if db.router.primary.supportsStructuredExec() {
+        return SchemaGraph(version, dk, db.router.primary.introspectTables())
+    }
+    if dk == DialectKind.Sqlite || dk == DialectKind.LibSql {
+        tblRs = db.rawQuery(introspectionTablesSql(dk), List<SqlValue>())
+        tables = List<TableMeta>()
+        for ti in range(tblRs.rowCount()) {
+            tName = tblRs.rows[ti].at(0).asStr()
+            tm = TableMeta(snakeToCamel(tName, true), tName)
+
+            # Columns via PRAGMA table_info
+            colRs = db.rawQuery("PRAGMA table_info(\"" + tName + "\")", List<SqlValue>())
+            for ci in range(colRs.rowCount()) {
+                cr = colRs.rows[ci]
+                cName = cr.getStr("name")
+                cTypeRaw = cr.getStr("type")
+                notNull = cr.getInt("notnull") != 0
+                isPk = cr.getInt("pk") != 0
+                dflt = ""
+                if !cr.isNull("dflt_value") { dflt = cr.getStr("dflt_value") }
+                cm = ColumnMeta(snakeToCamel(cName, false), cName, parseSqlTypeName(cTypeRaw), !notNull && !isPk)
+                cm.rawSqlType = cTypeRaw
+                cm.isPrimaryKey = isPk
+                if isPk && cm.sqlType == SqlType.Int64 { cm.autoIncrement = true }
+                cm.defaultExpr = dflt
+                _ = tm.addColumn(cm)
+            }
+
+            # Foreign keys via PRAGMA foreign_key_list
+            fkRs = db.rawQuery("PRAGMA foreign_key_list(\"" + tName + "\")", List<SqlValue>())
+            for fi in range(fkRs.rowCount()) {
+                fr = fkRs.rows[fi]
+                fk = ForeignKeyMeta(
+                    fr.getStr("from"),
+                    fr.getStr("table"),
+                    fr.getStr("to"),
+                    fr.getStr("on_delete"),
+                    fr.getStr("on_update")
+                )
+                tm.foreignKeys.push(fk)
+                cOpt = tm.findColumn(fk.column)
+                if cOpt != nil { (cOpt as ColumnMeta).foreignKey = fk }
+            }
+
+            # Indexes via PRAGMA index_list + PRAGMA index_info
+            idxRs = db.rawQuery("PRAGMA index_list(\"" + tName + "\")", List<SqlValue>())
+            for ii in range(idxRs.rowCount()) {
+                ir = idxRs.rows[ii]
+                idxName = ir.getStr("name")
+                if idxName.startsWith("sqlite_autoindex_") { continue }
+                isUniq = ir.getInt("unique") != 0
+                infoRs = db.rawQuery("PRAGMA index_info(\"" + idxName + "\")", List<SqlValue>())
+                idxCols = List<str>()
+                for ki in range(infoRs.rowCount()) {
+                    idxCols.push(infoRs.rows[ki].getStr("name"))
+                }
+                if len(idxCols) > 0 {
+                    _ = tm.addIndex(IndexMeta(idxName, idxCols, isUniq))
+                }
+            }
+            tables.push(tm)
+        }
+        return SchemaGraph(version, dk, tables)
+    }
+    return SchemaGraph(version, dk, db.schema.allTables())
+}
+
+## Reverse-engineer idiomatic `up` model classes with `@table`/`@column`/`@id`/`@foreignKey`/`@index` annotations and docstrings from a SchemaGraph.
+##
+## @param graph SchemaGraph to render as `up` source code.
+## @return Valid `up` source code declaring all models in `graph`.
+func generateUpModels(graph: SchemaGraph) -> str {
+    sb = StrBuf()
+    sb.append("# Auto-generated up.orm models from schema snapshot (" + graph.version + ")\n\n")
+    for ti in range(len(graph.tables)) {
+        t = graph.tables[ti]
+        clsName = t.modelName
+        if len(clsName) == 0 { clsName = snakeToCamel(t.tableName, true) }
+        sb.append("## Model mapped to table `" + t.tableName + "`.\n")
+        sb.append("@table(\"" + t.tableName + "\")\n")
+        for ii in range(len(t.indexes)) {
+            idx = t.indexes[ii]
+            colsJoined = StrBuf()
+            for k in range(len(idx.columns)) {
+                if k > 0 { colsJoined.append(",") }
+                colsJoined.append(idx.columns[k])
+            }
+            sb.append("@index(name = \"" + idx.name + "\", columns = \"" + colsJoined.str() + "\"")
+            if idx.unique { sb.append(", unique = true") }
+            sb.append(")\n")
+        }
+        sb.append("class " + clsName + " {\n")
+        for ci in range(len(t.columns)) {
+            c = t.columns[ci]
+            fName = c.fieldName
+            if len(fName) == 0 { fName = snakeToCamel(c.columnName, false) }
+            if c.isPrimaryKey {
+                if c.autoIncrement { sb.append("    @id(auto = true)\n") }
+                else { sb.append("    @id(auto = false)\n") }
+            }
+            if c.isUnique { sb.append("    @unique\n") }
+            if c.isCreatedAt { sb.append("    @createdAt\n") }
+            if c.isUpdatedAt { sb.append("    @updatedAt\n") }
+            if c.isSoftDelete { sb.append("    @softDelete\n") }
+            if c.isVersion { sb.append("    @version\n") }
+            if c.isEncrypted { sb.append("    @encrypted\n") }
+            if c.isJson { sb.append("    @json\n") }
+            if c.foreignKey != nil {
+                fk = c.foreignKey as ForeignKeyMeta
+                sb.append("    @foreignKey(ref = \"" + fk.refTable + "." + fk.refColumn)
+                sb.append("\", onDelete = \"" + fk.onDelete + "\", onUpdate = \"" + fk.onUpdate + "\")\n")
+            }
+            if len(c.defaultExpr) > 0 {
+                sb.append("    @default(\"" + c.defaultExpr + "\")\n")
+            }
+            sb.append("    @column(\"" + c.columnName + "\"")
+            if len(c.rawSqlType) > 0 {
+                sb.append(", type = \"" + c.rawSqlType + "\"")
+            }
+            if !c.nullable { sb.append(", nullable = false") } else { sb.append(", nullable = true") }
+            sb.append(")\n")
+            sb.append("    " + fName + ": " + sqlTypeToUpType(c.sqlType, c.nullable) + "\n")
+        }
+        sb.append("}\n\n")
+    }
+    return sb.str()
+}
+
+## Export a SchemaGraph as a Mermaid Entity-Relationship Diagram (`erDiagram`).
+##
+## @param graph SchemaGraph to visualize.
+## @return Mermaid `erDiagram` markup string.
+func exportErdMermaid(graph: SchemaGraph) -> str {
+    sb = StrBuf()
+    sb.append("erDiagram\n")
+    for ti in range(len(graph.tables)) {
+        t = graph.tables[ti]
+        sb.append("    " + t.tableName + " {\n")
+        for ci in range(len(t.columns)) {
+            c = t.columns[ci]
+            tLabel = sqlTypeName(c.sqlType)
+            sb.append("        " + tLabel + " " + c.columnName)
+            tags = List<str>()
+            if c.isPrimaryKey { tags.push("PK") }
+            if c.foreignKey != nil { tags.push("FK") }
+            if c.isUnique { tags.push("UK") }
+            if len(tags) > 0 {
+                sb.append(" ")
+                for k in range(len(tags)) {
+                    if k > 0 { sb.append(",") }
+                    sb.append(tags[k])
+                }
+            }
+            sb.append("\n")
+        }
+        sb.append("    }\n")
+    }
+    for ti in range(len(graph.tables)) {
+        t = graph.tables[ti]
+        for fi in range(len(t.foreignKeys)) {
+            fk = t.foreignKeys[fi]
+            sb.append("    " + fk.refTable + " ||--o{ " + t.tableName + " : \"" + fk.column + "\"\n")
+        }
+    }
+    return sb.str()
+}
+
+## Export a SchemaGraph as a Graphviz DOT Entity-Relationship Diagram (`digraph`).
+##
+## @param graph SchemaGraph to visualize.
+## @return Graphviz DOT source string.
+func exportErdDot(graph: SchemaGraph) -> str {
+    sb = StrBuf()
+    sb.append("digraph up_orm_erd {\n")
+    sb.append("    rankdir=LR;\n")
+    sb.append("    node [shape=record, fontname=\"Helvetica\"];\n")
+    for ti in range(len(graph.tables)) {
+        t = graph.tables[ti]
+        sb.append("    \"" + t.tableName + "\" [label=\"{" + t.tableName + "|")
+        for ci in range(len(t.columns)) {
+            c = t.columns[ci]
+            if ci > 0 { sb.append("\\l") }
+            sb.append(c.columnName + " : " + sqlTypeName(c.sqlType))
+            if c.isPrimaryKey { sb.append(" [PK]") }
+            if c.foreignKey != nil { sb.append(" [FK]") }
+            if !c.nullable { sb.append(" NOT NULL") }
+        }
+        sb.append("\\l}\"];\n")
+    }
+    for ti in range(len(graph.tables)) {
+        t = graph.tables[ti]
+        for fi in range(len(t.foreignKeys)) {
+            fk = t.foreignKeys[fi]
+            sb.append("    \"" + t.tableName + "\" -> \"" + fk.refTable)
+            sb.append("\" [label=\"" + fk.column + " -> " + fk.refColumn + "\"];\n")
+        }
+    }
+    sb.append("}\n")
+    return sb.str()
+}

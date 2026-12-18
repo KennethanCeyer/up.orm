@@ -288,9 +288,13 @@ class ConnectionPool {
     ##
     ## @param pc PooledConn being returned.
     func releaseConn(pc: PooledConn) {
+        if this.closed {
+            try { pc.driver.close() } catch e { _ = 0 }
+            return
+        }
         lock.lock(this.mu)
         if this.activeCount > 0 { this.activeCount -= 1 }
-        if this.closed || !pc.driver.isOpen() {
+        if !pc.driver.isOpen() {
             lock.unlock(this.mu)
             try { pc.driver.close() } catch e { _ = 0 }
             return

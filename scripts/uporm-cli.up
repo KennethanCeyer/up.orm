@@ -1,0 +1,112 @@
+# up.orm CLI: Schema drift checker, ERD exporter, and migration runner entrypoint
+#
+# Usage:
+#   up run scripts/uporm-cli.up -- schema check --strict
+#   up run scripts/uporm-cli.up -- schema erd --format mermaid
+#   up run scripts/uporm-cli.up -- schema erd --format dot
+#   up run scripts/uporm-cli.up -- schema introspect
+#   up run scripts/uporm-cli.up -- migrate status
+
+import os
+import {
+    ColumnMeta,
+    DdlOptions,
+    DialectKind,
+    IndexMeta,
+    Migration,
+    Migrator,
+    SchemaGraph,
+    SchemaRegistry,
+    SqlType,
+    TableMeta,
+    compileDiffDdl,
+    dbMemory,
+    dbSqlite,
+    diffSchemaGraphs,
+    exportErdDot,
+    exportErdMermaid,
+    generateUpModels,
+    introspectDatabase,
+    migrationFromPlan,
+    schemaGraphFromRegistry,
+    sqliteIsAvailable
+} from src.mod
+
+## Build the sample application schema used by CLI self-checks and demonstrations.
+func buildCliSchema() -> SchemaRegistry {
+    reg = SchemaRegistry()
+    users = TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("email", "email", SqlType.Str, false).unique())
+        .addColumn(ColumnMeta("name", "name", SqlType.Str, false))
+        .addIndex(IndexMeta("idx_users_email", ["email"], true))
+    orders = TableMeta("Order", "orders")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64, false).references("users", "id", "CASCADE"))
+        .addColumn(ColumnMeta("total", "total", SqlType.Float64, false))
+        .addIndex(IndexMeta("idx_orders_user", ["user_id"], false))
+    reg.register(users, true)
+    reg.register(orders, true)
+    return reg
+}
+
+## CLI entrypoint supporting `schema check --strict`, `schema erd`, `schema introspect`, and `migrate status`.
+func main() {
+    args = os.args()
+    cmd = "schema"
+    sub = "check"
+    strict = false
+    format = "mermaid"
+    for i in range(1, len(args)) {
+        a = args[i]
+        if a == "schema" || a == "migrate" { cmd = a }
+        else if a == "check" || a == "erd" || a == "introspect" || a == "status" || a == "plan" { sub = a }
+        else if a == "--strict" { strict = true }
+        else if a == "--format" && i + 1 < len(args) { format = args[i + 1] }
+        else if a == "dot" || a == "mermaid" { format = a }
+    }
+
+    reg = buildCliSchema()
+    desired = schemaGraphFromRegistry(reg, "20260101_001", DialectKind.Sqlite)
+
+    db = dbMemory()
+    if sqliteIsAvailable() {
+        db = dbSqlite(":memory:")
+    }
+    with db as activeDb {
+        initPlan = compileDiffDdl(diffSchemaGraphs(SchemaGraph("0", DialectKind.Sqlite), desired), activeDb.dialectKind(), DdlOptions())
+        mig = Migrator(activeDb, [migrationFromPlan("20260101_001", "initial_schema", initPlan)])
+
+        if cmd == "schema" && sub == "erd" {
+            if format == "dot" {
+                print(exportErdDot(desired))
+            } else {
+                print(exportErdMermaid(desired))
+            }
+            return
+        }
+
+        _ = mig.migrateUp()
+        if cmd == "schema" && sub == "introspect" {
+            actual = introspectDatabase(activeDb)
+            print(generateUpModels(actual))
+            return
+        }
+        if cmd == "migrate" && sub == "status" {
+            st = mig.status()
+            print("Applied: " + str(len(st.applied)) + " | Pending: " + str(len(st.pending)) + " | Drifted: " + str(len(st.drifted)))
+            return
+        }
+
+        actual = introspectDatabase(activeDb)
+        diff = diffSchemaGraphs(actual, desired)
+        if diff.isEmpty() {
+            print("up.orm schema check: OK (0 drift)")
+            return
+        }
+        print(diff.summary())
+        if strict {
+            os.exit(1)
+        }
+    }
+}

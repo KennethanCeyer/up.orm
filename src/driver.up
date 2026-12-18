@@ -190,6 +190,11 @@ abstract class DbDriver {
     ## Return true if this driver natively evaluates QuerySpec IR directly (used by MemoryDriver).
     virtual func supportsStructuredExec() -> bool { return false }
 
+    ## Return introspected TableMeta definitions for drivers that hold in-memory schema metadata.
+    virtual func introspectTables() -> List<TableMeta> {
+        return List<TableMeta>()
+    }
+
     ## Structured CREATE TABLE hook (defaults to compiling DDL via SqlDialect).
     virtual func execCreateTable(meta: TableMeta, ifNotExists: bool = true) {
         sql = this.dialect().compileCreateTable(meta, ifNotExists)

@@ -1,0 +1,962 @@
+# up.orm: Comprehensive API, branch, error-path, multi-dialect, and wire-protocol completeness test suite
+
+import bytes
+import cancel
+import crypto
+import net
+import tcp
+import time
+import {
+    CheckMeta,
+    CockroachDriver,
+    ColumnMeta,
+    ConnectionPool,
+    Database,
+    DbDriver,
+    DialectKind,
+    Expr,
+    ForeignKeyMeta,
+    HookContext,
+    HookEvent,
+    HookRegistry,
+    IncludeStrategy,
+    IndexMeta,
+    IsolationLevel,
+    LibSqlDriver,
+    LockMode,
+    MemoryDriver,
+    MysqlDriver,
+    OrderSpec,
+    OrmError,
+    OrmErrorKind,
+    PoolConfig,
+    PostgresDriver,
+    PreparedStmtLru,
+    QueryBuilder,
+    QueryLogEntry,
+    QueryLogger,
+    RelationKind,
+    RelationMeta,
+    ReplicaRouter,
+    ResultSet,
+    Row,
+    SchemaRegistry,
+    SortDir,
+    SqlType,
+    SqlValue,
+    SqliteDriver,
+    TableMeta,
+    binExpr,
+    camelToSnake,
+    caseWhen,
+    col,
+    dbCockroach,
+    dbFromDriver,
+    dbMariaDb,
+    dbMemory,
+    dbMysql,
+    dbPostgres,
+    dbSqlite,
+    dialectFor,
+    dialectKindName,
+    driverMissingErr,
+    emptyResultSet,
+    evalAggOnGroup,
+    evalExprOnRow,
+    fnAvg,
+    fnCoalesce,
+    fnCount,
+    fnCountAll,
+    fnCountDistinct,
+    fnExpr,
+    fnMax,
+    fnMin,
+    fnStringAgg,
+    fnSum,
+    hookEventName,
+    isolationLevelSql,
+    mssqlBuildOdbcConnStr,
+    mysqlFramePacket,
+    oracleBuildEzConnect,
+    ormDecryptStr,
+    ormEncryptStr,
+    ormErr,
+    ormErrorCode,
+    ormErrorKindName,
+    paramExpr,
+    parseDsn,
+    parseRelationKind,
+    pgEncodeCopyData,
+    pgEncodeCopyDone,
+    pgEncodeExtendedQuery,
+    pgEncodePassword,
+    pgEncodeSaslInitial,
+    pgEncodeSaslResponse,
+    pgEncodeStartup,
+    pgParseCommandTag,
+    pgScramClientFinal,
+    queryFrom,
+    rawExpr,
+    sqlBool,
+    sqlBytes,
+    sqlDate,
+    sqlDecimal,
+    sqlFloat,
+    sqlInt,
+    sqlJson,
+    sqlLikeMatch,
+    sqlNull,
+    sqlOptBool,
+    sqlOptFloat,
+    sqlOptInt,
+    sqlOptStr,
+    sqlStr,
+    sqlTime,
+    sqlTimestamp,
+    sqlTypeName,
+    sqlUuid,
+    sqliteIsAvailable,
+    starExpr,
+    tcol,
+    tdsEncodePacket,
+    upTypeIsOptional,
+    upTypeToSqlType,
+    validateTableMeta,
+    winAvg,
+    winDenseRank,
+    winLag,
+    winLead,
+    winRank,
+    winRowNumber,
+    winSum
+} from mod
+
+## Build a PostgreSQL wire frame for SCRAM / Extended Query / COPY tests.
+func covPgFrame(msgType: int, body: List<int>) -> str {
+    n = len(body) + 4
+    out = bytes.alloc(5 + len(body))
+    _ = out.set(0, msgType)
+    _ = out.set(1, (n >> 24) & 255)
+    _ = out.set(2, (n >> 16) & 255)
+    _ = out.set(3, (n >> 8) & 255)
+    _ = out.set(4, n & 255)
+    for i in range(len(body)) { _ = out.set(5 + i, body[i] & 255) }
+    return out.toStr()
+}
+
+## Mock PostgreSQL server exercising SCRAM-SHA-256 (10 -> 11 -> 12), Extended Query with params, COPY IN, and UNLISTEN.
+func runMockPgScramExtendedServer(lfd: int) -> int {
+    cfd = net.accept(lfd)
+    if cfd < 0 { return 0 }
+    # 1. Startup -> SASL(10)
+    _ = net.readFd(cfd, 1024)
+    sasl10 = [0, 0, 0, 10, 83, 67, 82, 65, 77, 45, 83, 72, 65, 45, 50, 53, 54, 0, 0]
+    _ = net.writeAllFd(cfd, covPgFrame(82, sasl10))
+
+    # 2. Read SASLInitialResponse -> reply SASLContinue(11)
+    _ = net.readFd(cfd, 1024)
+    saltB64 = crypto.b64Enc("saltsalt12345678")
+    srvFirst = "r=cnonce123snonce,s=" + saltB64 + ",i=4"
+    sasl11 = [0, 0, 0, 11]
+    for i in range(len(srvFirst)) { sasl11.push(srvFirst.byteAt(i)) }
+    _ = net.writeAllFd(cfd, covPgFrame(82, sasl11))
+
+    # 3. Read SASLResponse -> reply SASLFinal(12) + AuthOk(0) + ReadyForQuery('I')
+    _ = net.readFd(cfd, 1024)
+    sasl12 = [0, 0, 0, 12, 118, 61, 111, 107]
+    authOk = [0, 0, 0, 0]
+    ready = covPgFrame(90, [73])
+    _ = net.writeAllFd(cfd, covPgFrame(82, sasl12) + covPgFrame(82, authOk) + ready)
+
+    # 4. Extended Query (Parse/Bind/Describe/Execute/Sync) -> ParseComplete('1'), BindComplete('2'), RowDescription, DataRow(with NULL + text), CommandComplete, ReadyForQuery
+    _ = net.readFd(cfd, 2048)
+    pc = covPgFrame(49, List<int>())
+    bc = covPgFrame(50, List<int>())
+    rd = [0, 2, 97, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 23, 0, 4, 255, 255, 255, 255, 0, 0, 98, 0, 0, 0, 0, 0, 0, 0, 0, 0, 25, 0, 4, 255, 255, 255, 255, 0, 0]
+    dr = [0, 2, 255, 255, 255, 255, 0, 0, 0, 2, 104, 105]
+    cc = [83, 69, 76, 69, 67, 84, 32, 49, 0]
+    _ = net.writeAllFd(cfd, pc + bc + covPgFrame(84, rd) + covPgFrame(68, dr) + covPgFrame(67, cc) + ready)
+
+    # 5. Execute INSERT -> CommandComplete("INSERT 0 2")
+    _ = net.readFd(cfd, 2048)
+    ccIns = [73, 78, 83, 69, 82, 84, 32, 48, 32, 50, 0]
+    _ = net.writeAllFd(cfd, pc + bc + covPgFrame(67, ccIns) + ready)
+
+    # 6. Ping SELECT 1 -> return 1 row so ping() returns true
+    _ = net.readFd(cfd, 1024)
+    rdPing = [0, 1, 111, 107, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 23, 0, 4, 255, 255, 255, 255, 0, 0]
+    drPing = [0, 1, 0, 0, 0, 1, 49]
+    ccPing = [83, 69, 76, 69, 67, 84, 32, 49, 0]
+    _ = net.writeAllFd(cfd, covPgFrame(84, rdPing) + covPgFrame(68, drPing) + covPgFrame(67, ccPing) + ready)
+
+    # 7. LISTEN
+    _ = net.readFd(cfd, 1024)
+    ccOk = [79, 75, 0]
+    _ = net.writeAllFd(cfd, covPgFrame(67, ccOk) + ready)
+
+    # 8. Terminate
+    _ = net.readFd(cfd, 64)
+    _ = net.closeFd(cfd)
+    return 1
+}
+
+## Build a MySQL length-encoded string byte sequence for mock ResultSet packets.
+func mockMyLenStr(s: str) -> List<int> {
+    out = List<int>()
+    out.push(len(s) & 255)
+    for i in range(len(s)) { out.push(s.byteAt(i)) }
+    return out
+}
+
+## Mock MySQL server returning a complete multi-column Text ResultSet (with NULL 0xFB + text values + EOF packets).
+func runMockMysqlResultSetServer(lfd: int) -> int {
+    cfd = net.accept(lfd)
+    if cfd < 0 { return 0 }
+    # Initial Handshake v10
+    hs = List<int>()
+    hs.push(10)
+    ver = "8.0.40-rs"
+    for i in range(len(ver)) { hs.push(ver.byteAt(i)) }
+    hs.push(0)
+    for _ in range(4) { hs.push(1) }
+    for i in range(8) { hs.push(65 + i) }
+    hs.push(0)
+    hs.push(255)
+    hs.push(247)
+    hs.push(45)
+    hs.push(2)
+    hs.push(0)
+    hs.push(255)
+    hs.push(129)
+    hs.push(21)
+    for _ in range(10) { hs.push(0) }
+    for i in range(12) { hs.push(73 + i) }
+    hs.push(0)
+    plug = "caching_sha2_password"
+    for i in range(len(plug)) { hs.push(plug.byteAt(i)) }
+    hs.push(0)
+    hsBuf = bytes.alloc(len(hs))
+    for i in range(len(hs)) { _ = hsBuf.set(i, hs[i]) }
+    _ = net.writeAllFd(cfd, mysqlFramePacket(0, hsBuf).toStr())
+
+    # Auth -> OK
+    _ = net.readFd(cfd, 1024)
+    okBody = bytes.alloc(7)
+    _ = okBody.set(0, 0)
+    _ = net.writeAllFd(cfd, mysqlFramePacket(2, okBody).toStr())
+
+    # COM_QUERY -> Text ResultSet with 2 columns ("id", "note") and 1 row ("42", NULL)
+    _ = net.readFd(cfd, 1024)
+    colCountPkt = bytes.alloc(1)
+    _ = colCountPkt.set(0, 2)
+
+    # ColumnDefinition41 for "id" (type 3 = LONG) and "note" (type 253 = VAR_STRING)
+    defCols = ["id", "note"]
+    defTypes = [3, 253]
+    stream = mysqlFramePacket(1, colCountPkt).toStr()
+    seq = 2
+    for ci in range(2) {
+        cd = List<int>()
+        # catalog, schema, table, org_table, name, org_name
+        fields = ["def", "", "", "", defCols[ci], defCols[ci]]
+        for fi in range(len(fields)) {
+            enc = mockMyLenStr(fields[fi])
+            for k in range(len(enc)) { cd.push(enc[k]) }
+        }
+        cd.push(12)
+        for _ in range(6) { cd.push(0) }
+        cd.push(defTypes[ci])
+        for _ in range(5) { cd.push(0) }
+        cdBuf = bytes.alloc(len(cd))
+        for k in range(len(cd)) { _ = cdBuf.set(k, cd[k]) }
+        stream = stream + mysqlFramePacket(seq, cdBuf).toStr()
+        seq += 1
+    }
+    # Text Row immediately after columns (CLIENT_DEPRECATE_EOF): "42", NULL (0xFB)
+    rowBytes = bytes.alloc(4)
+    _ = rowBytes.set(0, 2)
+    _ = rowBytes.set(1, 52)
+    _ = rowBytes.set(2, 50)
+    _ = rowBytes.set(3, 251)
+    stream = stream + mysqlFramePacket(seq, rowBytes).toStr()
+    seq += 1
+
+    # EOF after rows
+    eof = bytes.alloc(5)
+    _ = eof.set(0, 254)
+    stream = stream + mysqlFramePacket(seq, eof).toStr()
+    _ = net.writeAllFd(cfd, stream)
+
+    # COM_QUIT
+    _ = net.readFd(cfd, 64)
+    _ = net.closeFd(cfd)
+    return 1
+}
+
+test "coverage: types.up full taxonomy, SqlValue coercions/errors, Row/ResultSet cursor edge paths" {
+    # All enum names
+    tKinds = [
+        SqlType.Null, SqlType.Bool, SqlType.Int64, SqlType.Float64, SqlType.Decimal,
+        SqlType.Str, SqlType.Bytes, SqlType.Date, SqlType.Time, SqlType.TimestampTz,
+        SqlType.Uuid, SqlType.Json, 999
+    ]
+    for i in range(len(tKinds)) { assertTrue(len(sqlTypeName(tKinds[i])) > 0) }
+
+    eKinds = [
+        OrmErrorKind.Connection, OrmErrorKind.Query, OrmErrorKind.Syntax, OrmErrorKind.Constraint,
+        OrmErrorKind.NotFound, OrmErrorKind.OptimisticLock, OrmErrorKind.StrictLazyLoad,
+        OrmErrorKind.Transaction, OrmErrorKind.PoolTimeout, OrmErrorKind.Unsupported,
+        OrmErrorKind.SchemaValidation, OrmErrorKind.DriverMissing, OrmErrorKind.Cancelled,
+        OrmErrorKind.Migration, 999
+    ]
+    for i in range(len(eKinds)) {
+        assertTrue(len(ormErrorKindName(eKinds[i])) > 0)
+        assertEq(ormErrorCode(eKinds[i]), 1000 + eKinds[i])
+    }
+    oe = OrmError(OrmErrorKind.Constraint, "dup", "23505", "INSERT", "email")
+    assertTrue(oe.format().contains("23505") && oe.format().contains("email"))
+
+    isoLevels = [IsolationLevel.ReadUncommitted, IsolationLevel.ReadCommitted, IsolationLevel.RepeatableRead, IsolationLevel.Serializable, 999]
+    for i in range(len(isoLevels)) { assertTrue(len(isolationLevelSql(isoLevels[i])) > 0) }
+
+    dKinds = [
+        DialectKind.Sqlite, DialectKind.Postgres, DialectKind.Mysql, DialectKind.MariaDb,
+        DialectKind.Mssql, DialectKind.Oracle, DialectKind.DuckDb, DialectKind.CockroachDb,
+        DialectKind.LibSql, DialectKind.Memory, 999
+    ]
+    for i in range(len(dKinds)) { assertTrue(len(dialectKindName(dKinds[i])) > 0) }
+
+    # SqlValue factories & coercions
+    assertEq(sqlBool(true).asInt(), 1)
+    assertEq(sqlBool(false).asInt(), 0)
+    assertEq(sqlFloat(3.9).asInt(), 3)
+    assertEq(sqlStr("42").asInt(), 42)
+    assertEq(sqlBool(true).asFloat(), 1.0)
+    assertEq(sqlBool(false).asFloat(), 0.0)
+    assertEq(sqlDecimal("2.5").asFloat(), 2.5)
+    assertEq(sqlInt(1).asBool(), true)
+    assertEq(sqlInt(0).asBool(), false)
+    assertEq(sqlStr("yes").asBool(), true)
+    assertEq(sqlStr("false").asBool(), false)
+    assertEq(sqlInt(7).asStr(), "7")
+    assertEq(sqlFloat(1.5).asStr(), "1.5")
+    assertEq(sqlBool(true).asStr(), "true")
+    assertEq(sqlBool(false).asStr(), "false")
+    svBytes = sqlBytes(bytes.fromStr("ab"))
+    assertEq(svBytes.asStr(), "ab")
+    svStrHi = sqlStr("hi")
+    assertEq(svStrHi.asBytes().toStr(), "hi")
+    svJson = sqlJson("{\"k\":1}")
+    assertEq(svJson.asJson().get("k").asInt(), 1)
+    assertEq(sqlNull().toDisplay(), "NULL")
+    assertEq(sqlBool(false).toDisplay(), "false")
+    svByteA = sqlBytes(bytes.fromStr("A"))
+    assertEq(svByteA.toDisplay(), "0x41")
+    assertEq(sqlDate("2026-01-01").keyStr(), "S:2026-01-01")
+    assertEq(sqlTime("12:00:00").asStr(), "12:00:00")
+    assertEq(len(sqlUuid("00000000-0000-4000-8000-000000000000").asStr()), 36)
+    assertEq(sqlBool(false).keyStr(), "B:0")
+    assertEq(svByteA.keyStr(), "X:41")
+
+    # Optional factories
+    assertTrue(sqlOptInt(nil).isNull())
+    assertEq(sqlOptInt(5).asInt(), 5)
+    assertTrue(sqlOptFloat(nil).isNull())
+    assertEq(sqlOptFloat(1.5).asFloat(), 1.5)
+    assertTrue(sqlOptStr(nil).isNull())
+    assertEq(sqlOptStr("x").asStr(), "x")
+    assertTrue(sqlOptBool(nil).isNull())
+    assertEq(sqlOptBool(true).asBool(), true)
+    assertTrue(sqlNull().asOptInt() == nil)
+    assertTrue(sqlNull().asOptFloat() == nil)
+    assertTrue(sqlNull().asOptBool() == nil)
+    assertTrue(sqlNull().asOptStr() == nil)
+    assertTrue(sqlNull().asOptBytes() == nil)
+    assertEq((sqlInt(9).asOptInt() as int), 9)
+    assertEq((sqlFloat(2.0).asOptFloat() as float), 2.0)
+    assertEq((sqlBool(true).asOptBool() as bool), true)
+    assertEq((sqlStr("z").asOptStr() as str), "z")
+    svByteK = sqlBytes(bytes.fromStr("k"))
+    optBk = svByteK.asOptBytes()
+    assertEq((optBk as Bytes).toStr(), "k")
+
+    # Comparisons & equality across types
+    assertTrue(sqlNull().equals(sqlNull()))
+    assertTrue(!sqlNull().equals(sqlInt(0)))
+    assertTrue(sqlInt(2).equals(sqlFloat(2.0)))
+    assertTrue(sqlBool(true).equals(sqlInt(1)))
+    assertTrue(sqlInt(0).equals(sqlBool(false)))
+    assertTrue(sqlBytes(bytes.fromStr("x")).equals(sqlBytes(bytes.fromStr("x"))))
+    assertEq(sqlNull().compare(sqlNull()), 0)
+    assertEq(sqlNull().compare(sqlInt(1)), 1)
+    assertEq(sqlInt(1).compare(sqlNull()), -1)
+    assertEq(sqlInt(1).compare(sqlInt(2)), -1)
+    assertEq(sqlInt(2).compare(sqlInt(1)), 1)
+    assertEq(sqlFloat(1.0).compare(sqlInt(2)), -1)
+    assertEq(sqlFloat(3.0).compare(sqlInt(2)), 1)
+    assertEq(sqlBool(false).compare(sqlBool(true)), -1)
+    assertEq(sqlBool(true).compare(sqlBool(false)), 1)
+    assertEq(sqlStr("a").compare(sqlStr("b")), -1)
+    assertEq(sqlStr("b").compare(sqlStr("a")), 1)
+    assertEq(sqlStr("a").compare(sqlStr("a")), 0)
+
+    # Error branches on invalid SqlValue coercions
+    badCount = 0
+    try { _ = sqlNull().asInt() } catch e { badCount += 1 }
+    try { _ = sqlNull().asFloat() } catch e { badCount += 1 }
+    try { _ = sqlStr("nope").asBool() } catch e { badCount += 1 }
+    try { _ = sqlNull().asStr() } catch e { badCount += 1 }
+    try { _ = sqlInt(1).asBytes() } catch e { badCount += 1 }
+    try { _ = sqlInt(1).asJson() } catch e { badCount += 1 }
+    assertEq(badCount, 6)
+
+    # Row & ResultSet edge paths
+    rs = ResultSet(
+        ["ID", "Flag", "Val", "Txt", "Bin", "Doc"],
+        [[sqlInt(1), sqlBool(true), sqlFloat(2.5), sqlStr("ok"), sqlBytes(bytes.fromStr("B")), sqlJson("{\"x\":9}")]]
+    )
+    assertEq(rs.rowCount(), 1)
+    r = rs.next() as Row
+    assertEq(r.len(), 6)
+    assertTrue(r.has("id"))
+    assertEq(r.getInt("id"), 1)
+    assertEq((r.getOptInt("id") as int), 1)
+    assertEq((r.getOptFloat("val") as float), 2.5)
+    assertEq((r.getOptBool("flag") as bool), true)
+    assertEq((r.getOptStr("txt") as str), "ok")
+    assertEq((r.getOptBytes("bin") as Bytes).toStr(), "B")
+    assertEq(r.getJson("doc").get("x").asInt(), 9)
+    assertTrue(rs.next() == nil)
+    rs.reset()
+    assertTrue(rs.next() != nil)
+    assertEq(len(rs.columnValues("id")), 1)
+    rowErrs = 0
+    try { _ = r.at(-1) } catch e { rowErrs += 1 }
+    try { _ = r.get("missing") } catch e { rowErrs += 1 }
+    try { _ = emptyResultSet().one() } catch e { rowErrs += 1 }
+    try { _ = rs.columnValues("missing") } catch e { rowErrs += 1 }
+    assertEq(rowErrs, 4)
+}
+
+test "coverage: schema.up validation codes, relation/type parsers, encryption error paths, and unregistered registry" {
+    assertEq(camelToSnake(""), "")
+    assertEq(upTypeToSqlType("bool"), SqlType.Bool)
+    assertEq(upTypeToSqlType("int64?"), SqlType.Int64)
+    assertEq(upTypeToSqlType("float64"), SqlType.Float64)
+    assertEq(upTypeToSqlType("Bytes"), SqlType.Bytes)
+    assertEq(upTypeToSqlType("Json"), SqlType.Json)
+    assertEq(upTypeToSqlType("CustomType"), SqlType.Str)
+    assertTrue(upTypeIsOptional("str?"))
+    assertEq(parseRelationKind("hasMany"), RelationKind.HasMany)
+    assertEq(parseRelationKind("belongsTo"), RelationKind.BelongsTo)
+    assertEq(parseRelationKind("hasOne"), RelationKind.HasOne)
+    assertEq(parseRelationKind("manyToMany"), RelationKind.ManyToMany)
+    assertEq(parseRelationKind("invalid"), -1)
+
+    # Trigger all validateTableMeta diagnostics
+    emptyT = TableMeta("Bad", "123bad")
+    rEmpty = validateTableMeta(emptyT)
+    assertTrue(!rEmpty.isValid())
+    vCaught = false
+    try { rEmpty.assertValid() } catch e { vCaught = e.message().contains("E_INVALID_TABLE_NAME") }
+    assertTrue(vCaught)
+
+    badCols = TableMeta("BadCols", "bad_cols")
+        .addColumn(ColumnMeta("a", "9bad", SqlType.Float64, false).primaryKey(true))
+        .addColumn(ColumnMeta("a2", "9bad", SqlType.Str, false).versioned())
+        .addColumn(ColumnMeta("v2", "v2", SqlType.Int64, false).versioned())
+        .addColumn(ColumnMeta("sd1", "sd1", SqlType.TimestampTz, false))
+        .addColumn(ColumnMeta("sd2", "sd2", SqlType.TimestampTz, true).softDelete())
+        .addIndex(IndexMeta("idx_empty", List<str>()))
+        .addIndex(IndexMeta("idx_unk", ["nope"]))
+        .addRelation(RelationMeta("r1", -1, "T", "", "id", "t_id"))
+        .addRelation(RelationMeta("r2", RelationKind.ManyToMany, "T", "ts", "id", "t_id", ""))
+    badCols.columns[3].isSoftDelete = true
+    badCols.foreignKeys.push(ForeignKeyMeta("missing_col", "bad table", "id"))
+    rBad = validateTableMeta(badCols)
+    assertTrue(len(rBad.issues) >= 10)
+
+    noPk = TableMeta("NoPk", "no_pk").addColumn(ColumnMeta("name", "name", SqlType.Str, false).withCheck("len(name) > 0").withRawType("VARCHAR(40)").createdAt().updatedAt().encrypted().asJson())
+    assertTrue(!validateTableMeta(noPk).isValid())
+
+    # Cross-table FK validation in SchemaRegistry.validateAll()
+    reg = SchemaRegistry("secret-key-32bytes")
+    pTbl = TableMeta("P", "parents").addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+    cTbl = TableMeta("C", "children")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("pid", "pid", SqlType.Int64, false).references("parents", "missing_pk"))
+    reg.register(pTbl, true)
+    reg.register(cTbl, true)
+    allRes = reg.validateAll()
+    assertTrue(!allRes.isValid())
+
+    # Unregistered table passthrough + encryption error branches
+    rawIn = Map<str, SqlValue>()
+    rawIn["x"] = sqlStr("v")
+    assertEq(reg.prepareInsertValues("unreg", rawIn)["x"].asStr(), "v")
+    assertEq(reg.prepareUpdateValues("unreg", rawIn)["x"].asStr(), "v")
+    assertEq(ormDecryptStr("k", "aad", "plain_text"), "plain_text")
+    encErrs = 0
+    try { _ = ormDecryptStr("k", "aad", "enc:v1:malformed") } catch e { encErrs += 1 }
+    sealed = ormEncryptStr("right-key", "tbl.col", "secret")
+    try { _ = ormDecryptStr("wrong-key", "tbl.col", sealed) } catch e { encErrs += 1 }
+    assertEq(encErrs, 2)
+}
+
+test "coverage: query.up full Expr AST, QueryBuilder, QueryableTable, and in-memory evaluator coverage" {
+    # Exercise all Expr builders & evalExprOnRow operators
+    row = Map<str, SqlValue>()
+    row["a"] = sqlInt(10)
+    row["b"] = sqlInt(4)
+    row["name"] = sqlStr("Hello World")
+    row["opt"] = sqlNull()
+
+    assertEq(evalExprOnRow(col("a").neq(col("b")), row).asBool(), true)
+    assertEq(evalExprOnRow(col("a").gte(col("b")), row).asBool(), true)
+    assertEq(evalExprOnRow(col("b").lte(col("a")), row).asBool(), true)
+    assertEq(evalExprOnRow(col("b").lt(col("a")), row).asBool(), true)
+    assertEq(evalExprOnRow(col("b").ltInt(5), row).asBool(), true)
+    assertEq(evalExprOnRow(col("a").gt(col("b")), row).asBool(), true)
+    assertEq(evalExprOnRow(col("a").add(col("b")), row).asFloat(), 14.0)
+    assertEq(evalExprOnRow(col("a").sub(col("b")), row).asFloat(), 6.0)
+    assertEq(evalExprOnRow(col("a").mul(col("b")), row).asFloat(), 40.0)
+    assertEq(evalExprOnRow(col("a").div(col("b")), row).asFloat(), 2.5)
+    assertEq(evalExprOnRow(col("a").div(paramExpr(sqlInt(0))), row).isNull(), true)
+    assertEq(evalExprOnRow(col("a").eqInt(10).orExpr(col("b").eqInt(99)), row).asBool(), true)
+    assertEq(evalExprOnRow(col("a").eqInt(99).notExpr(), row).asBool(), true)
+    assertEq(evalExprOnRow(col("a").notInValues([sqlInt(1), sqlInt(2)]), row).asBool(), true)
+    assertEq(evalExprOnRow(col("a").between(sqlInt(5), sqlInt(15)), row).asBool(), true)
+    assertEq(evalExprOnRow(col("name").like("Hello%"), row).asBool(), true)
+    assertEq(evalExprOnRow(col("name").ilike("%world"), row).asBool(), true)
+    assertEq(evalExprOnRow(col("name").like("Hello_World"), row).asBool(), true)
+    assertEq(evalExprOnRow(fnCoalesce(col("opt"), paramExpr(sqlStr("fb"))), row).asStr(), "fb")
+    assertEq(evalExprOnRow(fnExpr("LOWER", [col("name")]), row).asStr(), "hello world")
+    assertEq(evalExprOnRow(fnExpr("UPPER", [col("name")]), row).asStr(), "HELLO WORLD")
+    assertEq(evalExprOnRow(fnExpr("LENGTH", [col("name")]), row).asInt(), 11)
+    assertEq(evalExprOnRow(caseWhen(col("a").gtInt(5), paramExpr(sqlStr("hi")), paramExpr(sqlStr("lo"))), row).asStr(), "hi")
+    assertEq(evalExprOnRow(caseWhen(col("a").ltInt(5), paramExpr(sqlStr("hi")), paramExpr(sqlStr("lo"))), row).asStr(), "lo")
+    assertEq(evalExprOnRow(col("a").castAs("TEXT"), row).asInt(), 10)
+    assertTrue(sqlLikeMatch("abc", "a_c", false))
+    assertTrue(!sqlLikeMatch("ab", "a_c", false))
+
+    # Aggregate evaluation (COUNT DISTINCT, AVG, MIN, MAX, STRING_AGG, empty group)
+    g1 = Map<str, SqlValue>()
+    g1["v"] = sqlInt(10)
+    g1["tag"] = sqlStr("x")
+    g2 = Map<str, SqlValue>()
+    g2["v"] = sqlInt(20)
+    g2["tag"] = sqlStr("y")
+    g3 = Map<str, SqlValue>()
+    g3["v"] = sqlInt(10)
+    g3["tag"] = sqlStr("x")
+    grp = [g1, g2, g3]
+    assertEq(evalAggOnGroup(fnCountDistinct(col("v")), grp).asInt(), 2)
+    assertEq(evalAggOnGroup(fnMin(col("v")), grp).asInt(), 10)
+    assertEq(evalAggOnGroup(fnMax(col("v")), grp).asInt(), 20)
+    assertEq(evalAggOnGroup(fnAvg(col("v")), grp).asFloat() > 13.0, true)
+    assertEq(evalAggOnGroup(fnStringAgg(col("tag"), ","), grp).asStr(), "x,y,x")
+    assertEq(evalAggOnGroup(fnSum(col("v")), List<Map<str, SqlValue>>()).isNull(), true)
+    assertEq(evalAggOnGroup(fnAvg(col("v")), List<Map<str, SqlValue>>()).isNull(), true)
+    assertEq(evalAggOnGroup(fnMin(col("v")), List<Map<str, SqlValue>>()).isNull(), true)
+    assertEq(evalAggOnGroup(fnMax(col("v")), List<Map<str, SqlValue>>()).isNull(), true)
+    assertEq(evalAggOnGroup(fnSum(col("v")).gtInt(30).andExpr(fnCountAll().eqInt(3)), grp).asBool(), true)
+    assertEq(evalAggOnGroup(fnSum(col("v")).ltInt(5).orExpr(fnCountAll().gte(paramExpr(sqlInt(3)))), grp).asBool(), true)
+    assertEq(evalAggOnGroup(fnSum(col("v")).lte(paramExpr(sqlInt(50))).andExpr(fnCountAll().neq(paramExpr(sqlInt(0)))), grp).asBool(), true)
+
+    # QueryableTable full chaining
+    with dbMemory() as db {
+        t = db.table("users", "u")
+            .queryJoin("orders", "o", "u.id", "o.user_id")
+            .queryLeftJoin("payments", "p", "o.id", "p.order_id")
+            .queryCrossJoin("regions", "r")
+            .queryWhere(col("u.active").eqBool(true))
+            .queryGroupBy(["u.id"])
+            .queryHaving(fnCountAll().gtInt(0))
+            .queryOrderBy(col("u.id"), true)
+            .queryDistinct()
+            .querySkip(5)
+            .queryTake(10)
+            .querySelect([tcol("u", "id"), starExpr("u")])
+        sp = t.toQuerySpec()
+        assertEq(len(sp.joins), 3)
+        assertTrue(sp.distinct)
+        assertEq(sp.offsetVal, 5)
+        assertEq(sp.limitVal, 10)
+    }
+}
+
+test "coverage: 10-dialect complete DDL/type/lock/isolation/upsert/returning/window/CTE/subquery matrix" {
+    allTypesTbl = TableMeta("AllTypes", "all_types")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("b", "b", SqlType.Bool, false).withDefault("TRUE"))
+        .addColumn(ColumnMeta("f", "f", SqlType.Float64, false))
+        .addColumn(ColumnMeta("dec", "dec", SqlType.Decimal, false))
+        .addColumn(ColumnMeta("s", "s", SqlType.Str, false).withCheck("s <> ''"))
+        .addColumn(ColumnMeta("bin", "bin", SqlType.Bytes, true))
+        .addColumn(ColumnMeta("dt", "dt", SqlType.Date, true))
+        .addColumn(ColumnMeta("tm", "tm", SqlType.Time, true))
+        .addColumn(ColumnMeta("ts", "ts", SqlType.TimestampTz, true))
+        .addColumn(ColumnMeta("uid", "uid", SqlType.Uuid, true))
+        .addColumn(ColumnMeta("js", "js", SqlType.Json, true))
+        .addColumn(ColumnMeta("refId", "ref_id", SqlType.Int64, true).references("other", "id", "SET NULL", "CASCADE"))
+        .addIndex(IndexMeta("idx_part", ["s"], true, "s IS NOT NULL"))
+        .addCheck("chk_f", "f >= 0")
+
+    dKinds = [
+        DialectKind.Sqlite, DialectKind.Postgres, DialectKind.Mysql, DialectKind.MariaDb,
+        DialectKind.Mssql, DialectKind.Oracle, DialectKind.DuckDb, DialectKind.CockroachDb,
+        DialectKind.LibSql, DialectKind.Memory
+    ]
+
+    sub = queryFrom("other").select(["id"])
+    fullQb = queryFrom("all_types", "t")
+        .withCte("c1", queryFrom("other").select(["id"]), ["id"])
+        .withRecursive("rec", ["n"], "SELECT 1 UNION ALL SELECT n+1 FROM rec WHERE n < ?", [sqlInt(5)])
+        .distinctOn([col("t.s")])
+        .selectExpr(col("t.id"))
+        .selectExpr(fnCountDistinct(col("t.s")).asAlias("cd"))
+        .selectExpr(winRowNumber([col("t.b")], [col("t.id")], [SortDir.Desc]).asAlias("rn"))
+        .selectExpr(winRank([col("t.b")], [col("t.f")], [SortDir.Asc]).asAlias("rk"))
+        .selectExpr(winDenseRank([col("t.b")], [col("t.f")], [SortDir.Asc]).asAlias("drk"))
+        .selectExpr(winLag(col("t.f"), 1, [col("t.b")], [col("t.id")], [SortDir.Asc]).asAlias("lg"))
+        .selectExpr(winLead(col("t.f"), 1, [col("t.b")], [col("t.id")], [SortDir.Asc]).asAlias("ld"))
+        .selectExpr(winSum(col("t.f"), [col("t.b")], [col("t.id")], [SortDir.Asc]).asAlias("ws"))
+        .selectExpr(winAvg(col("t.f"), [col("t.b")], [col("t.id")], [SortDir.Asc]).asAlias("wa"))
+        .selectExpr(rawExpr("COALESCE(t.s, ?)", [sqlStr("x")]).asAlias("rx"))
+        .selectExpr(caseWhen(col("t.b").eqBool(true), paramExpr(sqlInt(1)), paramExpr(sqlInt(0))).asAlias("cw"))
+        .selectExpr(col("t.id").castAs("TEXT").asAlias("cid"))
+        .selectSubquery(sub, "sub_id")
+        .rightJoin("other", col("t.ref_id").eq(col("o.id")), "o")
+        .fullJoin("other", col("t.ref_id").eq(col("o2.id")), "o2")
+        .crossJoin("other", "o3")
+        .lateralJoin(sub, "lat")
+        .filter(col("t.s").like("a%"))
+        .andWhere(col("t.id").between(sqlInt(1), sqlInt(99)))
+        .andWhere(col("t.id").inValues([sqlInt(1), sqlInt(2)]))
+        .andWhere(col("t.id").notInValues([sqlInt(3)]))
+        .andWhere(col("t.bin").isNull())
+        .andWhere(col("t.s").isNotNull())
+        .andWhere(col("t.b").eqBool(false).notExpr())
+        .whereInSubquery("t.id", sub)
+        .whereNotInSubquery("t.id", sub)
+        .whereExists(sub)
+        .whereNotExists(sub)
+        .orderByExpr(col("t.id"), SortDir.Desc)
+
+    for i in range(len(dKinds)) {
+        d = dialectFor(dKinds[i])
+        ddl = d.compileCreateTable(allTypesTbl, true)
+        assertTrue(len(ddl) > 50)
+        idxDdl = d.compileCreateIndex("all_types", allTypesTbl.indexes[0], true)
+        assertTrue(len(idxDdl) > 20)
+        assertTrue(len(d.compileDropTable("all_types", true)) > 10)
+        assertTrue(len(d.compileDropTable("all_types", false)) > 10)
+        assertTrue(len(d.compileSavepoint("sp1")) > 5)
+        assertTrue(len(d.compileReleaseSavepoint("sp1")) > 5)
+        assertTrue(len(d.compileRollbackToSavepoint("sp1")) > 5)
+        _ = d.compileBeginTx(IsolationLevel.ReadUncommitted)
+        _ = d.compileBeginTx(IsolationLevel.RepeatableRead)
+        _ = d.compileBeginTx(IsolationLevel.Serializable)
+
+        cSel = d.compileSelect(fullQb.spec)
+        assertTrue(cSel.sql.contains("WITH RECURSIVE") || cSel.sql.contains("WITH "))
+        assertTrue(cSel.sql.contains("ROW_NUMBER()"))
+
+        # All lock modes
+        for lm in [LockMode.ForUpdate, LockMode.ForShare, LockMode.ForUpdateSkipLocked, LockMode.ForUpdateNoWait, LockMode.ForShareSkipLocked, LockMode.ForShareNoWait] {
+            lqb = queryFrom("all_types").limit(5)
+            lqb.spec.lockMode = lm
+            assertTrue(len(d.compileSelect(lqb.spec).sql) > 10)
+        }
+
+        # Upsert DO NOTHING (empty updateCols) + with updateCols + returning; Update/Delete with returning
+        _ = d.compileUpsert("all_types", ["id", "s"], [sqlInt(1), sqlStr("a")], ["id"], List<str>(), ["id"])
+        _ = d.compileUpsert("all_types", ["id", "s"], [sqlInt(1), sqlStr("a")], ["id"], ["s"], ["id"])
+        _ = d.compileUpdate("all_types", ["s"], [sqlStr("b")], [col("id").eqInt(1)], ["id"])
+        _ = d.compileDelete("all_types", [col("id").eqInt(1)], ["id"])
+        _ = d.compileInsertMany("all_types", ["s"], [[sqlStr("a")], [sqlStr("b")]], ["id"])
+    }
+}
+
+test "coverage: MemoryDriver, Database, DbQuery, Transaction, Hooks, Pool, and Sqlite edge paths" {
+    uTbl = TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("name", "name", SqlType.Str, false))
+        .addColumn(ColumnMeta("email", "email", SqlType.Str, false).unique())
+        .addColumn(ColumnMeta("score", "score", SqlType.Int64, false))
+        .addColumn(ColumnMeta("deletedAt", "deleted_at", SqlType.TimestampTz, true).softDelete())
+        .addRelation(RelationMeta("orders", RelationKind.HasMany, "Order", "orders", "id", "user_id"))
+        .addRelation(RelationMeta("roles", RelationKind.ManyToMany, "Role", "roles", "id", "role_id", "user_roles", "user_id", "role_id"))
+
+    oTbl = TableMeta("Order", "orders")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64, false).references("users", "id", "CASCADE"))
+        .addColumn(ColumnMeta("total", "total", SqlType.Int64, false))
+        .addRelation(RelationMeta("owner", RelationKind.BelongsTo, "User", "users", "id", "user_id"))
+
+    rTbl = TableMeta("Role", "roles")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("title", "title", SqlType.Str, false))
+
+    urTbl = TableMeta("UserRole", "user_roles")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64, false))
+        .addColumn(ColumnMeta("roleId", "role_id", SqlType.Int64, false))
+
+    with dbFromDriver(MemoryDriver(), PoolConfig(1, 4, 2000, 1000, true, 4, 30000, false)) as db {
+        db.registerTable(uTbl)
+        db.registerTable(oTbl)
+        db.registerTable(rTbl)
+        db.registerTable(urTbl)
+        db.syncSchema()
+
+        # Seed users, orders, roles
+        u1 = Map<str, SqlValue>()
+        u1["name"] = sqlStr("Alice")
+        u1["email"] = sqlStr("a@up.dev")
+        u1["score"] = sqlInt(100)
+        uid1 = db.insert("users", u1, ["*"]).lastInsertId
+
+        u2 = Map<str, SqlValue>()
+        u2["name"] = sqlStr("Bob")
+        u2["email"] = sqlStr("b@up.dev")
+        u2["score"] = sqlInt(100)
+        uid2 = db.insert("users", u2).lastInsertId
+
+        u3 = Map<str, SqlValue>()
+        u3["name"] = sqlStr("Cara")
+        u3["email"] = sqlStr("c@up.dev")
+        u3["score"] = sqlInt(50)
+        _ = db.insert("users", u3)
+
+        o1 = Map<str, SqlValue>()
+        o1["user_id"] = sqlInt(uid1)
+        o1["total"] = sqlInt(200)
+        _ = db.insert("orders", o1)
+
+        o2 = Map<str, SqlValue>()
+        o2["user_id"] = sqlInt(uid2)
+        o2["total"] = sqlInt(300)
+        _ = db.insert("orders", o2)
+
+        r1 = Map<str, SqlValue>()
+        r1["title"] = sqlStr("admin")
+        rid1 = db.insert("roles", r1).lastInsertId
+        ur1 = Map<str, SqlValue>()
+        ur1["user_id"] = sqlInt(uid1)
+        ur1["role_id"] = sqlInt(rid1)
+        _ = db.insert("user_roles", ur1)
+
+        # Exercise MemoryDriver RIGHT/FULL/CROSS/LATERAL JOIN, DISTINCT ON, Window RANK/DENSE_RANK/LAG/LEAD/AVG, NOT IN/NOT EXISTS
+        jRs = db.query("users", "u")
+            .rightJoin("orders", col("u.id").eq(col("o.user_id")), "o")
+            .selectExpr(col("u.name").asAlias("uname"))
+            .selectExpr(col("o.total").asAlias("ototal"))
+            .all()
+        assertEq(jRs.rowCount(), 2)
+
+        fRs = db.query("users", "u")
+            .fullJoin("orders", col("u.id").eq(col("o.user_id")), "o")
+            .selectExpr(col("u.name").asAlias("uname"))
+            .all()
+        assertEq(fRs.rowCount(), 3)
+
+        cRs = db.query("users", "u").crossJoin("roles", "r").selectExpr(col("u.name")).selectExpr(col("r.title")).all()
+        assertEq(cRs.rowCount(), 3)
+
+        latRs = db.query("users", "u")
+            .lateralJoin(queryFrom("roles").select(["title"]), "lr")
+            .selectExpr(col("u.name"))
+            .all()
+        assertEq(latRs.rowCount(), 3)
+
+        dOnRs = db.query("users").distinctOn([col("score")]).select(["score"]).orderByDesc("score").all()
+        assertEq(dOnRs.rowCount(), 2)
+
+        winRs = db.query("users")
+            .selectExpr(col("name"))
+            .selectExpr(winRank(List<Expr>(), [col("score")], [SortDir.Desc]).asAlias("rk"))
+            .selectExpr(winDenseRank(List<Expr>(), [col("score")], [SortDir.Desc]).asAlias("drk"))
+            .selectExpr(winLag(col("score"), 1, List<Expr>(), [col("score")], [SortDir.Desc]).asAlias("lg"))
+            .selectExpr(winLead(col("score"), 1, List<Expr>(), [col("score")], [SortDir.Desc]).asAlias("ld"))
+            .selectExpr(winAvg(col("score"), List<Expr>(), [col("id")], [SortDir.Asc]).asAlias("av"))
+            .selectExpr(winSum(col("score"), List<Expr>(), [col("id")], [SortDir.Asc]).asAlias("sm"))
+            .all()
+        assertEq(winRs.rowCount(), 3)
+
+        # Subqueries (NOT IN, NOT EXISTS, Scalar) + DbQuery forwarding methods
+        subOrd1 = queryFrom("orders").select(["user_id"])
+        subOrd2 = queryFrom("orders").select(["user_id"])
+        noOrd = db.query("users").alias("u")
+            .whereNotInSubquery("u.id", subOrd1)
+            .whereExists(subOrd2)
+            .whereNotExists(queryFrom("orders").filter(col("total").gtInt(99999)))
+            .selectSubquery(queryFrom("orders").selectExpr(fnCountAll()), "cnt")
+            .select(["u.name"])
+            .orWhere(col("u.score").eqInt(50))
+            .andWhere(col("u.score").gtInt(0))
+            .take(5)
+            .skip(0)
+            .paginate(1, 5)
+            .forShare()
+            .noWait()
+            .withTrashed()
+        assertTrue(len(noOrd.toSql().sql) > 10)
+        assertTrue(noOrd.exists())
+        assertTrue(noOrd.first() != nil)
+
+        # Keyset cursor pagination + relation BelongsTo + ManyToMany + non-strict lazyLoadRelation
+        cursorRs = db.query("users").afterCursor("id", sqlInt(uid1), 2, false).all()
+        assertEq(cursorRs.rowCount(), 2)
+        ordHyd = db.query("orders").include("owner", IncludeStrategy.BatchIn).allWithRelations()
+        assertEq(len(ordHyd[0].relation("owner")), 1)
+        usrHyd = db.query("users").preload("roles").allWithRelations()
+        assertEq(len(usrHyd[0].relation("roles")), 1)
+        lazyOrds = db.lazyLoadRelation("users", usrHyd[0].row, "orders")
+        assertEq(len(lazyOrds), 1)
+
+        # Upsert DO NOTHING + hardDelete + restore + Transaction helper + savepointScope
+        upDoNothing = Map<str, SqlValue>()
+        upDoNothing["email"] = sqlStr("a@up.dev")
+        upDoNothing["name"] = sqlStr("Ignored")
+        upDoNothing["score"] = sqlInt(1)
+        assertEq(db.upsert("users", upDoNothing, ["email"], List<str>()).affectedRows, 0)
+
+        with db.tx() as tx {
+            _ = tx.query("users").count()
+            tx.savepoint("sp_a")
+            tx.rollbackTo("sp_a")
+            tx.releaseSavepoint("sp_a")
+            with tx.savepointScope("sp_b") as sp {
+                sp.release()
+            }
+            with tx.savepointScope("sp_c") as sp2 {
+                sp2.rollback()
+            }
+            p = Map<str, SqlValue>()
+            p["score"] = sqlInt(111)
+            _ = tx.update("users", sqlInt(uid1), p)
+            tx.commit()
+        }
+
+        # Hard delete + soft delete + restore
+        _ = db.delete("users", sqlInt(uid2))
+        _ = db.restore("users", sqlInt(uid2))
+        _ = db.hardDelete("users", sqlInt(uid2))
+
+        # MemoryDriver constraint errors (NOT NULL, UNIQUE, FK) + raw SQL SELECT 1
+        assertEq(db.rawQuery("SELECT 1", List<SqlValue>()).one().at(0).asInt(), 1)
+        _ = db.rawExec("BEGIN", List<SqlValue>())
+        _ = db.rawExec("ROLLBACK", List<SqlValue>())
+        cErrs = 0
+        try {
+            bad = Map<str, SqlValue>()
+            bad["email"] = sqlStr("a@up.dev")
+            bad["name"] = sqlStr("Dup")
+            bad["score"] = sqlInt(1)
+            _ = db.insert("users", bad)
+        } catch e { cErrs += 1 }
+        try {
+            badFk = Map<str, SqlValue>()
+            badFk["user_id"] = sqlInt(99999)
+            badFk["total"] = sqlInt(10)
+            _ = db.insert("orders", badFk)
+        } catch e { cErrs += 1 }
+        assertEq(cErrs, 2)
+
+        # Hooks cancellation on beforeInsert, beforeUpdate, beforeDelete + hookEventName + logger
+        for ev in [HookEvent.BeforeInsert, HookEvent.AfterInsert, HookEvent.BeforeUpdate, HookEvent.AfterUpdate, HookEvent.BeforeDelete, HookEvent.AfterDelete, 99] {
+            assertTrue(len(hookEventName(ev)) > 0)
+        }
+        db.hooks.beforeInsert("users", (ctx: HookContext) => { ctx.cancel("no insert") })
+        db.hooks.beforeUpdate("users", (ctx: HookContext) => { ctx.cancel("no update") })
+        db.hooks.beforeDelete("users", (ctx: HookContext) => { ctx.cancel("no delete") })
+        hErrs = 0
+        try {
+            u4 = Map<str, SqlValue>()
+            u4["name"] = sqlStr("X")
+            u4["email"] = sqlStr("x@up.dev")
+            u4["score"] = sqlInt(1)
+            _ = db.insert("users", u4)
+        } catch e { hErrs += 1 }
+        try {
+            uP = Map<str, SqlValue>()
+            uP["score"] = sqlInt(2)
+            _ = db.update("users", sqlInt(uid1), uP)
+        } catch e { hErrs += 1 }
+        try { _ = db.delete("users", sqlInt(uid1)) } catch e { hErrs += 1 }
+        assertEq(hErrs, 3)
+        db.hooks.clear()
+        assertTrue(db.logger.last() != nil)
+        assertTrue(len((db.logger.last() as QueryLogEntry).toJson()) > 10)
+        db.logger.clear()
+        assertTrue(db.logger.last() == nil)
+        db.dropTable("user_roles")
+    }
+
+    # Pool eviction, LRU eviction, ReplicaRouter round-robin, and Pool timeout
+    lru = PreparedStmtLru(2)
+    _ = lru.getOrPrepare("SELECT 1")
+    _ = lru.getOrPrepare("SELECT 2")
+    _ = lru.getOrPrepare("SELECT 1")
+    _ = lru.getOrPrepare("SELECT 3")
+    assertEq(lru.size(), 2)
+    lru.clear()
+    assertEq(lru.size(), 0)
+
+    pSmall = ConnectionPool(() -> DbDriver => MemoryDriver(), PoolConfig(1, 1, 20, 0, true, 4, 1000, true))
+    with pSmall.acquire() as l1 {
+        tOut = false
+        try { _ = pSmall.acquire() } catch e { tOut = e.message().contains("PoolTimeoutError") }
+        assertTrue(tOut)
+        assertTrue(l1.driver().ping())
+    }
+    _ = pSmall.evictIdle()
+    pSmall.close()
+}
+
+test "coverage: live Postgres SCRAM-SHA-256 + Extended Query + LISTEN" {
+    # 1. Postgres SCRAM-SHA-256 + Extended Query + LISTEN
+    pgLst = tcp.listen("127.0.0.1", 0, 4)
+    pgSrv = up runMockPgScramExtendedServer(pgLst.fd())
+    pgDrv = PostgresDriver("postgres://alice:pw123@127.0.0.1:" + str(pgLst.port()) + "/mydb")
+    assertTrue(pgDrv.isOpen())
+    rs = pgDrv.query("SELECT $1, $2, $3, $4", [sqlNull(), sqlBool(true), sqlInt(7), sqlStr("hi")])
+    assertEq(rs.rowCount(), 1)
+    assertTrue(rs.rows[0].isNull("a"))
+    assertEq(rs.rows[0].getStr("b"), "hi")
+    ex = pgDrv.execute("INSERT INTO t VALUES ($1, $2)", [sqlFloat(1.5), sqlBytes(bytes.fromStr("Z"))])
+    assertEq(ex.affectedRows, 2)
+    assertTrue(pgDrv.ping())
+    pgDrv.listen("ch1")
+    assertEq(len(pgDrv.drainNotifications()), 0)
+    assertEq(pgParseCommandTag("DELETE 4"), 4)
+    assertEq(pgParseCommandTag("COPY 7"), 7)
+    assertEq(pgParseCommandTag("CREATE TABLE"), 0)
+    pgDrv.close()
+    assertEq(down pgSrv, 1)
+    _ = pgLst.close()
+}
+
+test "coverage: live MySQL Text ResultSet and DSN/driver helpers" {
+    # 2. MySQL Text ResultSet with column metadata + NULL (0xFB) + string values + EOF
+    myLst = tcp.listen("127.0.0.1", 0, 4)
+    mySrv = up runMockMysqlResultSetServer(myLst.fd())
+    myDrv = MysqlDriver("mysql://root:pass@127.0.0.1:" + str(myLst.port()) + "/mydb", false)
+    mrs = myDrv.query("SELECT id, note FROM t WHERE a = ? AND b = ? AND c = ? AND d = ?", [sqlNull(), sqlBool(true), sqlInt(1), sqlStr("o'k")])
+    assertEq(mrs.rowCount(), 1)
+    assertEq(mrs.rows[0].getStr("id"), "42")
+    assertTrue(mrs.rows[0].isNull("note"))
+    myDrv.close()
+    assertEq(down mySrv, 1)
+    _ = myLst.close()
+
+    # 3. Extra DSN/driver helpers
+    d2 = parseDsn("postgres://useronly@:5432/db?a=1&b=2", 5432)
+    assertEq(d2.user, "useronly")
+    assertEq(d2.option("missing", "def"), "def")
+    assertTrue(len(driverMissingErr("X", "libx").message()) > 5)
+    assertTrue(tdsEncodePacket(1, 1, bytes.fromStr("hi")).len() == 10)
+    assertTrue(mssqlBuildOdbcConnStr("mssql://u:p@h/db").contains("1433"))
+    assertTrue(oracleBuildEzConnect("oracle://u:p@h/SVC").contains("1521"))
+}

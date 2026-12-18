@@ -131,7 +131,11 @@ class DuckDbDriver : DbDriver {
             throw ormErr(OrmErrorKind.Connection, "DuckDB connection is closed")
         }
         resMem = c.alloc(128)
-        resMem.ptr().zero(128)
+        zi = 0
+        while zi < 16 {
+            resMem.ptr().writeU64(zi * 8, 0)
+            zi += 1
+        }
         try {
             rc = int(duckQuery(this.connHandle, sql, resMem.ptr()))
             if rc != 0 {

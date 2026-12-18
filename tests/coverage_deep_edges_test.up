@@ -1,0 +1,1040 @@
+# up.orm: Deep edge-path, error-handling, SQLite/Postgres/MySQL/Cockroach/LibSQL, Pool/Hook/Schema/Dialect/Query/Database completeness tests
+
+import bytes
+import cancel
+import file
+import net
+import tcp
+import time
+import {
+    CockroachDriver,
+    ColumnMeta,
+    ConnectionPool,
+    Database,
+    DbDriver,
+    DbErrorKind,
+    DeterministicRng,
+    DialectKind,
+    Expr,
+    HookContext,
+    HookEvent,
+    IndexMeta,
+    IsolationLevel,
+    LibSqlDriver,
+    MIGRATIONS_TABLE,
+    MemoryDriver,
+    Migration,
+    MigrationLock,
+    Migrator,
+    ModelFactory,
+    MysqlDriver,
+    OrderSpec,
+    OrmErrorKind,
+    PoolConfig,
+    PostgresDriver,
+    QueryLogger,
+    RelationKind,
+    RelationMeta,
+    ReplicaRouter,
+    ResultSet,
+    SchemaGraph,
+    SchemaRegistry,
+    Seeder,
+    SortDir,
+    SqlType,
+    SqlValue,
+    SqliteDriver,
+    TableMeta,
+    Transaction,
+    col,
+    dbCockroach,
+    dbMariaDb,
+    dbMemory,
+    dbMysql,
+    dbPostgres,
+    dbSqlite,
+    dialectFor,
+    evalAggOnGroup,
+    evalExprOnRow,
+    fnCount,
+    fnExpr,
+    fnStringAgg,
+    fnSum,
+    generateUpModels,
+    injectError,
+    introspectionTablesSql,
+    isolatedTx,
+    myHexToBytes,
+    myListToBytes,
+    myPushLenEncInt,
+    myReadLenEncInt,
+    mysqlBindTextParams,
+    mysqlEncodeTextCmd,
+    mysqlFramePacket,
+    MYSQL_COM_STMT_PREPARE,
+    paramExpr,
+    pgDecodeDataRow,
+    pgDecodeErrorFields,
+    pgHexToBytes,
+    pgReadBe16,
+    pgReadBe32,
+    pgReadCStr,
+    queryFrom,
+    rawExpr,
+    sanitizeSqlIdent,
+    schemaFromReflectJson,
+    snakeToCamel,
+    spy,
+    sqlBool,
+    sqlBytes,
+    sqlDecimal,
+    sqlFloat,
+    sqlInt,
+    sqlJson,
+    sqlLikeMatch,
+    sqlNull,
+    sqlStr,
+    sqliteIsAvailable,
+    starExpr,
+    winDenseRank,
+    winExpr,
+    winLag,
+    winLead,
+    winRank,
+    winRowNumber
+} from mod
+
+## Frame a PostgreSQL wire message for mock loopback testing.
+func deepPgFrame(msgType: int, body: List<int>) -> str {
+    n = len(body) + 4
+    out = bytes.alloc(5 + len(body))
+    _ = out.set(0, msgType)
+    _ = out.set(1, (n >> 24) & 255)
+    _ = out.set(2, (n >> 16) & 255)
+    _ = out.set(3, (n >> 8) & 255)
+    _ = out.set(4, n & 255)
+    for i in range(len(body)) { _ = out.set(5 + i, body[i] & 255) }
+    return out.toStr()
+}
+
+## Mock Postgres server testing Constraint(23505)/Syntax(42601) errors, RETURNING id, and CockroachDB ping/execute/non-40001 error.
+func runDeepMockPgServer(lfd: int) -> int {
+    cfd = net.accept(lfd)
+    if cfd < 0 { return 0 }
+    _ = net.readFd(cfd, 1024)
+    ready = deepPgFrame(90, [73])
+    _ = net.writeAllFd(cfd, deepPgFrame(82, [0, 0, 0, 0]) + ready)
+
+    # 1. Ping SELECT 1 -> 1 row
+    _ = net.readFd(cfd, 1024)
+    rd1 = [0, 1, 105, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 23, 0, 4, 255, 255, 255, 255, 0, 0]
+    dr1 = [0, 1, 0, 0, 0, 1, 55]
+    cc1 = [83, 69, 76, 69, 67, 84, 32, 49, 0]
+    _ = net.writeAllFd(cfd, deepPgFrame(84, rd1) + deepPgFrame(68, dr1) + deepPgFrame(67, cc1) + ready)
+
+    # 2. INSERT RETURNING id -> row with id=7
+    _ = net.readFd(cfd, 1024)
+    _ = net.writeAllFd(cfd, deepPgFrame(84, rd1) + deepPgFrame(68, dr1) + deepPgFrame(67, [73, 78, 83, 69, 82, 84, 32, 48, 32, 49, 0]) + ready)
+
+    # 3. Constraint violation SQLSTATE 23505
+    _ = net.readFd(cfd, 1024)
+    e23 = [67, 50, 51, 53, 48, 53, 0, 77, 100, 117, 112, 0, 0]
+    _ = net.writeAllFd(cfd, deepPgFrame(69, e23) + ready)
+
+    # 4. Syntax error SQLSTATE 42601
+    _ = net.readFd(cfd, 1024)
+    e42 = [67, 52, 50, 54, 48, 49, 0, 77, 98, 97, 100, 0, 0]
+    _ = net.writeAllFd(cfd, deepPgFrame(69, e42) + ready)
+
+    _ = net.readFd(cfd, 64)
+    _ = net.closeFd(cfd)
+    return 1
+}
+
+## Mock MySQL server exercising parameterized DML (bool/float/bytes/escaped str) and SQLSTATE 23000 constraint ERR.
+func runDeepMockMysqlServer(lfd: int) -> int {
+    cfd = net.accept(lfd)
+    if cfd < 0 { return 0 }
+    hs = List<int>()
+    hs.push(10)
+    ver = "8.0.40-deep"
+    for i in range(len(ver)) { hs.push(ver.byteAt(i)) }
+    hs.push(0)
+    for _ in range(4) { hs.push(1) }
+    for i in range(8) { hs.push(65 + i) }
+    hs.push(0)
+    hs.push(255)
+    hs.push(247)
+    hs.push(45)
+    hs.push(2)
+    hs.push(0)
+    hs.push(255)
+    hs.push(129)
+    hs.push(21)
+    for _ in range(10) { hs.push(0) }
+    for i in range(12) { hs.push(73 + i) }
+    hs.push(0)
+    plug = "caching_sha2_password"
+    for i in range(len(plug)) { hs.push(plug.byteAt(i)) }
+    hs.push(0)
+    hsBuf = bytes.alloc(len(hs))
+    for i in range(len(hs)) { _ = hsBuf.set(i, hs[i]) }
+    _ = net.writeAllFd(cfd, mysqlFramePacket(0, hsBuf).toStr())
+
+    _ = net.readFd(cfd, 1024)
+    okBody = bytes.alloc(7)
+    _ = okBody.set(0, 0)
+    _ = net.writeAllFd(cfd, mysqlFramePacket(2, okBody).toStr())
+
+    # 1. Parameterized execute -> OK (affected=1, lastInsertId=3)
+    _ = net.readFd(cfd, 2048)
+    okIns = bytes.alloc(7)
+    _ = okIns.set(0, 0)
+    _ = okIns.set(1, 1)
+    _ = okIns.set(2, 3)
+    _ = net.writeAllFd(cfd, mysqlFramePacket(1, okIns).toStr())
+
+    # 2. Constraint error 23000
+    _ = net.readFd(cfd, 1024)
+    errBytes = bytes.alloc(16)
+    _ = errBytes.set(0, 255)
+    _ = errBytes.set(1, 38)
+    _ = errBytes.set(2, 4)
+    _ = errBytes.set(3, 35)
+    msg = "23000dup key"
+    for i in range(len(msg)) { _ = errBytes.set(4 + i, msg.byteAt(i)) }
+    _ = net.writeAllFd(cfd, mysqlFramePacket(1, errBytes).toStr())
+
+    _ = net.readFd(cfd, 64)
+    _ = net.closeFd(cfd)
+    return 1
+}
+
+test "deep: Database, DbQuery, Transaction, MemoryDriver, and Pool error/edge paths" {
+    uTbl = TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("name", "name", SqlType.Str, false))
+        .addColumn(ColumnMeta("score", "score", SqlType.Int64, true))
+        .addRelation(RelationMeta("orders", RelationKind.HasMany, "Order", "orders", "id", "user_id"))
+
+    oTbl = TableMeta("Order", "orders")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64, false))
+        .addColumn(ColumnMeta("total", "total", SqlType.Int64, false))
+
+    with dbMemory() as db {
+        db.registerTable(uTbl)
+        db.registerTable(oTbl)
+        db.syncSchema()
+        rep = MemoryDriver()
+        rep.execCreateTable(uTbl)
+        rep.execCreateTable(oTbl)
+        db.addReadReplica(rep)
+
+        # DbQuery all forwarding methods (withCte, withRecursive, join, leftJoin, groupByExpr, orderBy, orderByExpr, limit, offset, forUpdate, skipLocked, distinct)
+        q1 = db.query("users", "u")
+            .withCte("active_o", queryFrom("orders").select(["user_id", "total"]))
+            .withRecursive("nums", ["n"], "SELECT 1", List<SqlValue>())
+            .join("orders", col("u.id").eq(col("o.user_id")), "o")
+            .leftJoin("orders", col("u.id").eq(col("o2.user_id")), "o2")
+            .distinct()
+            .groupByExpr(col("u.id"))
+            .having(fnCount(col("o.id")).gtInt(0))
+            .orderBy("u.id")
+            .orderByExpr(col("u.name"), SortDir.Desc)
+            .limit(10)
+            .offset(0)
+            .forUpdate()
+            .skipLocked()
+        assertTrue(len(q1.toSql().sql) > 20)
+
+        # insertMany empty + batchSize <= 0 + chunked
+        assertEq(db.insertMany("users", List<Map<str, SqlValue>>()), 0)
+        r1 = Map<str, SqlValue>()
+        r1["name"] = sqlStr("A")
+        r1["score"] = sqlInt(10)
+        r2 = Map<str, SqlValue>()
+        r2["name"] = sqlStr("B")
+        r2["score"] = sqlInt(20)
+        assertEq(db.insertMany("users", [r1, r2], 0), 2)
+
+        # updateWhere + deleteWhere
+        patch = Map<str, SqlValue>()
+        patch["score"] = sqlInt(99)
+        assertEq(db.updateWhere("users", col("name").eqStr("A"), patch).affectedRows, 1)
+
+        # Transaction rollback(), delete(), rawQuery(), rawExec()
+        with db.tx() as tx {
+            assertEq(tx.rawQuery("SELECT 1", List<SqlValue>()).rowCount(), 1)
+            _ = tx.rawExec("COMMIT", List<SqlValue>())
+            _ = tx.rawExec("BEGIN", List<SqlValue>())
+            _ = tx.delete("users", sqlInt(1))
+            tx.rollback()
+        }
+        assertEq(db.query("users").forUpdate().count(), 2)
+
+        # Error paths on Database: unknown relation, unregistered restore, no-softDelete restore, unregistered lazyLoad, unknown rel lazyLoad, strict lazyLoad, cancelled token
+        errs = 0
+        try { _ = db.query("users").forUpdate().include("ghost_rel").allWithRelations() } catch e { errs += 1 }
+        try { _ = db.restore("ghost_tbl", sqlInt(1)) } catch e { errs += 1 }
+        try { _ = db.restore("users", sqlInt(1)) } catch e { errs += 1 }
+        try { _ = db.lazyLoadRelation("ghost_tbl", db.query("users").forUpdate().one(), "orders") } catch e { errs += 1 }
+        try { _ = db.lazyLoadRelation("users", db.query("users").forUpdate().one(), "ghost_rel") } catch e { errs += 1 }
+        db.strictLazyMode = true
+        try { _ = db.lazyLoadRelation("users", db.query("users").forUpdate().one(), "orders") } catch e { errs += 1 }
+        db.strictLazyMode = false
+
+        # Error logging paths on write/query failures
+        try { _ = db.query("nonexistent_tbl").all() } catch e { errs += 1 }
+        try { _ = db.insert("nonexistent_tbl", r1) } catch e { errs += 1 }
+        try { _ = db.insertMany("nonexistent_tbl", [r1]) } catch e { errs += 1 }
+        try { _ = db.upsert("nonexistent_tbl", r1, ["id"], ["name"]) } catch e { errs += 1 }
+        try { _ = db.update("nonexistent_tbl", sqlInt(1), patch) } catch e { errs += 1 }
+        try { _ = db.updateWhere("nonexistent_tbl", col("id").eqInt(1), patch) } catch e { errs += 1 }
+        try { _ = db.deleteWhere("nonexistent_tbl", col("id").eqInt(1)) } catch e { errs += 1 }
+        try { _ = db.rawQuery("SELECT * FROM ghost", List<SqlValue>()) } catch e { errs += 1 }
+        try { _ = db.dropTable("nonexistent_tbl", false) } catch e { errs += 1 }
+        try { _ = db.createTable(uTbl, false) } catch e { errs += 1 }
+        assertEq(errs, 16)
+
+        # Cancel token firing
+        tok = cancel.new()
+        cancel.triggerReason(tok, "user aborted")
+        db.setCancelToken(tok)
+        cancHit = false
+        try { _ = db.query("users").all() } catch e { cancHit = e.message().contains("user aborted") }
+        assertTrue(cancHit)
+        db.setCancelToken(0)
+        cancel.free(tok)
+
+        # QueryLogger echoStdout=false & disabled & ring buffer eviction
+        ql = QueryLogger(true, 2, 0, false)
+        ql.record("S1", [sqlInt(1)], "memory", 10, 1, true)
+        ql.record("S2", [sqlInt(2)], "memory", 10, 0, false, "err")
+        ql.record("S3", [sqlInt(3)], "memory", 10, 1, true)
+        assertEq(len(ql.entries), 2)
+        assertEq(ql.failedQueries, 1)
+        assertEq(ql.slowQueries, 3)
+        qlOff = QueryLogger(false)
+        qlOff.record("S", List<SqlValue>(), "memory", 1, 0, true)
+        assertEq(qlOff.totalQueries, 0)
+    }
+
+    # MemoryDriver direct error paths (double begin, commit without tx, savepoint without tx, unknown savepoint, closed driver, NOT NULL violation)
+    md = MemoryDriver()
+    md.execCreateTable(uTbl, true)
+    mdErrs = 0
+    try { md.commit() } catch e { mdErrs += 1 }
+    try { md.savepoint("sp") } catch e { mdErrs += 1 }
+    md.begin()
+    try { md.begin() } catch e { mdErrs += 1 }
+    try { md.releaseSavepoint("missing") } catch e { mdErrs += 1 }
+    try { md.rollbackToSavepoint("missing") } catch e { mdErrs += 1 }
+    md.rollback()
+    # NOT NULL constraint failure
+    try { _ = md.execInsertRows("users", ["score"], [[sqlInt(5)]]) } catch e { mdErrs += 1 }
+    md.close()
+    try { _ = md.query("SELECT 1", List<SqlValue>()) } catch e { mdErrs += 1 }
+    assertEq(mdErrs, 7)
+
+    # ConnectionPool edge paths: unhealthy idle eviction, closed pool acquire/release, factory failure
+    pool = ConnectionPool(() -> DbDriver => MemoryDriver(), PoolConfig(1, 2, 100, 60000, true, 16, 1000, false))
+    # Close the pre-warmed idle connection to exercise healthFailure path on acquire
+    pool.idle[0].driver.close()
+    with pool.acquire() as lease {
+        assertTrue(lease.driver().ping())
+    }
+    assertTrue(pool.stats().healthFailures >= 1)
+    pool.close()
+    pClosed = false
+    try { _ = pool.acquire() } catch e { pClosed = e.message().contains("closed") }
+    assertTrue(pClosed)
+
+    badPool = ConnectionPool(() -> DbDriver => { throw Error(1, "connect refused") }, PoolConfig(0, 1, 100, 60000, false, 4, 1000, false))
+    fErr = false
+    try { _ = badPool.acquire() } catch e { fErr = e.message().contains("connect refused") }
+    assertTrue(fErr)
+    badPool.close()
+
+    # ReplicaRouter with forcePrimary and closeReplicas
+    rr = ReplicaRouter(MemoryDriver(), [MemoryDriver(), MemoryDriver()])
+    assertEq(rr.forRead(true).driverName(), "memory")
+    assertEq(rr.forRead(false).driverName(), "memory")
+    rr.closeReplicas()
+    rr.primary.close()
+}
+
+test "deep: Dialect, QueryBuilder, Schema reflect JSON, and SQLite/Postgres/MySQL/Cockroach/LibSQL edge paths" {
+    # QueryBuilder edge branches: clone, afterCursor desc & nil cursor, paginate(0,0), orWhere on empty, NULLS FIRST/LAST, window without partition/order
+    qb = queryFrom("users")
+        .orWhere(col("active").eqBool(true))
+        .paginate(0, 0)
+        .afterCursor("id", nil, 5, true)
+        .afterCursor("id", sqlInt(10), 5, true)
+        .clone()
+    qb.spec.orderBy.push(OrderSpec(col("score"), SortDir.Asc, true, true))
+    qb.spec.orderBy.push(OrderSpec(col("name"), SortDir.Desc, true, false))
+    qb.spec.selects.push(starExpr())
+    qb.spec.selects.push(winRowNumber(List<Expr>(), List<Expr>(), List<int>()).asAlias("rnum"))
+    pg = dialectFor(DialectKind.Postgres)
+    cSel = pg.compileSelect(qb.spec)
+    assertTrue(cSel.sql.contains("NULLS FIRST"))
+    assertTrue(cSel.sql.contains("NULLS LAST"))
+    assertTrue(cSel.sql.contains("OVER ()"))
+    # compileInsertMany empty throws SyntaxError; compileUpdate/Delete without WHERE
+    insEmptyErr = false
+    try { _ = pg.compileInsertMany("users", ["name"], List<List<SqlValue>>()) } catch e { insEmptyErr = true }
+    assertTrue(insEmptyErr)
+    assertTrue(!pg.compileUpdate("users", ["name"], [sqlStr("x")], List<Expr>()).sql.contains("WHERE"))
+    assertTrue(!pg.compileDelete("users", List<Expr>()).sql.contains("WHERE"))
+
+    # evalExprOnRow & evalAggOnGroup edge paths (NULL operands, float SUM, COUNT(col) with NULLs, empty STRING_AGG)
+    nRow = Map<str, SqlValue>()
+    nRow["x"] = sqlNull()
+    nRow["y"] = sqlFloat(2.5)
+    assertTrue(evalExprOnRow(col("x").add(col("y")), nRow).isNull())
+    assertEq(evalExprOnRow(col("x").eqInt(1), nRow).asBool(), false)
+    assertEq(evalExprOnRow(col("x").like("a%"), nRow).asBool(), false)
+    assertEq(evalExprOnRow(col("x").between(sqlInt(1), sqlInt(2)), nRow).asBool(), false)
+    assertEq(evalExprOnRow(col("x").notExpr(), nRow).asBool(), false)
+    assertTrue(evalExprOnRow(col("y").add(paramExpr(sqlFloat(1.5))), nRow).asFloat() == 4.0)
+    assertTrue(evalExprOnRow(col("y").sub(paramExpr(sqlFloat(0.5))), nRow).asFloat() == 2.0)
+    assertTrue(evalExprOnRow(col("y").mul(paramExpr(sqlFloat(2.0))), nRow).asFloat() == 5.0)
+    assertEq(evalAggOnGroup(fnCount(col("x")), [nRow]).asInt(), 0)
+    assertEq(evalAggOnGroup(fnSum(col("y")), [nRow]).asFloat(), 2.5)
+    assertTrue(evalAggOnGroup(fnStringAgg(col("x"), ","), [nRow]).isNull())
+
+    # schemaFromReflectJson covering named variants (@table(name=...), @index(args), @check(args), @default(bool/int/named), @column(name=...), @foreignKey(args), @relation(args))
+    tJson = "{\"name\":\"Item\",\"fields\":[{\"name\":\"id\",\"type\":\"int\"},{\"name\":\"sku\",\"type\":\"str\"},{\"name\":\"active\",\"type\":\"bool\"},{\"name\":\"qty\",\"type\":\"int\"},{\"name\":\"ownerId\",\"type\":\"int\"},{\"name\":\"owner\",\"type\":\"str?\"}]}"
+    aJson = "[" +
+        "{\"kind\":\"class\",\"owner\":\"Item\",\"target\":\"Item\",\"name\":\"table\",\"args\":[],\"named\":{\"name\":\"items_tbl\"}}," +
+        "{\"kind\":\"class\",\"owner\":\"Item\",\"target\":\"Item\",\"name\":\"index\",\"args\":[\"sku\"],\"named\":{}}," +
+        "{\"kind\":\"class\",\"owner\":\"Item\",\"target\":\"Item\",\"name\":\"check\",\"args\":[\"qty >= 0\"],\"named\":{}}," +
+        "{\"kind\":\"field\",\"owner\":\"Item\",\"target\":\"id\",\"name\":\"id\",\"args\":[],\"named\":{\"auto\":true}}," +
+        "{\"kind\":\"field\",\"owner\":\"Item\",\"target\":\"sku\",\"name\":\"column\",\"args\":[],\"named\":{\"name\":\"sku_code\",\"nullable\":false}}," +
+        "{\"kind\":\"field\",\"owner\":\"Item\",\"target\":\"sku\",\"name\":\"index\",\"args\":[],\"named\":{\"unique\":true}}," +
+        "{\"kind\":\"field\",\"owner\":\"Item\",\"target\":\"active\",\"name\":\"default\",\"args\":[true],\"named\":{}}," +
+        "{\"kind\":\"field\",\"owner\":\"Item\",\"target\":\"qty\",\"name\":\"default\",\"args\":[0],\"named\":{}}," +
+        "{\"kind\":\"field\",\"owner\":\"Item\",\"target\":\"qty\",\"name\":\"check\",\"args\":[\"qty >= 0\"],\"named\":{}}," +
+        "{\"kind\":\"field\",\"owner\":\"Item\",\"target\":\"ownerId\",\"name\":\"foreignKey\",\"args\":[\"users.id\"],\"named\":{}}," +
+        "{\"kind\":\"field\",\"owner\":\"Item\",\"target\":\"owner\",\"name\":\"relation\",\"args\":[\"belongsTo\"],\"named\":{\"target\":\"User\",\"foreignKey\":\"ownerId\"}}" +
+    "]"
+    rm = schemaFromReflectJson(tJson, aJson)
+    assertEq(rm.tableName, "items_tbl")
+    assertEq(len(rm.indexes), 2)
+    assertEq(len(rm.checks), 1)
+    assertEq(len(rm.foreignKeys), 1)
+    assertEq(len(rm.relations), 1)
+
+    # SQLite edge paths: all SqlTypes binding, RETURNING, invalid SQL error, closed driver error
+    if sqliteIsAvailable() {
+        sq = SqliteDriver(":memory:")
+        assertTrue(sq.ping())
+        _ = sq.execute("CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT, b INTEGER, f REAL, s TEXT, bl BLOB, d TEXT, j TEXT)", List<SqlValue>())
+        ins = sq.execute(
+            "INSERT INTO t (b, f, s, bl, d, j) VALUES (?, ?, ?, ?, ?, ?)",
+            [sqlBool(true), sqlFloat(3.14), sqlStr("hi"), sqlBytes(bytes.fromStr("xy")), sqlDecimal("1.23"), sqlJson("{\"a\":1}")]
+        )
+        assertEq(ins.affectedRows, 1)
+        assertEq(ins.lastInsertId, 1)
+        _ = sq.execute("INSERT INTO t (b, f, s, bl, d, j) VALUES (?, ?, ?, ?, ?, ?)", [sqlBool(false), sqlNull(), sqlNull(), sqlNull(), sqlNull(), sqlNull()])
+        rs = sq.query("SELECT * FROM t ORDER BY id", List<SqlValue>())
+        assertEq(rs.rowCount(), 2)
+        badSq = false
+        try { _ = sq.query("SELECT * FROM no_such_table", List<SqlValue>()) } catch e { badSq = true }
+        assertTrue(badSq)
+        sq.close()
+        assertEq(sq.ping(), false)
+        closedSq = false
+        try { _ = sq.query("SELECT 1", List<SqlValue>()) } catch e { closedSq = true }
+        assertTrue(closedSq)
+
+        # LibSqlDriver execute + isOpen
+        ls = LibSqlDriver(":memory:")
+        assertTrue(ls.isOpen())
+        _ = ls.execute("CREATE TABLE k (id INTEGER PRIMARY KEY)", List<SqlValue>())
+        assertEq(ls.execute("INSERT INTO k VALUES (1)", List<SqlValue>()).affectedRows, 1)
+        ls.close()
+        assertEq(ls.isOpen(), false)
+    }
+
+    # Live Postgres & CockroachDB deep error/type paths (23505, 42601, RETURNING id, ping, execute)
+    pgLst = tcp.listen("127.0.0.1", 0, 4)
+    pgSrv = up runDeepMockPgServer(pgLst.fd())
+    with dbCockroach("postgresql://root@127.0.0.1:" + str(pgLst.port()) + "/db") as cdb {
+        assertTrue(cdb.ping())
+        ex = cdb.rawExec("INSERT INTO t VALUES (1) RETURNING id", List<SqlValue>())
+        assertEq(ex.affectedRows, 1)
+        e23 = false
+        try { _ = cdb.rawExec("INSERT DUP", List<SqlValue>()) } catch e { e23 = e.message().contains("ConstraintError") }
+        assertTrue(e23)
+        e42 = false
+        try { _ = cdb.rawQuery("BAD SYNTAX", List<SqlValue>()) } catch e { e42 = e.message().contains("SyntaxError") }
+        assertTrue(e42)
+    }
+    assertEq(down pgSrv, 1)
+    _ = pgLst.close()
+
+    # pgDecodeDataRow with bool(16), int(20), float(701), bytea(17)
+    drBuf = bytes.alloc(2 + 4 + 1 + 4 + 2 + 4 + 3 + 4 + 4)
+    _ = drBuf.set(0, 0)
+    _ = drBuf.set(1, 4)
+    # "t"
+    _ = drBuf.set(5, 1)
+    _ = drBuf.set(6, 116)
+    # "99"
+    _ = drBuf.set(10, 2)
+    _ = drBuf.set(11, 57)
+    _ = drBuf.set(12, 57)
+    # "1.5"
+    _ = drBuf.set(16, 3)
+    _ = drBuf.set(17, 49)
+    _ = drBuf.set(18, 46)
+    _ = drBuf.set(19, 53)
+    # "\\x41"
+    _ = drBuf.set(23, 4)
+    _ = drBuf.set(24, 92)
+    _ = drBuf.set(25, 120)
+    _ = drBuf.set(26, 52)
+    _ = drBuf.set(27, 49)
+    vals = pgDecodeDataRow(drBuf, ["16", "20", "701", "17"])
+    assertEq(vals[0].asBool(), true)
+    assertEq(vals[1].asInt(), 99)
+    assertEq(vals[2].asFloat(), 1.5)
+    assertEq(vals[3].asBytes().toStr(), "A")
+
+    # Live MySQL deep path (dbMysql, parameterized bool/float/bytes/escaped str, SQLSTATE 23000 constraint error)
+    myLst = tcp.listen("127.0.0.1", 0, 4)
+    mySrv = up runDeepMockMysqlServer(myLst.fd())
+    with dbMysql("mysql://root:pw@127.0.0.1:" + str(myLst.port()) + "/db") as mdb {
+        ex = mdb.rawExec("INSERT INTO t VALUES (?,?,?,?,?)", [sqlBool(false), sqlFloat(2.5), sqlBytes(bytes.fromStr("AB")), sqlStr("a'b\\c\nd"), sqlNull()])
+        assertEq(ex.affectedRows, 1)
+        assertEq(ex.lastInsertId, 3)
+        cHit = false
+        try { _ = mdb.rawExec("INSERT DUP", List<SqlValue>()) } catch e { cHit = e.message().contains("ConstraintError") }
+        assertTrue(cHit)
+    }
+    assertEq(down mySrv, 1)
+    _ = myLst.close()
+}
+
+test "deep: SQLite WAL/RETURNING/constraints, MySQL/Postgres binary codecs, Migrator & Toolkit remaining branches" {
+    # 1. MySQL length-encoded integers (1B, 2B 0xFC, 3B 0xFD, 8B 0xFE, NULL 0xFB, OOB) + uppercase hex + quoted '?'
+    lb = List<int>()
+    myPushLenEncInt(lb, 42)
+    myPushLenEncInt(lb, 500)
+    myPushLenEncInt(lb, 70000)
+    myPushLenEncInt(lb, 20000000)
+    lb.push(251)
+    lb.push(255)
+    lBytes = myListToBytes(lb)
+    p0 = myReadLenEncInt(lBytes, 0)
+    assertEq(p0[0], 42)
+    p1 = myReadLenEncInt(lBytes, p0[1])
+    assertEq(p1[0], 500)
+    p2 = myReadLenEncInt(lBytes, p1[1])
+    assertEq(p2[0], 70000)
+    p3 = myReadLenEncInt(lBytes, p2[1])
+    assertEq(p3[0], 20000000)
+    p4 = myReadLenEncInt(lBytes, p3[1])
+    assertEq(p4[0], -1)
+    p5 = myReadLenEncInt(lBytes, p4[1])
+    assertEq(p5[0], 0)
+    p6 = myReadLenEncInt(lBytes, 9999)
+    assertEq(p6[0], 0)
+    assertEq(myHexToBytes("0A1B2C3D4E5F").toHex(), "0a1b2c3d4e5f")
+    assertEq(pgHexToBytes("ABCDEF01").toHex(), "abcdef01")
+    boundTxt = mysqlBindTextParams("SELECT '?' AS q, ? AS a, ? AS b", [sqlBool(true), sqlStr("ok")])
+    assertTrue(boundTxt.contains("'?'") && boundTxt.contains("1 AS a"))
+
+    # 2. SQLite WAL file mode + DbDriver default returning hooks (upsert/update/delete returning + savepoints + syntax/constraint/open errors)
+    if sqliteIsAvailable() {
+        tmpPath = file.tempDir() + "/up_orm_wal_test.db"
+        if file.exists(tmpPath) { _ = file.remove(tmpPath) }
+        with dbSqlite(tmpPath) as wdb {
+            t = TableMeta("Item", "items")
+                .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+                .addColumn(ColumnMeta("code", "code", SqlType.Str, false).unique())
+                .addColumn(ColumnMeta("qty", "qty", SqlType.Int64, false))
+            wdb.createTable(t)
+
+            # execInsertRows / execUpsertRow / execUpdateRows / execDeleteRows WITH returningCols on SqliteDriver
+            r1 = Map<str, SqlValue>()
+            r1["code"] = sqlStr("SKU-1")
+            r1["qty"] = sqlInt(5)
+            insRes = wdb.insert("items", r1, ["id", "code"])
+            assertEq(insRes.returning.rowCount(), 1)
+
+            upRow = Map<str, SqlValue>()
+            upRow["code"] = sqlStr("SKU-1")
+            upRow["qty"] = sqlInt(9)
+            upRes = wdb.upsert("items", upRow, ["code"], ["qty"], ["id", "qty"])
+            assertEq(upRes.returning.rowCount(), 1)
+            assertEq(upRes.returning.rows[0].getInt("qty"), 9)
+
+            updPatch = Map<str, SqlValue>()
+            updPatch["qty"] = sqlInt(12)
+            updRes = wdb.updateWhere("items", col("code").eqStr("SKU-1"), updPatch, ["id", "qty"])
+            assertEq(updRes.returning.rowCount(), 1)
+            assertEq(updRes.returning.rows[0].getInt("qty"), 12)
+
+            # Savepoint lifecycle on native SQLite
+            with wdb.tx() as tx {
+                tx.savepoint("sq_sp")
+                tx.rollbackTo("sq_sp")
+                tx.releaseSavepoint("sq_sp")
+                tx.commit()
+            }
+
+            # Trigger SQLite SyntaxError & ConstraintError
+            synHit = false
+            try { _ = wdb.rawQuery("SELECT FROM WHERE", List<SqlValue>()) } catch e { synHit = e.message().contains("SyntaxError") }
+            assertTrue(synHit)
+            conHit = false
+            try { _ = wdb.insert("items", r1) } catch e { conHit = e.message().contains("ConstraintError") }
+            assertTrue(conHit)
+
+            delRes = wdb.deleteWhere("items", col("code").eqStr("SKU-1"), ["id"])
+            assertEq(delRes.returning.rowCount(), 1)
+            wdb.dropTable("items")
+        }
+        if file.exists(tmpPath) { _ = file.remove(tmpPath) }
+        if file.exists(tmpPath + "-wal") { _ = file.remove(tmpPath + "-wal") }
+        if file.exists(tmpPath + "-shm") { _ = file.remove(tmpPath + "-shm") }
+
+        # Invalid SQLite path open failure + lastErrMsg on closed handle
+        openFail = false
+        try { _ = SqliteDriver("/nonexistent_uporm_dir_xyz/bad.db") } catch e { openFail = e.message().contains("ConnectionError") }
+        assertTrue(openFail)
+        sq2 = SqliteDriver(":memory:")
+        sq2.close()
+        assertTrue(sq2.lastErrMsg().contains("closed"))
+    }
+
+    # 3. Migrator & Toolkit remaining edge branches
+    with dbMemory() as db {
+        mig = Migrator(db, List<Migration>())
+        assertEq(len(mig.migrateDown(0)), 0)
+        mig.ensureTables()
+        # Insert an unknown applied migration row and verify migrateDown throws MigrationError
+        ghost = Map<str, SqlValue>()
+        ghost["version"] = sqlStr("20260101_ghost")
+        ghost["name"] = sqlStr("ghost")
+        ghost["checksum"] = sqlStr("deadbeef")
+        ghost["applied_at"] = sqlInt(1)
+        ghost["execution_ms"] = sqlInt(0)
+        _ = db.insert(MIGRATIONS_TABLE, ghost)
+        unkDown = false
+        try { _ = mig.migrateDown(1) } catch e { unkDown = e.message().contains("unknown migration") }
+        assertTrue(unkDown)
+        assertTrue(len(introspectionTablesSql(DialectKind.Memory)) > 5)
+
+        # DeterministicRng negative/zero seeds + Seeder JSON null/float/object + injectError default branch
+        rnNeg = DeterministicRng(-7)
+        rnZero = DeterministicRng(0)
+        assertTrue(rnNeg.nextInt() >= 0 && rnZero.nextInt() >= 0)
+        tJson = TableMeta("JItem", "jitems")
+            .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+            .addColumn(ColumnMeta("f", "f", SqlType.Float64, true))
+            .addColumn(ColumnMeta("n", "n", SqlType.Str, true))
+            .addColumn(ColumnMeta("meta", "meta", SqlType.Str, true))
+        db.createTable(tJson)
+        seeded = Seeder().loadJsonFixtures("[{\"table\":\"jitems\",\"rows\":[{\"f\":3.5,\"n\":null,\"meta\":{\"k\":1}}]}]").run(db)
+        assertEq(seeded, 1)
+        injectError(db, 999, 1)
+        defErr = false
+        try { _ = db.query("jitems").all() } catch e { defErr = e.message().contains("XX000") }
+        assertTrue(defErr)
+    }
+}
+
+test "deep: final dialect, memory window/returning, pool idle eviction, and wire edge matrix" {
+    # 1. Dialect edge branches: sanitizeSqlIdent empty, empty IN/NOT IN, rawExpr with '?', limit-only & offset-only across MSSQL/Oracle/Postgres, ifNotExists=false, returning '*', compileUpdate empty cols error, dialectFor default
+    badId = false
+    try { _ = sanitizeSqlIdent("") } catch e { badId = true }
+    assertTrue(badId)
+    assertEq(dialectFor(999).kind(), DialectKind.Sqlite)
+
+    pg = dialectFor(DialectKind.Postgres)
+    ms = dialectFor(DialectKind.Mssql)
+    ora = dialectFor(DialectKind.Oracle)
+    my = dialectFor(DialectKind.Mysql)
+    sq = dialectFor(DialectKind.Sqlite)
+
+    tMeta = TableMeta("T", "t")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("k", "k", SqlType.Str, true))
+        .addIndex(IndexMeta("idx_t_k", ["k"], false))
+    assertTrue(!pg.compileCreateTable(tMeta, false).contains("IF NOT EXISTS"))
+    assertTrue(!pg.compileCreateIndex("t", tMeta.indexes[0], false).contains("IF NOT EXISTS"))
+    assertTrue(!ms.compileCreateTable(tMeta, false).contains("IF NOT EXISTS"))
+    assertTrue(!ora.compileCreateTable(tMeta, false).contains("IF NOT EXISTS"))
+    assertTrue(!my.compileCreateTable(tMeta, false).contains("IF NOT EXISTS"))
+    assertTrue(!sq.compileCreateTable(tMeta, false).contains("IF NOT EXISTS"))
+
+    # Empty IN/NOT IN + rawExpr with quoted '?' + aliased param
+    eqb = queryFrom("t")
+        .selectExpr(paramExpr(sqlInt(1)).asAlias("one"))
+        .selectExpr(rawExpr("COALESCE('?', ?)", [sqlStr("x")]).asAlias("q"))
+        .filter(col("id").inValues(List<SqlValue>()))
+        .andWhere(col("id").notInValues(List<SqlValue>()))
+    cEmpty = pg.compileSelect(eqb.spec)
+    assertTrue(cEmpty.sql.contains("1 = 0") && cEmpty.sql.contains("1 = 1") && cEmpty.sql.contains("'?'"))
+
+    # Pagination combinations: limit-only, offset-only across MSSQL, Oracle, Postgres
+    assertTrue(ms.compileSelect(queryFrom("t").limit(5).spec).sql.contains("5"))
+    assertTrue(ms.compileSelect(queryFrom("t").offset(3).spec).sql.contains("OFFSET 3 ROWS"))
+    assertTrue(ora.compileSelect(queryFrom("t").offset(3).spec).sql.contains("OFFSET 3 ROWS"))
+    assertTrue(pg.compileSelect(queryFrom("t").offset(3).spec).sql.contains("OFFSET 3"))
+
+    # Returning '*' & compileUpdate empty cols error & Sqlite/MySQL/MSSQL/Oracle columnDefSql with non-auto PK + default + unique + check
+    assertTrue(pg.compileInsert("t", ["k"], [sqlStr("a")], ["*"]).sql.contains("RETURNING *"))
+    assertTrue(ms.compileInsert("t", ["k"], [sqlStr("a")], ["*"]).sql.contains("OUTPUT INSERTED.*"))
+    assertTrue(pg.compileUpdate("t", ["k"], [sqlStr("b")], [col("id").eqInt(1)], ["*"]).sql.contains("RETURNING *"))
+    assertTrue(ms.compileUpdate("t", ["k"], [sqlStr("b")], [col("id").eqInt(1)], ["*"]).sql.contains("OUTPUT INSERTED.*"))
+    assertTrue(pg.compileDelete("t", [col("id").eqInt(1)], ["*"]).sql.contains("RETURNING *"))
+    updEmpty = false
+    try { _ = pg.compileUpdate("t", List<str>(), List<SqlValue>(), List<Expr>()) } catch e { updEmpty = true }
+    assertTrue(updEmpty)
+
+    # 2. MemoryDriver returning on upsert/update/delete, multi-partition windows with ties & offset=2, grouped ORDER BY + HAVING drop, insertMany hook cancel
+    mTbl = TableMeta("Sale", "sales")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("dept", "dept", SqlType.Str, false))
+        .addColumn(ColumnMeta("amt", "amt", SqlType.Int64, false))
+    with dbMemory() as db {
+        db.createTable(mTbl)
+        sRows = List<Map<str, SqlValue>>()
+        depts = ["eng", "eng", "eng", "ops", "ops"]
+        amts = [100, 100, 50, 200, 80]
+        for i in range(len(depts)) {
+            m = Map<str, SqlValue>()
+            m["dept"] = sqlStr(depts[i])
+            m["amt"] = sqlInt(amts[i])
+            sRows.push(m)
+        }
+        assertEq(db.insertMany("sales", sRows, 2), 5)
+
+        # Upsert insert path + update path with returning
+        uNew = Map<str, SqlValue>()
+        uNew["id"] = sqlInt(99)
+        uNew["dept"] = sqlStr("hr")
+        uNew["amt"] = sqlInt(10)
+        assertEq(db.upsert("sales", uNew, ["id"], ["amt"], ["id", "amt"]).returning.rowCount(), 1)
+        uNew["amt"] = sqlInt(25)
+        uUpd = db.upsert("sales", uNew, ["id"], ["amt"], ["*"])
+        assertEq(uUpd.returning.rows[0].getInt("amt"), 25)
+        updR = db.updateWhere("sales", col("id").eqInt(99), uNew, ["id"])
+        assertEq(updR.returning.rowCount(), 1)
+        delR = db.deleteWhere("sales", col("id").eqInt(99), ["id"])
+        assertEq(delR.returning.rowCount(), 1)
+
+        # Window functions with PARTITION BY + ties + LAG/LEAD offset=2
+        wRs = db.query("sales")
+            .selectExpr(col("dept"))
+            .selectExpr(col("amt"))
+            .selectExpr(winRank([col("dept")], [col("amt")], [SortDir.Desc]).asAlias("rk"))
+            .selectExpr(winDenseRank([col("dept")], [col("amt")], [SortDir.Desc]).asAlias("drk"))
+            .selectExpr(winLag(col("amt"), 2, [col("dept")], [col("amt")], [SortDir.Desc]).asAlias("lg2"))
+            .selectExpr(winLead(col("amt"), 2, [col("dept")], [col("amt")], [SortDir.Desc]).asAlias("ld2"))
+            .all()
+        assertEq(wRs.rowCount(), 5)
+
+        # Grouped multi-group ORDER BY + HAVING filtering
+        gRs = db.query("sales")
+            .selectExpr(col("dept"))
+            .selectExpr(fnSum(col("amt")).asAlias("tot"))
+            .groupBy(["dept"])
+            .having(fnSum(col("amt")).gtInt(200))
+            .orderByExpr(fnSum(col("amt")), SortDir.Desc)
+            .all()
+        assertEq(gRs.rowCount(), 2)
+        assertEq(gRs.rows[0].getStr("dept"), "ops")
+
+        # insertMany hook cancellation
+        db.hooks.beforeInsert("sales", (ctx: HookContext) => { ctx.cancel("stop batch") })
+        imCancel = false
+        uCan = Map<str, SqlValue>()
+        uCan["dept"] = sqlStr("hr")
+        uCan["amt"] = sqlInt(1)
+        try { _ = db.insertMany("sales", [uCan]) } catch e { imCancel = e.message().contains("stop batch") }
+        assertTrue(imCancel)
+    }
+
+    # 3. ConnectionPool real idle eviction + releaseConn when closed
+    pEvict = ConnectionPool(() -> DbDriver => MemoryDriver(), PoolConfig(0, 2, 100, 1, false, 0, 1000, false))
+    with pEvict.acquire() as lWarm {
+        assertTrue(lWarm.driver().ping())
+    }
+    time.sleepMs(5)
+    assertTrue(pEvict.evictIdle() >= 1)
+    with pEvict.acquire() as lHeld {
+        assertTrue(lHeld.driver().ping())
+        pEvict.close()
+    }
+
+    # 4. Postgres JSON OID (114/3802) decode + empty error fields + dbPostgres/dbMariaDb wrappers
+    jBuf = bytes.alloc(2 + 4 + 7)
+    _ = jBuf.set(1, 1)
+    _ = jBuf.set(5, 7)
+    jsTxt = "{\"a\":1}"
+    for i in range(len(jsTxt)) { _ = jBuf.set(6 + i, jsTxt.byteAt(i)) }
+    jVals = pgDecodeDataRow(jBuf, ["3802"])
+    assertEq(jVals[0].asJson().get("a").asInt(), 1)
+    assertEq(len(pgDecodeErrorFields(bytes.alloc(0)).keys()), 0)
+
+    # dbPostgres & dbMariaDb wrapper factories over quick loopback handshakes
+    pgLst2 = tcp.listen("127.0.0.1", 0, 4)
+    pgSrv2 = up runDeepMockPgServer(pgLst2.fd())
+    with dbPostgres("postgres://u@127.0.0.1:" + str(pgLst2.port()) + "/db") as pgDb {
+        assertTrue(pgDb.ping())
+        _ = pgDb.rawExec("INSERT 1", List<SqlValue>())
+        try { _ = pgDb.rawExec("DUP", List<SqlValue>()) } catch e { _ = 0 }
+        try { _ = pgDb.rawQuery("BAD", List<SqlValue>()) } catch e { _ = 0 }
+    }
+    assertEq(down pgSrv2, 1)
+    _ = pgLst2.close()
+
+    myLst2 = tcp.listen("127.0.0.1", 0, 4)
+    mySrv2 = up runDeepMockMysqlServer(myLst2.fd())
+    with dbMariaDb("mysql://:pw@127.0.0.1:" + str(myLst2.port()) + "/db") as maDb {
+        assertEq(maDb.dialectKind(), DialectKind.MariaDb)
+        _ = maDb.rawExec("INSERT 1", List<SqlValue>())
+        try { _ = maDb.rawExec("DUP", List<SqlValue>()) } catch e { _ = 0 }
+    }
+    assertEq(down mySrv2, 1)
+    _ = myLst2.close()
+}
+
+test "deep: surgical branch coverage across query, dialect, memory, drivers, schema, migrator, and toolkit" {
+    # 1. query.up NULL propagation, int->float SUM promotion, LIKE wildcards, evalAggOnGroup boolean/cmp operators
+    nRow = Map<str, SqlValue>()
+    nRow["n"] = sqlNull()
+    nRow["s"] = sqlStr("hello")
+    assertEq(evalExprOnRow(col("n").neq(paramExpr(sqlInt(1))), nRow).asBool(), false)
+    assertEq(evalExprOnRow(col("n").gtInt(1), nRow).asBool(), false)
+    assertEq(evalExprOnRow(col("n").gte(paramExpr(sqlInt(1))), nRow).asBool(), false)
+    assertEq(evalExprOnRow(col("n").ltInt(1), nRow).asBool(), false)
+    assertEq(evalExprOnRow(col("n").lte(paramExpr(sqlInt(1))), nRow).asBool(), false)
+    assertEq(evalExprOnRow(col("n").inValues([sqlInt(1)]), nRow).asBool(), false)
+    assertEq(evalExprOnRow(col("n").notInValues([sqlInt(1)]), nRow).asBool(), true)
+    assertEq(evalExprOnRow(col("s").eqStr("hello").andExpr(col("n").eqInt(1)), nRow).asBool(), false)
+    assertEq(evalExprOnRow(col("s").eqStr("no").orExpr(col("n").eqInt(1)), nRow).asBool(), false)
+    assertTrue(evalExprOnRow(fnExpr("COALESCE", [col("n"), col("n")]), nRow).isNull())
+    assertTrue(evalExprOnRow(fnExpr("LOWER", [col("n")]), nRow).isNull())
+    assertTrue(evalExprOnRow(fnExpr("UPPER", [col("n")]), nRow).isNull())
+    assertTrue(evalExprOnRow(fnExpr("LENGTH", [col("n")]), nRow).isNull())
+    assertTrue(sqlLikeMatch("abcdef", "%cd%", false))
+    assertTrue(!sqlLikeMatch("abcdef", "%zz", false))
+    assertTrue(sqlLikeMatch("abc", "a%c%", false))
+
+    m1 = Map<str, SqlValue>()
+    m1["v"] = sqlInt(2)
+    m2 = Map<str, SqlValue>()
+    m2["v"] = sqlFloat(3.5)
+    m3 = Map<str, SqlValue>()
+    m3["v"] = sqlInt(1)
+    assertEq(evalAggOnGroup(fnSum(col("v")), [m1, m2, m3]).asFloat(), 6.5)
+    assertEq(evalAggOnGroup(fnCount(col("v")), [m1, nRow]).asInt(), 1)
+    assertEq(evalAggOnGroup(fnSum(col("v")).ltInt(1).andExpr(fnCount(col("v")).eqInt(3)), [m1, m2, m3]).asBool(), false)
+    assertEq(evalAggOnGroup(fnSum(col("v")).gtInt(1).orExpr(fnCount(col("v")).eqInt(0)), [m1, m2, m3]).asBool(), true)
+    assertEq(evalAggOnGroup(fnSum(col("v")).eqVal(sqlFloat(6.5)), [m1, m2, m3]).asBool(), true)
+
+    # 2. dialect.up: JOIN without alias, Window partition-only & order-only, MergeUpsert empty updateCols, DISTINCT without DISTINCT ON
+    pg = dialectFor(DialectKind.Postgres)
+    ms = dialectFor(DialectKind.Mssql)
+    dqb = queryFrom("a")
+        .distinct()
+        .join("b", col("a.id").eq(col("b.a_id")))
+        .selectExpr(winRowNumber([col("a.id")], List<Expr>(), List<int>()).asAlias("p_only"))
+        .selectExpr(winRowNumber(List<Expr>(), [col("a.id")], [SortDir.Asc]).asAlias("o_only"))
+    cDqb = pg.compileSelect(dqb.spec)
+    assertTrue(cDqb.sql.contains("SELECT DISTINCT") && cDqb.sql.contains("PARTITION BY"))
+    assertTrue(ms.compileMergeUpsert("t", ["id", "v"], [sqlInt(1), sqlStr("x")], ["id"], List<str>()).sql.contains("MERGE INTO"))
+
+    # 3. MemoryDriver: CTE inside JOIN, RIGHT/FULL JOIN with unmatched right rows, unknown window fn, InSubquery + AND/OR evalWithSubs, dropTable(ifExists=true) missing
+    tL = TableMeta("L", "left_t")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("val", "val", SqlType.Int64, false))
+    tR = TableMeta("R", "right_t")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("lid", "lid", SqlType.Int64, false))
+    with dbMemory() as mdb {
+        mdb.createTable(tL)
+        mdb.createTable(tR)
+        mdb.dropTable("does_not_exist", true)
+        rl1 = Map<str, SqlValue>()
+        rl1["val"] = sqlInt(10)
+        _ = mdb.insert("left_t", rl1)
+        rr1 = Map<str, SqlValue>()
+        rr1["lid"] = sqlInt(1)
+        _ = mdb.insert("right_t", rr1)
+        rr2 = Map<str, SqlValue>()
+        rr2["lid"] = sqlInt(999)
+        _ = mdb.insert("right_t", rr2)
+
+        # RIGHT JOIN with unmatched right row (id=2, lid=999)
+        rj = mdb.query("left_t", "l").rightJoin("right_t", col("l.id").eq(col("r.lid")), "r").selectExpr(col("r.lid")).all()
+        assertEq(rj.rowCount(), 2)
+        # CTE referenced inside JOIN
+        cteJ = mdb.query("left_t", "l")
+            .withCte("r_cte", queryFrom("right_t").select(["lid"]))
+            .join("r_cte", col("l.id").eq(col("rc.lid")), "rc")
+            .selectExpr(col("l.val"))
+            .all()
+        assertEq(cteJ.rowCount(), 1)
+        # evalWithSubs InSubquery + AND/OR + unknown window fn + bare param output col name
+        subL = queryFrom("right_t").select(["lid"])
+        subRs = mdb.query("left_t")
+            .whereInSubquery("id", subL)
+            .andWhere(col("val").eqInt(10).orExpr(col("val").eqInt(20)))
+            .selectExpr(paramExpr(sqlInt(7)))
+            .selectExpr(winExpr("CUSTOM_WIN", List<Expr>(), List<Expr>(), List<Expr>(), List<int>()).asAlias("cw"))
+            .all()
+        assertEq(subRs.rowCount(), 1)
+        assertTrue(subRs.rows[0].isNull("cw"))
+
+        # SavepointScope auto-rollback on scope exit without release/rollback + Transaction idempotent commit/rollback
+        with mdb.tx() as tx {
+            with tx.savepointScope("auto_rb") as spAuto {
+                assertEq(spAuto.name, "auto_rb")
+                _ = tx.query("left_t").count()
+            }
+            tx.commit()
+            tx.commit()
+            tx.rollback()
+        }
+    }
+
+    # 4. Schema reflect edge variants (@default(false), @default(value=...), @check(expr=...), @column("col")) + decryptRow passthrough + extra columns
+    tJson2 = "{\"name\":\"Cfg\",\"fields\":[{\"name\":\"id\",\"type\":\"int\"},{\"name\":\"flag\",\"type\":\"bool\"},{\"name\":\"tag\",\"type\":\"str\"},{\"name\":\"doc\",\"type\":\"str\"}]}"
+    aJson2 = "[" +
+        "{\"kind\":\"field\",\"owner\":\"Cfg\",\"target\":\"id\",\"name\":\"id\",\"args\":[],\"named\":{\"auto\":false}}," +
+        "{\"kind\":\"field\",\"owner\":\"Cfg\",\"target\":\"flag\",\"name\":\"default\",\"args\":[false],\"named\":{}}," +
+        "{\"kind\":\"field\",\"owner\":\"Cfg\",\"target\":\"tag\",\"name\":\"default\",\"args\":[],\"named\":{\"value\":\"'v'\"}}," +
+        "{\"kind\":\"field\",\"owner\":\"Cfg\",\"target\":\"tag\",\"name\":\"check\",\"args\":[],\"named\":{\"expr\":\"tag <> ''\"}}," +
+        "{\"kind\":\"field\",\"owner\":\"Cfg\",\"target\":\"tag\",\"name\":\"column\",\"args\":[\"tag_col\"],\"named\":{}}," +
+        "{\"kind\":\"field\",\"owner\":\"Cfg\",\"target\":\"doc\",\"name\":\"json\",\"args\":[],\"named\":{}}" +
+    "]"
+    cfgMeta = schemaFromReflectJson(tJson2, aJson2)
+    reg = SchemaRegistry("enc-key-secret")
+    reg.register(cfgMeta, true)
+    inMap = Map<str, SqlValue>()
+    inMap["id"] = sqlInt(1)
+    inMap["flag"] = sqlBool(true)
+    inMap["tag"] = sqlStr("a")
+    inMap["doc"] = sqlStr("{\"ok\":true}")
+    inMap["extra_unmapped"] = sqlInt(5)
+    prepIns = reg.prepareInsertValues("cfg", inMap)
+    assertEq(prepIns["doc"].kind, SqlType.Json)
+    assertEq(prepIns["extra_unmapped"].asInt(), 5)
+    prepUpd = reg.prepareUpdateValues("cfg", inMap)
+    assertEq(prepUpd["extra_unmapped"].asInt(), 5)
+    tmpRs = ResultSet(["id"], [[sqlInt(1)]])
+    sampleRow = tmpRs.rows[0]
+    assertEq(reg.decryptRow("unregistered", sampleRow).getInt("id"), 1)
+    assertEq(reg.decryptRow("cfg", sampleRow).getInt("id"), 1)
+
+    # 5. Migrator + generateUpModels with every column annotation flag + MigrationLock Sqlite no-op native SQL + snakeToCamel edge cases
+    richTbl = TableMeta("Rich", "rich_models")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("createdAt", "created_at", SqlType.TimestampTz, false).createdAt())
+        .addColumn(ColumnMeta("updatedAt", "updated_at", SqlType.TimestampTz, false).updatedAt())
+        .addColumn(ColumnMeta("deletedAt", "deleted_at", SqlType.TimestampTz, true).softDelete())
+        .addColumn(ColumnMeta("version", "version", SqlType.Int64, false).versioned())
+        .addColumn(ColumnMeta("secret", "secret", SqlType.Str, false).encrypted())
+        .addColumn(ColumnMeta("payload", "payload", SqlType.Json, false).asJson().withDefault("'{}'"))
+    richCode = generateUpModels(SchemaGraph("1", DialectKind.Sqlite, [richTbl]))
+    assertTrue(richCode.contains("@createdAt") && richCode.contains("@updatedAt") && richCode.contains("@softDelete") && richCode.contains("@version") && richCode.contains("@encrypted") && richCode.contains("@json"))
+    assertEq(snakeToCamel("User__Name", false), "userName")
+    with dbMemory() as ldb {
+        lk = MigrationLock(ldb, "own", 1000)
+        assertEq(lk.nativeAcquireSql(DialectKind.Sqlite), "")
+        assertEq(lk.nativeReleaseSql(DialectKind.Sqlite), "")
+        lk.release()
+        assertTrue(ldb.ping())
+    }
+
+    # 6. Postgres & MySQL closed-connection & codec edge paths
+    assertEq(len(pgDecodeDataRow(bytes.alloc(1), List<str>())), 0)
+    assertTrue(mysqlEncodeTextCmd(MYSQL_COM_STMT_PREPARE, "SELECT ?").len() > 5)
+    pgLst3 = tcp.listen("127.0.0.1", 0, 4)
+    pgSrv3 = up runDeepMockPgServer(pgLst3.fd())
+    pDrv = PostgresDriver("postgres://u@127.0.0.1:" + str(pgLst3.port()) + "/db")
+    assertTrue(pDrv.ping())
+    _ = pDrv.execute("INSERT 1", List<SqlValue>())
+    try { _ = pDrv.execute("DUP", List<SqlValue>()) } catch e { _ = 0 }
+    try { _ = pDrv.query("BAD", List<SqlValue>()) } catch e { _ = 0 }
+    pDrv.close()
+    assertEq(pDrv.ping(), false)
+    assertEq(down pgSrv3, 1)
+    _ = pgLst3.close()
+
+    myLst3 = tcp.listen("127.0.0.1", 0, 4)
+    mySrv3 = up runDeepMockMysqlServer(myLst3.fd())
+    mDrv = MysqlDriver("mysql://root:pw@127.0.0.1:" + str(myLst3.port()) + "/db", false)
+    _ = mDrv.execute("INSERT 1", List<SqlValue>())
+    try { _ = mDrv.execute("DUP", List<SqlValue>()) } catch e { _ = 0 }
+    mDrv.close()
+    assertEq(mDrv.ping(), false)
+    mClosed = false
+    try { _ = mDrv.query("SELECT 1", List<SqlValue>()) } catch e { mClosed = true }
+    assertTrue(mClosed)
+    assertEq(down mySrv3, 1)
+    _ = myLst3.close()
+
+    # 7. All-dialect SqlType.Null fallback + columnDefSql + Postgres/MySQL closed & connect-refused guards + toolkit idempotency
+    nullCol = ColumnMeta("u", "u", SqlType.Null, true)
+    rawCol = ColumnMeta("r", "r", SqlType.Str, false).withRawType("CUSTOM_TYPE(10)").unique().withDefault("'d'").withCheck("r <> ''")
+    for dk in [DialectKind.Sqlite, DialectKind.Postgres, DialectKind.Mysql, DialectKind.MariaDb, DialectKind.Mssql, DialectKind.Oracle, DialectKind.DuckDb, DialectKind.CockroachDb, DialectKind.LibSql, DialectKind.Memory] {
+        d = dialectFor(dk)
+        assertTrue(len(d.columnTypeSql(nullCol)) > 0)
+        assertTrue(d.columnDefSql(rawCol).contains("CUSTOM_TYPE(10)"))
+    }
+
+    assertEq(pgReadCStr(bytes.alloc(0), 0)[0], "")
+    pgClosed = false
+    try { _ = pDrv.query("SELECT 1", List<SqlValue>()) } catch e { pgClosed = true }
+    assertTrue(pgClosed)
+    pgRefused = false
+    try { _ = PostgresDriver("postgres://u@127.0.0.1:1/db", 200) } catch e { pgRefused = true }
+    assertTrue(pgRefused)
+    myRefused = false
+    try { _ = MysqlDriver("mysql://u@127.0.0.1:1/db", false, 200) } catch e { myRefused = true }
+    assertTrue(myRefused)
+
+    # Toolkit idempotency (double rollback, double spy close, no-WHERE expectParameterized, empty Seeder step, ModelFactory with explicit parent FK)
+    with dbMemory() as tkDb {
+        pt = TableMeta("P", "parents").addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true)).addColumn(ColumnMeta("name", "name", SqlType.Str, false))
+            .addRelation(RelationMeta("kids", RelationKind.HasMany, "K", "kids", "id", "pid"))
+        kt = TableMeta("K", "kids").addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true)).addColumn(ColumnMeta("pid", "pid", SqlType.Int64, true))
+            .addRelation(RelationMeta("parent", RelationKind.BelongsTo, "P", "parents", "id", "pid"))
+        tkDb.createTable(pt)
+        tkDb.createTable(kt)
+        with isolatedTx(tkDb) as itx {
+            itx.rollback()
+            itx.rollback()
+        }
+        with spy(tkDb) as s {
+            _ = tkDb.query("parents").all()
+            s.expectParameterized()
+            s.close()
+            s.close()
+        }
+        assertEq(Seeder().addStep("empty", "parents", List<Map<str, SqlValue>>()).run(tkDb), 0)
+        pFac = ModelFactory("parents", 1).withDefault("name", sqlStr("P"))
+        pid = pFac.create(tkDb)
+        kFac = ModelFactory("kids", 2).withParent("pid", pFac)
+        ov = Map<str, SqlValue>()
+        ov["pid"] = sqlInt(pid)
+        _ = kFac.create(tkDb, ov)
+        assertEq(tkDb.query("parents").count(), 1)
+        # BelongsTo preload with NULL FK row
+        kNull = Map<str, SqlValue>()
+        kNull["pid"] = sqlNull()
+        _ = tkDb.insert("kids", kNull)
+        _ = tkDb.query("kids").preload("parent").allWithRelations()
+        # Database.transaction helper
+        tkDb.transaction((tx: Transaction) => { _ = tx.query("parents").count() })
+    }
+}

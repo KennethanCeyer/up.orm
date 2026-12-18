@@ -1,0 +1,11491 @@
+# up.orm API Reference
+
+Complete API reference for `up.orm` covering 1038 exported symbols across 25 modules.
+
+## Modules
+
+| Module | Source | Symbols | Description |
+| --- | --- | ---: | --- |
+| [Package Entry Point](#mod) | `src/mod.up` | 1 | Unified re-export of all up.orm subsystems and package version metadata. |
+| [Core SQL Types, Values & Cursors](#types) | `src/types.up` | 86 | 12-kind SqlValue type system, OrmError taxonomy, IsolationLevel, LockMode, Row, ResultSet columnar cursor, ExecResult, and HydratedRow. |
+| [Declarative Schema & Compile-Time Reflection](#schema) | `src/schema.up` | 68 | Compile-time @ annotation reflection via reflect, TableMeta/ColumnMeta/IndexMeta/ForeignKeyMeta/RelationMeta builders, validation, and AEAD field encryption. |
+| [Query AST, Fluent QueryBuilder & upquery Pushdown](#query) | `src/query.up` | 134 | Compositional Expr AST, QuerySpec IR, left-to-right QueryBuilder, UpQueryProvider/QueryableTable pushdown protocol, and in-memory expression/aggregate evaluators. |
+| [SQL Dialect Compiler Core](#dialect) | `src/dialect.up` | 43 | Abstract SqlDialect base class compiling parameterized SELECT, JOIN, CTE, Window, Subquery, INSERT, UPSERT, UPDATE, DELETE, and DDL statements. |
+| [SQLite 3 Dialect](#dialects-sqlite) | `src/dialects/sqlite.up` | 12 | SQLite 3 SQL dialect (? placeholders, double-quote escaping, ON CONFLICT, RETURNING, JSON1). |
+| [PostgreSQL Dialect](#dialects-postgres) | `src/dialects/postgres.up` | 10 | PostgreSQL SQL dialect ($1..$n placeholders, DISTINCT ON, ON CONFLICT, RETURNING, JSONB, SKIP LOCKED). |
+| [MySQL 8 & MariaDB Dialects](#dialects-mysql) | `src/dialects/mysql.up` | 16 | MySQL 8 and MariaDB SQL dialects (? placeholders, backtick quoting, ON DUPLICATE KEY UPDATE, MariaDB RETURNING). |
+| [Microsoft SQL Server Dialect](#dialects-mssql) | `src/dialects/mssql.up` | 18 | T-SQL dialect ([ident] quoting, @p1..@pn parameters, OFFSET/FETCH, OUTPUT INSERTED, MERGE INTO, UPDLOCK/READPAST). |
+| [Oracle Database Dialect](#dialects-oracle) | `src/dialects/oracle.up` | 13 | Oracle SQL dialect (:1..:n placeholders, FETCH FIRST, MERGE INTO, IDENTITY/NUMBER/VARCHAR2/CLOB/RAW). |
+| [DuckDB, CockroachDB, LibSQL & Memory Dialects](#dialects-extras) | `src/dialects/extras.up` | 22 | OLAP DuckDB, CockroachDB, LibSQL/Turso, and Pure-up Memory SQL dialects plus unified dialectFor factory. |
+| [Driver Contract & DSN Parser](#driver) | `src/driver.up` | 29 | Abstract DbDriver interface, structured execution hooks, introspection hook, and URI DSN parser. |
+| [Pure-up In-Memory Driver](#drivers-memory) | `src/drivers/memory.up` | 42 | Zero-dependency in-memory relational engine with full JOIN, GROUP BY, HAVING, Window, CTE, Subquery, and Transaction/Savepoint support. |
+| [Native SQLite 3 C-ABI Driver](#drivers-sqlite) | `src/drivers/sqlite.up` | 51 | Lazy @c.extern dynamic-loading SQLite 3 driver across Linux, macOS, and Windows (winsqlite3.dll/sqlite3.dll) with WAL and prepared bindings. |
+| [PostgreSQL Wire Protocol v3 Driver](#drivers-postgres) | `src/drivers/postgres.up` | 50 | Pure-up TCP Wire Protocol v3 driver with Startup, SCRAM-SHA-256/MD5/Cleartext auth, Simple & Extended Query, COPY, and LISTEN/NOTIFY. |
+| [MySQL 8 / MariaDB Wire Protocol Driver](#drivers-mysql) | `src/drivers/mysql.up` | 40 | Pure-up TCP Wire Protocol driver supporting Handshake v10, caching_sha2_password, mysql_native_password, COM_PING, and COM_QUERY. |
+| [MSSQL TDS / ODBC Driver](#drivers-mssql) | `src/drivers/mssql.up` | 32 | Microsoft SQL Server TDS 7.4 packet framing utilities and lazy @c.extern ODBC driver. |
+| [Oracle EZConnect / ODPI-C Driver](#drivers-oracle) | `src/drivers/oracle.up` | 24 | Oracle EZConnect URI builder and lazy @c.extern ODPI-C / OCI driver. |
+| [DuckDB, CockroachDB & LibSQL Drivers](#drivers-duckdb) | `src/drivers/duckdb.up` | 35 | DuckDB @c.extern OLAP driver, CockroachDB driver with SQLSTATE 40001 serializable retry, and LibSQL/Turso driver. |
+| [Lifecycle Hooks & Structured Query Logger](#hooks) | `src/hooks.up` | 26 | before/after Insert/Update/Delete hooks with cancellation plus JSON QueryLogger with slow-query tracing. |
+| [Connection Pool, Statement LRU & Replica Router](#pool) | `src/pool.up` | 30 | upflow-safe ConnectionPool with RAII PoolLease, idle eviction, health checks, PreparedStmtLru cache, and read/write ReplicaRouter. |
+| [High-Level Database, Transactions & DbQuery](#database) | `src/database.up` | 118 | Unified Database facade, RAII Transaction/SavepointScope, fluent DbQuery, bulk insertMany, upsert, optimistic locking, soft delete, and N+1-free preloading. |
+| [Schema Snapshots, AST Diff & All-Dialect DDL](#migrations-graph) | `src/migrations/graph.up` | 39 | Normalized SchemaGraph (JSON/TOML), structural AST Diff with destructive safety guards and Expand-Contract guidance, and multi-dialect UP/DOWN DDL compiler including SQLite table recreation. |
+| [Migrator, Locking, Introspection & ERD Export](#migrations-migrator) | `src/migrations/migrator.up` | 45 | Versioned Migrator with SHA-256 checksum verification, distributed locking, rollback/squash, live DB introspection, .up model codegen, and Mermaid/DOT ERD exporters. |
+| [Testing Toolkit (Sandbox, Factories, QuerySpy, Faults)](#testing-toolkit) | `src/testing/toolkit.up` | 54 | Zero-setup inMemoryDb, IsolatedTx rollback sandbox, deterministic ModelFactory/Seeder/Fixtures, QuerySpy + N+1 detector, Fault Injection, and Migration Roundtrip tester. |
+
+<a id="mod"></a>
+## Package Entry Point
+
+Unified re-export of all up.orm subsystems and package version metadata.
+
+### `upOrmVersion`
+
+```up
+func upOrmVersion() -> str
+```
+
+Return the current semantic version string of the up.orm package.
+
+Returns: Package version string (for example "0.1.0").
+
+<a id="types"></a>
+## Core SQL Types, Values & Cursors
+
+12-kind SqlValue type system, OrmError taxonomy, IsolationLevel, LockMode, Row, ResultSet columnar cursor, ExecResult, and HydratedRow.
+
+### `SqlType`
+
+```up
+enum SqlType
+```
+
+Discriminant for SQL column and parameter value types supported across all dialects.
+
+### `sqlTypeName`
+
+```up
+func sqlTypeName(kind: int) -> str
+```
+
+Return the canonical name of a SqlType variant.
+
+Parameters:
+- `kind`: SqlType enum value.
+
+Returns: Human-readable type name string.
+
+### `OrmErrorKind`
+
+```up
+enum OrmErrorKind
+```
+
+Structured ORM error category codes.
+
+### `ormErrorCode`
+
+```up
+func ormErrorCode(kind: int) -> int
+```
+
+Return the numeric exit/error code for an OrmErrorKind variant.
+
+Parameters:
+- `kind`: OrmErrorKind enum value.
+
+Returns: Stable error code starting at 1000.
+
+### `ormErrorKindName`
+
+```up
+func ormErrorKindName(kind: int) -> str
+```
+
+Return a human-readable label for an OrmErrorKind variant.
+
+Parameters:
+- `kind`: OrmErrorKind enum value.
+
+Returns: Canonical error category label.
+
+### `OrmError`
+
+```up
+class OrmError
+```
+
+Rich structured error context produced by ORM operations.
+
+Fields:
+- `kind: int`
+- `message: str`
+- `sqlState: str`
+- `sql: str`
+- `detail: str`
+
+### `OrmError.init`
+
+```up
+func OrmError.init(kind: int, message: str, sqlState: str = "", sql: str = "", detail: str = "") -> OrmError
+```
+
+Create a new OrmError descriptor.
+
+Parameters:
+- `kind`: OrmErrorKind variant.
+- `message`: Primary human-readable error message.
+- `sqlState`: Optional ANSI SQLSTATE code (for example "23505" or "40001").
+- `sql`: Optional SQL statement associated with the failure.
+- `detail`: Optional additional diagnostic detail.
+
+### `OrmError.format`
+
+```up
+func OrmError.format() -> str
+```
+
+Format the error into a single diagnostic string.
+
+Returns: Formatted error string including category, SQLSTATE, and detail.
+
+### `OrmError.toError`
+
+```up
+func OrmError.toError() -> Error
+```
+
+Convert this OrmError into a throwable runtime Error.
+
+Returns: Runtime Error carrying the formatted message and stable code.
+
+### `ormErr`
+
+```up
+func ormErr(kind: int, message: str, sqlState: str = "", sql: str = "") -> Error
+```
+
+Build a throwable runtime Error from an OrmErrorKind and message.
+
+Parameters:
+- `kind`: OrmErrorKind variant.
+- `message`: Primary error message.
+- `sqlState`: Optional ANSI SQLSTATE code.
+- `sql`: Optional SQL text for diagnostics.
+
+Returns: Runtime Error ready to be thrown.
+
+### `IsolationLevel`
+
+```up
+enum IsolationLevel
+```
+
+SQL transaction isolation levels supported across dialects.
+
+### `isolationLevelSql`
+
+```up
+func isolationLevelSql(level: int) -> str
+```
+
+Return the ANSI SQL isolation level clause string.
+
+Parameters:
+- `level`: IsolationLevel enum value.
+
+Returns: Standard SQL isolation level keyword phrase.
+
+### `LockMode`
+
+```up
+enum LockMode
+```
+
+Row-level pessimistic locking modes for SELECT statements.
+
+### `DialectKind`
+
+```up
+enum DialectKind
+```
+
+Supported SQL dialect identifiers.
+
+### `dialectKindName`
+
+```up
+func dialectKindName(kind: int) -> str
+```
+
+Return the lowercase canonical name of a DialectKind.
+
+Parameters:
+- `kind`: DialectKind enum value.
+
+Returns: Lowercase dialect name string.
+
+### `SqlValue`
+
+```up
+class SqlValue
+```
+
+Zero-GC discriminated SQL value container for safe parameter binding and row hydration.
+
+Fields:
+- `kind: int`
+- `boolVal: bool`
+- `intVal: int`
+- `floatVal: float`
+- `strVal: str`
+- `blobVal: Bytes`
+
+### `SqlValue.init`
+
+```up
+func SqlValue.init(kind: int, boolVal: bool, intVal: int, floatVal: float, strVal: str, blobVal: Bytes) -> SqlValue
+```
+
+Construct a SqlValue with explicit storage slots (prefer sqlNull/sqlInt/sqlStr factories).
+
+Parameters:
+- `kind`: SqlType enum discriminant.
+- `boolVal`: Boolean payload when kind == SqlType.Bool.
+- `intVal`: Integer payload when kind == SqlType.Int64.
+- `floatVal`: Float payload when kind == SqlType.Float64.
+- `strVal`: String payload for text, decimal, temporal, uuid, or json values.
+- `blobVal`: Binary payload when kind == SqlType.Bytes.
+
+### `SqlValue.isNull`
+
+```up
+func SqlValue.isNull() -> bool
+```
+
+Return true when this value represents SQL NULL.
+
+Returns: True if kind == SqlType.Null.
+
+### `SqlValue.asInt`
+
+```up
+func SqlValue.asInt() -> int
+```
+
+Extract an integer value, coercing booleans or numeric strings when possible.
+
+Returns: 64-bit integer value.
+
+### `SqlValue.asOptInt`
+
+```up
+func SqlValue.asOptInt() -> int?
+```
+
+Extract an optional integer value, returning nil for SQL NULL.
+
+Returns: Optional 64-bit integer.
+
+### `SqlValue.asFloat`
+
+```up
+func SqlValue.asFloat() -> float
+```
+
+Extract a 64-bit floating-point value, coercing integers or numeric strings.
+
+Returns: 64-bit floating-point value.
+
+### `SqlValue.asOptFloat`
+
+```up
+func SqlValue.asOptFloat() -> float?
+```
+
+Extract an optional floating-point value, returning nil for SQL NULL.
+
+Returns: Optional 64-bit float.
+
+### `SqlValue.asBool`
+
+```up
+func SqlValue.asBool() -> bool
+```
+
+Extract a boolean value, accepting SQL booleans, integer 0/1, or "true"/"false"/"t"/"f".
+
+Returns: Boolean value.
+
+### `SqlValue.asOptBool`
+
+```up
+func SqlValue.asOptBool() -> bool?
+```
+
+Extract an optional boolean value, returning nil for SQL NULL.
+
+Returns: Optional boolean.
+
+### `SqlValue.asStr`
+
+```up
+func SqlValue.asStr() -> str
+```
+
+Extract a UTF-8 string representation of any non-NULL SQL value.
+
+Returns: String value.
+
+### `SqlValue.asOptStr`
+
+```up
+func SqlValue.asOptStr() -> str?
+```
+
+Extract an optional string value, returning nil for SQL NULL.
+
+Returns: Optional string.
+
+### `SqlValue.asBytes`
+
+```up
+func SqlValue.asBytes() -> Bytes
+```
+
+Extract raw binary bytes for BLOB/BYTEA values (or UTF-8 bytes for strings).
+
+Returns: Bytes buffer.
+
+### `SqlValue.asOptBytes`
+
+```up
+func SqlValue.asOptBytes() -> Bytes?
+```
+
+Extract an optional Bytes buffer, returning nil for SQL NULL.
+
+Returns: Optional Bytes buffer.
+
+### `SqlValue.asJson`
+
+```up
+func SqlValue.asJson() -> Json
+```
+
+Parse and return the JSON DOM representation of a JSON or string SQL value.
+
+Returns: Parsed Json value.
+
+### `SqlValue.toDisplay`
+
+```up
+func SqlValue.toDisplay() -> str
+```
+
+Format this value for debug display and structured query logging.
+
+Returns: Human-readable representation of the value.
+
+### `SqlValue.keyStr`
+
+```up
+func SqlValue.keyStr() -> str
+```
+
+Return a stable hash/grouping key string that preserves type identity.
+
+Returns: Canonical grouping key string.
+
+### `SqlValue.equals`
+
+```up
+func SqlValue.equals(other: SqlValue) -> bool
+```
+
+Return true when two SqlValues are equal (with int/float numeric compatibility).
+
+Parameters:
+- `other`: Value to compare against.
+
+Returns: True when equal.
+
+### `SqlValue.compare`
+
+```up
+func SqlValue.compare(other: SqlValue) -> int
+```
+
+Compare two SqlValues for ordering (-1, 0, or 1; NULL sorts last).
+
+Parameters:
+- `other`: Value to compare against.
+
+Returns: -1 if this < other, 0 if equal, 1 if this > other.
+
+### `sqlNull`
+
+```up
+func sqlNull() -> SqlValue
+```
+
+Construct a SQL NULL value.
+
+Returns: SqlValue of kind SqlType.Null.
+
+### `sqlBool`
+
+```up
+func sqlBool(v: bool) -> SqlValue
+```
+
+Construct a SQL boolean value.
+
+Parameters:
+- `v`: Boolean payload.
+
+Returns: SqlValue of kind SqlType.Bool.
+
+### `sqlInt`
+
+```up
+func sqlInt(v: int) -> SqlValue
+```
+
+Construct a SQL 64-bit integer value.
+
+Parameters:
+- `v`: Integer payload.
+
+Returns: SqlValue of kind SqlType.Int64.
+
+### `sqlFloat`
+
+```up
+func sqlFloat(v: float) -> SqlValue
+```
+
+Construct a SQL 64-bit floating-point value.
+
+Parameters:
+- `v`: Floating-point payload.
+
+Returns: SqlValue of kind SqlType.Float64.
+
+### `sqlDecimal`
+
+```up
+func sqlDecimal(v: str) -> SqlValue
+```
+
+Construct an arbitrary-precision SQL decimal value stored as a normalized string.
+
+Parameters:
+- `v`: Decimal string representation (for example "1234.56").
+
+Returns: SqlValue of kind SqlType.Decimal.
+
+### `sqlStr`
+
+```up
+func sqlStr(v: str) -> SqlValue
+```
+
+Construct a SQL UTF-8 text value.
+
+Parameters:
+- `v`: String payload.
+
+Returns: SqlValue of kind SqlType.Str.
+
+### `sqlBytes`
+
+```up
+func sqlBytes(v: Bytes) -> SqlValue
+```
+
+Construct a SQL binary BLOB/BYTEA value.
+
+Parameters:
+- `v`: Bytes payload.
+
+Returns: SqlValue of kind SqlType.Bytes.
+
+### `sqlDate`
+
+```up
+func sqlDate(v: str) -> SqlValue
+```
+
+Construct a SQL ISO-8601 date value ("YYYY-MM-DD").
+
+Parameters:
+- `v`: ISO-8601 date string.
+
+Returns: SqlValue of kind SqlType.Date.
+
+### `sqlTime`
+
+```up
+func sqlTime(v: str) -> SqlValue
+```
+
+Construct a SQL ISO-8601 time value ("HH:MM:SS").
+
+Parameters:
+- `v`: ISO-8601 time string.
+
+Returns: SqlValue of kind SqlType.Time.
+
+### `sqlTimestamp`
+
+```up
+func sqlTimestamp(v: str) -> SqlValue
+```
+
+Construct a SQL timezone-aware timestamp value (RFC 3339 / ISO-8601).
+
+Parameters:
+- `v`: ISO-8601 timestamp string.
+
+Returns: SqlValue of kind SqlType.TimestampTz.
+
+### `sqlUuid`
+
+```up
+func sqlUuid(v: str) -> SqlValue
+```
+
+Construct a SQL UUID value.
+
+Parameters:
+- `v`: Canonical UUID string.
+
+Returns: SqlValue of kind SqlType.Uuid.
+
+### `sqlJson`
+
+```up
+func sqlJson(v: str) -> SqlValue
+```
+
+Construct a SQL JSON/JSONB value from serialized JSON text.
+
+Parameters:
+- `v`: Valid JSON text string.
+
+Returns: SqlValue of kind SqlType.Json.
+
+### `sqlOptInt`
+
+```up
+func sqlOptInt(v: int?) -> SqlValue
+```
+
+Construct a SQL value from an optional int (nil becomes SQL NULL).
+
+Parameters:
+- `v`: Optional integer.
+
+Returns: SqlValue of kind Int64 or Null.
+
+### `sqlOptFloat`
+
+```up
+func sqlOptFloat(v: float?) -> SqlValue
+```
+
+Construct a SQL value from an optional float (nil becomes SQL NULL).
+
+Parameters:
+- `v`: Optional float.
+
+Returns: SqlValue of kind Float64 or Null.
+
+### `sqlOptStr`
+
+```up
+func sqlOptStr(v: str?) -> SqlValue
+```
+
+Construct a SQL value from an optional string (nil becomes SQL NULL).
+
+Parameters:
+- `v`: Optional string.
+
+Returns: SqlValue of kind Str or Null.
+
+### `sqlOptBool`
+
+```up
+func sqlOptBool(v: bool?) -> SqlValue
+```
+
+Construct a SQL value from an optional boolean (nil becomes SQL NULL).
+
+Parameters:
+- `v`: Optional boolean.
+
+Returns: SqlValue of kind Bool or Null.
+
+### `Row`
+
+```up
+class Row
+```
+
+Zero-copy indexed database row sharing column offsets across a ResultSet.
+
+Fields:
+- `columns: List<str>`
+- `colIndex: Map<str, int>`
+- `values: List<SqlValue>`
+
+### `Row.init`
+
+```up
+func Row.init(columns: List<str>, colIndex: Map<str, int>, values: List<SqlValue>) -> Row
+```
+
+Create a new Row bound to column metadata and value list.
+
+Parameters:
+- `columns`: Ordered column names.
+- `colIndex`: Mapping from column name (and lowercase alias) to column offset.
+- `values`: Ordered SqlValue slots matching columns.
+
+### `Row.len`
+
+```up
+func Row.len() -> int
+```
+
+Return the number of columns in this row.
+
+Returns: Column count.
+
+### `Row.has`
+
+```up
+func Row.has(col: str) -> bool
+```
+
+Check whether a column name exists in this row (case-insensitive fallback).
+
+Parameters:
+- `col`: Column name.
+
+Returns: True if present.
+
+### `Row.offsetOf`
+
+```up
+func Row.offsetOf(col: str) -> int
+```
+
+Resolve the zero-based offset for a column name, or -1 if absent.
+
+Parameters:
+- `col`: Column name.
+
+Returns: Column offset or -1.
+
+### `Row.at`
+
+```up
+func Row.at(idx: int) -> SqlValue
+```
+
+Read a SqlValue by zero-based column position.
+
+Parameters:
+- `idx`: Zero-based column index.
+
+Returns: SqlValue at the given index.
+
+### `Row.get`
+
+```up
+func Row.get(col: str) -> SqlValue
+```
+
+Read a SqlValue by column name.
+
+Parameters:
+- `col`: Column name.
+
+Returns: SqlValue for the named column.
+
+### `Row.isNull`
+
+```up
+func Row.isNull(col: str) -> bool
+```
+
+Check whether the named column is SQL NULL.
+
+Parameters:
+- `col`: Column name.
+
+Returns: True when column value is NULL.
+
+### `Row.getInt`
+
+```up
+func Row.getInt(col: str) -> int
+```
+
+Read a non-null integer column.
+
+Parameters:
+- `col`: Column name.
+
+Returns: 64-bit integer value.
+
+### `Row.getOptInt`
+
+```up
+func Row.getOptInt(col: str) -> int?
+```
+
+Read an optional integer column.
+
+Parameters:
+- `col`: Column name.
+
+Returns: Optional 64-bit integer.
+
+### `Row.getFloat`
+
+```up
+func Row.getFloat(col: str) -> float
+```
+
+Read a non-null floating-point column.
+
+Parameters:
+- `col`: Column name.
+
+Returns: 64-bit float value.
+
+### `Row.getOptFloat`
+
+```up
+func Row.getOptFloat(col: str) -> float?
+```
+
+Read an optional floating-point column.
+
+Parameters:
+- `col`: Column name.
+
+Returns: Optional 64-bit float.
+
+### `Row.getBool`
+
+```up
+func Row.getBool(col: str) -> bool
+```
+
+Read a non-null boolean column.
+
+Parameters:
+- `col`: Column name.
+
+Returns: Boolean value.
+
+### `Row.getOptBool`
+
+```up
+func Row.getOptBool(col: str) -> bool?
+```
+
+Read an optional boolean column.
+
+Parameters:
+- `col`: Column name.
+
+Returns: Optional boolean.
+
+### `Row.getStr`
+
+```up
+func Row.getStr(col: str) -> str
+```
+
+Read a non-null string column.
+
+Parameters:
+- `col`: Column name.
+
+Returns: String value.
+
+### `Row.getOptStr`
+
+```up
+func Row.getOptStr(col: str) -> str?
+```
+
+Read an optional string column.
+
+Parameters:
+- `col`: Column name.
+
+Returns: Optional string.
+
+### `Row.getBytes`
+
+```up
+func Row.getBytes(col: str) -> Bytes
+```
+
+Read a non-null binary Bytes column.
+
+Parameters:
+- `col`: Column name.
+
+Returns: Bytes payload.
+
+### `Row.getOptBytes`
+
+```up
+func Row.getOptBytes(col: str) -> Bytes?
+```
+
+Read an optional binary Bytes column.
+
+Parameters:
+- `col`: Column name.
+
+Returns: Optional Bytes payload.
+
+### `Row.getJson`
+
+```up
+func Row.getJson(col: str) -> Json
+```
+
+Read and parse a JSON column.
+
+Parameters:
+- `col`: Column name.
+
+Returns: Parsed Json DOM.
+
+### `Row.toMap`
+
+```up
+func Row.toMap() -> Map<str,
+```
+
+Materialize this row into a Map<str, SqlValue>.
+
+Returns: Map keyed by column name.
+
+### `buildColIndex`
+
+```up
+func buildColIndex(columns: List<str>) -> Map<str,
+```
+
+Build a shared column-offset lookup table from an ordered column list.
+
+Parameters:
+- `columns`: Ordered column names.
+
+Returns: Map from exact and lowercase column names to zero-based indices.
+
+### `ResultSet`
+
+```up
+class ResultSet
+```
+
+Row and columnar cursor over the output of a SQL query.
+
+Fields:
+- `columns: List<str>`
+- `colIndex: Map<str, int>`
+- `rows: List<Row>`
+- `affectedRows: int`
+- `lastInsertId: int`
+- `cursorIndex: int`
+
+### `ResultSet.init`
+
+```up
+func ResultSet.init(columns: List<str>, rawRows: List<List<SqlValue>>, affectedRows: int = 0, lastInsertId: int = 0) -> ResultSet
+```
+
+Construct a ResultSet from column names and raw row value lists.
+
+Parameters:
+- `columns`: Ordered column names.
+- `rawRows`: Matrix of SqlValue lists (one per row).
+- `affectedRows`: Affected row count when returned by DML.
+- `lastInsertId`: Last generated auto-increment ID if applicable.
+
+### `ResultSet.rowCount`
+
+```up
+func ResultSet.rowCount() -> int
+```
+
+Return the number of rows in this ResultSet.
+
+Returns: Row count.
+
+### `ResultSet.isEmpty`
+
+```up
+func ResultSet.isEmpty() -> bool
+```
+
+Return true when the ResultSet contains no rows.
+
+Returns: True if empty.
+
+### `ResultSet.next`
+
+```up
+func ResultSet.next() -> Row?
+```
+
+Advance the row cursor and return the next Row, or nil at end.
+
+Returns: Next Row or nil.
+
+### `ResultSet.reset`
+
+```up
+func ResultSet.reset() -> nil
+```
+
+Reset the row cursor back to the first row.
+
+### `ResultSet.first`
+
+```up
+func ResultSet.first() -> Row?
+```
+
+Return the first row or nil if the ResultSet is empty.
+
+Returns: First Row or nil.
+
+### `ResultSet.one`
+
+```up
+func ResultSet.one() -> Row
+```
+
+Return the single row in this ResultSet, throwing NotFoundError if empty.
+
+Returns: First and expected only Row.
+
+### `ResultSet.columnValues`
+
+```up
+func ResultSet.columnValues(col: str) -> List<SqlValue>
+```
+
+Extract an entire column as a contiguous list of SqlValues (columnar view).
+
+Parameters:
+- `col`: Column name.
+
+Returns: List of SqlValues across all rows for that column.
+
+### `emptyResultSet`
+
+```up
+func emptyResultSet() -> ResultSet
+```
+
+Construct an empty ResultSet.
+
+Returns: Empty ResultSet with zero columns and zero rows.
+
+### `ExecResult`
+
+```up
+class ExecResult
+```
+
+Result metadata from a DML execution (INSERT, UPDATE, DELETE, DDL).
+
+Fields:
+- `affectedRows: int`
+- `lastInsertId: int`
+- `returning: ResultSet`
+
+### `ExecResult.init`
+
+```up
+func ExecResult.init(affectedRows: int, lastInsertId: int, returning: ResultSet) -> ExecResult
+```
+
+Create an ExecResult summary.
+
+Parameters:
+- `affectedRows`: Number of rows modified.
+- `lastInsertId`: Last generated integer primary key (0 if unavailable).
+- `returning`: Optional ResultSet from RETURNING / OUTPUT clauses.
+
+### `HydratedRow`
+
+```up
+class HydratedRow
+```
+
+Parent row hydrated together with eagerly loaded relation rows.
+
+Fields:
+- `row: Row`
+- `relations: Map<str, List<Row>>`
+
+### `HydratedRow.init`
+
+```up
+func HydratedRow.init(row: Row) -> HydratedRow
+```
+
+Construct a HydratedRow wrapping a parent Row.
+
+Parameters:
+- `row`: Primary entity row.
+
+### `HydratedRow.setRelation`
+
+```up
+func HydratedRow.setRelation(name: str, children: List<Row>) -> nil
+```
+
+Attach a list of related child rows under a relation name.
+
+Parameters:
+- `name`: Relation name.
+- `children`: Related rows.
+
+### `HydratedRow.relation`
+
+```up
+func HydratedRow.relation(name: str) -> List<Row>
+```
+
+Fetch eagerly loaded related rows by relation name (empty list if none).
+
+Parameters:
+- `name`: Relation name.
+
+Returns: List of related rows.
+
+<a id="schema"></a>
+## Declarative Schema & Compile-Time Reflection
+
+Compile-time @ annotation reflection via reflect, TableMeta/ColumnMeta/IndexMeta/ForeignKeyMeta/RelationMeta builders, validation, and AEAD field encryption.
+
+### `camelToSnake`
+
+```up
+func camelToSnake(name: str) -> str
+```
+
+Convert a camelCase or PascalCase identifier into snake_case for SQL naming conventions.
+
+Parameters:
+- `name`: Source identifier (for example "createdAt" or "UserProfile").
+
+Returns: Normalized snake_case identifier (for example "created_at" or "user_profile").
+
+### `upTypeToSqlType`
+
+```up
+func upTypeToSqlType(upType: str) -> int
+```
+
+Map an `up` language field type string into a canonical SqlType variant.
+
+Parameters:
+- `upType`: Field type string reported by reflect (for example "int", "str?", "Bytes").
+
+Returns: SqlType enum value.
+
+### `upTypeIsOptional`
+
+```up
+func upTypeIsOptional(upType: str) -> bool
+```
+
+Return true if an `up` type string is optional (ends with "?").
+
+Parameters:
+- `upType`: Field type string.
+
+Returns: True when optional.
+
+### `ForeignKeyMeta`
+
+```up
+class ForeignKeyMeta
+```
+
+Foreign key constraint metadata attached to a column or table.
+
+Fields:
+- `column: str`
+- `refTable: str`
+- `refColumn: str`
+- `onDelete: str`
+- `onUpdate: str`
+
+### `ForeignKeyMeta.init`
+
+```up
+func ForeignKeyMeta.init(column: str, refTable: str, refColumn: str, onDelete: str = "RESTRICT", onUpdate: str = "RESTRICT") -> ForeignKeyMeta
+```
+
+Create a ForeignKeyMeta descriptor.
+
+Parameters:
+- `column`: Local column name.
+- `refTable`: Referenced parent table name.
+- `refColumn`: Referenced parent column name.
+- `onDelete`: Referential action on delete (for example "CASCADE", "SET NULL", "RESTRICT").
+- `onUpdate`: Referential action on update (for example "RESTRICT", "CASCADE").
+
+### `IndexMeta`
+
+```up
+class IndexMeta
+```
+
+Index definition attached to a table schema.
+
+Fields:
+- `name: str`
+- `columns: List<str>`
+- `unique: bool`
+- `whereClause: str`
+
+### `IndexMeta.init`
+
+```up
+func IndexMeta.init(name: str, columns: List<str>, unique: bool = false, whereClause: str = "") -> IndexMeta
+```
+
+Create an IndexMeta descriptor.
+
+Parameters:
+- `name`: Index name.
+- `columns`: Ordered list of indexed column names.
+- `unique`: True for a UNIQUE index.
+- `whereClause`: Optional partial index predicate.
+
+### `RelationKind`
+
+```up
+enum RelationKind
+```
+
+Relation kind constants for declarative associations.
+
+### `parseRelationKind`
+
+```up
+func parseRelationKind(kindStr: str) -> int
+```
+
+Parse a string relation kind ("hasMany", "belongsTo", "hasOne", "manyToMany") to RelationKind.
+
+Parameters:
+- `kindStr`: Relation kind name.
+
+Returns: RelationKind enum value or -1 if invalid.
+
+### `RelationMeta`
+
+```up
+class RelationMeta
+```
+
+Declarative association metadata between two tables/models.
+
+Fields:
+- `name: str`
+- `kind: int`
+- `targetModel: str`
+- `targetTable: str`
+- `localKey: str`
+- `foreignKey: str`
+- `throughTable: str`
+- `throughLocalKey: str`
+- `throughForeignKey: str`
+- `name: str,`
+- `kind: int,`
+- `targetModel: str,`
+- `targetTable: str,`
+- `localKey: str,`
+- `foreignKey: str,`
+
+### `RelationMeta.init`
+
+```up
+func RelationMeta.init(name: str, kind: int, targetModel: str, targetTable: str, localKey: str, foreignKey: str, throughTable: str = "", throughLocalKey: str = "", throughForeignKey: str = "") -> RelationMeta
+```
+
+Create a RelationMeta descriptor.
+
+Parameters:
+- `name`: Logical relation name (field or association alias).
+- `kind`: RelationKind enum value.
+- `targetModel`: Target model class name.
+- `targetTable`: Target SQL table name.
+- `localKey`: Local key column name (usually "id").
+- `foreignKey`: Foreign key column name on child or owner table.
+- `throughTable`: Optional join table for manyToMany relations.
+- `throughLocalKey`: Optional join table column referencing localKey.
+- `throughForeignKey`: Optional join table column referencing target table key.
+
+### `CheckMeta`
+
+```up
+class CheckMeta
+```
+
+Table-level or column-level CHECK constraint metadata.
+
+Fields:
+- `name: str`
+- `expr: str`
+
+### `CheckMeta.init`
+
+```up
+func CheckMeta.init(name: str, expr: str) -> CheckMeta
+```
+
+Create a CheckMeta descriptor.
+
+Parameters:
+- `name`: Constraint name.
+- `expr`: SQL boolean expression enforced by the database.
+
+### `ColumnMeta`
+
+```up
+class ColumnMeta
+```
+
+Full column schema metadata derived from model annotations or explicit builder calls.
+
+Fields:
+- `fieldName: str`
+- `columnName: str`
+- `upType: str`
+- `sqlType: int`
+- `rawSqlType: str`
+- `nullable: bool`
+- `isPrimaryKey: bool`
+- `autoIncrement: bool`
+- `isUnique: bool`
+- `defaultExpr: str`
+- `checkExpr: str`
+- `isCreatedAt: bool`
+- `isUpdatedAt: bool`
+- `isSoftDelete: bool`
+- `isVersion: bool`
+- `isEncrypted: bool`
+- `isJson: bool`
+- `foreignKey: ForeignKeyMeta?`
+
+### `ColumnMeta.init`
+
+```up
+func ColumnMeta.init(fieldName: str, columnName: str, sqlType: int, nullable: bool = false) -> ColumnMeta
+```
+
+Construct a ColumnMeta with sensible defaults.
+
+Parameters:
+- `fieldName`: Source model field name in camelCase.
+- `columnName`: Target SQL column name.
+- `sqlType`: Canonical SqlType variant.
+- `nullable`: Whether SQL NULL is allowed.
+
+### `ColumnMeta.primaryKey`
+
+```up
+func ColumnMeta.primaryKey(auto: bool = true) -> ColumnMeta
+```
+
+Mark this column as a primary key and return self for chaining.
+
+Parameters:
+- `auto`: True to enable auto-increment / identity / serial generation.
+
+Returns: Self ColumnMeta.
+
+### `ColumnMeta.unique`
+
+```up
+func ColumnMeta.unique() -> ColumnMeta
+```
+
+Mark this column as UNIQUE and return self for chaining.
+
+Returns: Self ColumnMeta.
+
+### `ColumnMeta.withRawType`
+
+```up
+func ColumnMeta.withRawType(sqlTypeText: str) -> ColumnMeta
+```
+
+Override the raw DDL column type (for example "VARCHAR(120)") and return self.
+
+Parameters:
+- `sqlTypeText`: Explicit DDL type clause.
+
+Returns: Self ColumnMeta.
+
+### `ColumnMeta.withDefault`
+
+```up
+func ColumnMeta.withDefault(expr: str) -> ColumnMeta
+```
+
+Attach a SQL default expression to this column and return self.
+
+Parameters:
+- `expr`: SQL DEFAULT expression.
+
+Returns: Self ColumnMeta.
+
+### `ColumnMeta.withCheck`
+
+```up
+func ColumnMeta.withCheck(expr: str) -> ColumnMeta
+```
+
+Attach a column CHECK constraint and return self.
+
+Parameters:
+- `expr`: SQL CHECK predicate.
+
+Returns: Self ColumnMeta.
+
+### `ColumnMeta.references`
+
+```up
+func ColumnMeta.references(refTable: str, refColumn: str, onDelete: str = "RESTRICT", onUpdate: str = "RESTRICT") -> ColumnMeta
+```
+
+Attach a foreign key reference to this column and return self.
+
+Parameters:
+- `refTable`: Referenced parent table name.
+- `refColumn`: Referenced parent column name.
+- `onDelete`: Delete action ("CASCADE", "SET NULL", "RESTRICT").
+- `onUpdate`: Update action ("RESTRICT", "CASCADE").
+
+Returns: Self ColumnMeta.
+
+### `ColumnMeta.createdAt`
+
+```up
+func ColumnMeta.createdAt() -> ColumnMeta
+```
+
+Mark this column as an automatic creation timestamp (@createdAt).
+
+Returns: Self ColumnMeta.
+
+### `ColumnMeta.updatedAt`
+
+```up
+func ColumnMeta.updatedAt() -> ColumnMeta
+```
+
+Mark this column as an automatic update timestamp (@updatedAt).
+
+Returns: Self ColumnMeta.
+
+### `ColumnMeta.softDelete`
+
+```up
+func ColumnMeta.softDelete() -> ColumnMeta
+```
+
+Mark this column as a soft-delete tombstone timestamp (@softDelete).
+
+Returns: Self ColumnMeta.
+
+### `ColumnMeta.versioned`
+
+```up
+func ColumnMeta.versioned() -> ColumnMeta
+```
+
+Mark this column as an optimistic-locking version counter (@version).
+
+Returns: Self ColumnMeta.
+
+### `ColumnMeta.encrypted`
+
+```up
+func ColumnMeta.encrypted() -> ColumnMeta
+```
+
+Mark this column for transparent AEAD field encryption (@encrypted).
+
+Returns: Self ColumnMeta.
+
+### `ColumnMeta.asJson`
+
+```up
+func ColumnMeta.asJson() -> ColumnMeta
+```
+
+Mark this column as structured JSON storage (@json).
+
+Returns: Self ColumnMeta.
+
+### `TableMeta`
+
+```up
+class TableMeta
+```
+
+Complete declarative table schema metadata for a model.
+
+Fields:
+- `modelName: str`
+- `tableName: str`
+- `columns: List<ColumnMeta>`
+- `indexes: List<IndexMeta>`
+- `foreignKeys: List<ForeignKeyMeta>`
+- `relations: List<RelationMeta>`
+- `checks: List<CheckMeta>`
+
+### `TableMeta.init`
+
+```up
+func TableMeta.init(modelName: str, tableName: str) -> TableMeta
+```
+
+Create an empty TableMeta for a model/table pair.
+
+Parameters:
+- `modelName`: Source `up` class name (or table alias).
+- `tableName`: Physical SQL table name.
+
+### `TableMeta.addColumn`
+
+```up
+func TableMeta.addColumn(col: ColumnMeta) -> TableMeta
+```
+
+Add a ColumnMeta definition to this table and return self for chaining.
+
+Parameters:
+- `col`: ColumnMeta to append.
+
+Returns: Self TableMeta.
+
+### `TableMeta.addIndex`
+
+```up
+func TableMeta.addIndex(idx: IndexMeta) -> TableMeta
+```
+
+Add an IndexMeta definition to this table and return self for chaining.
+
+Parameters:
+- `idx`: IndexMeta to append.
+
+Returns: Self TableMeta.
+
+### `TableMeta.addRelation`
+
+```up
+func TableMeta.addRelation(rel: RelationMeta) -> TableMeta
+```
+
+Add a RelationMeta definition to this table and return self for chaining.
+
+Parameters:
+- `rel`: RelationMeta to append.
+
+Returns: Self TableMeta.
+
+### `TableMeta.addCheck`
+
+```up
+func TableMeta.addCheck(name: str, expr: str) -> TableMeta
+```
+
+Add a table-level CHECK constraint and return self for chaining.
+
+Parameters:
+- `name`: Constraint name.
+- `expr`: SQL boolean expression.
+
+Returns: Self TableMeta.
+
+### `TableMeta.findColumn`
+
+```up
+func TableMeta.findColumn(name: str) -> ColumnMeta?
+```
+
+Look up a column by SQL column name or model field name.
+
+Parameters:
+- `name`: Column or field name.
+
+Returns: Matching ColumnMeta or nil.
+
+### `TableMeta.primaryKeyColumn`
+
+```up
+func TableMeta.primaryKeyColumn() -> ColumnMeta?
+```
+
+Return the primary key column metadata, or nil if none is declared.
+
+Returns: Primary key ColumnMeta or nil.
+
+### `TableMeta.versionColumn`
+
+```up
+func TableMeta.versionColumn() -> ColumnMeta?
+```
+
+Return the optimistic-locking version column if present.
+
+Returns: Version ColumnMeta or nil.
+
+### `TableMeta.softDeleteColumn`
+
+```up
+func TableMeta.softDeleteColumn() -> ColumnMeta?
+```
+
+Return the soft-delete column if present.
+
+Returns: Soft-delete ColumnMeta or nil.
+
+### `TableMeta.findRelation`
+
+```up
+func TableMeta.findRelation(name: str) -> RelationMeta?
+```
+
+Find a declared relation by name.
+
+Parameters:
+- `name`: Relation name.
+
+Returns: RelationMeta or nil.
+
+### `TableMeta.columnNames`
+
+```up
+func TableMeta.columnNames() -> List<str>
+```
+
+Return all physical SQL column names in declaration order.
+
+Returns: List of SQL column names.
+
+### `SchemaIssue`
+
+```up
+class SchemaIssue
+```
+
+Diagnostic issue reported by compile-time / registration-time schema validation.
+
+Fields:
+- `code: str`
+- `table: str`
+- `column: str`
+- `message: str`
+
+### `SchemaIssue.init`
+
+```up
+func SchemaIssue.init(code: str, table: str, column: str, message: str) -> SchemaIssue
+```
+
+Create a SchemaIssue record.
+
+Parameters:
+- `code`: Stable diagnostic code (for example "E_MISSING_PK").
+- `table`: Affected table name.
+- `column`: Affected column name (empty for table-level issues).
+- `message`: Actionable diagnostic message.
+
+### `SchemaIssue.format`
+
+```up
+func SchemaIssue.format() -> str
+```
+
+Format this issue as a single-line diagnostic.
+
+Returns: Formatted string.
+
+### `SchemaValidationResult`
+
+```up
+class SchemaValidationResult
+```
+
+Validation summary for one or more TableMeta definitions.
+
+Fields:
+- `issues: List<SchemaIssue>`
+
+### `SchemaValidationResult.init`
+
+```up
+func SchemaValidationResult.init() -> SchemaValidationResult
+```
+
+Create an empty SchemaValidationResult.
+
+### `SchemaValidationResult.isValid`
+
+```up
+func SchemaValidationResult.isValid() -> bool
+```
+
+Return true when zero validation issues were found.
+
+Returns: True if schema is valid.
+
+### `SchemaValidationResult.add`
+
+```up
+func SchemaValidationResult.add(code: str, table: str, column: str, message: str) -> nil
+```
+
+Add a diagnostic issue.
+
+Parameters:
+- `code`: Diagnostic code.
+- `table`: Table name.
+- `column`: Column name.
+- `message`: Diagnostic explanation.
+
+### `SchemaValidationResult.assertValid`
+
+```up
+func SchemaValidationResult.assertValid() -> nil
+```
+
+Throw SchemaValidationError if any issues exist.
+
+### `isSafeSqlIdent`
+
+```up
+func isSafeSqlIdent(name: str) -> bool
+```
+
+Check whether a SQL identifier contains only safe characters (ASCII letters, digits, underscore).
+
+Parameters:
+- `name`: Identifier to validate.
+
+Returns: True if non-empty and syntactically safe.
+
+### `validateTableMeta`
+
+```up
+func validateTableMeta(meta: TableMeta) -> SchemaValidationResult
+```
+
+Validate a single TableMeta for missing PK, invalid column names, duplicates, and annotation type errors.
+
+Parameters:
+- `meta`: TableMeta to inspect.
+
+Returns: SchemaValidationResult containing all detected issues.
+
+### `jsonStrOr`
+
+```up
+func jsonStrOr(obj: Json, key: str, defaultVal: str) -> str
+```
+
+Extract a named string property from a Json object, falling back to defaultVal.
+
+Parameters:
+- `obj`: Json object node.
+- `key`: Property name.
+- `defaultVal`: Fallback string.
+
+Returns: Extracted string value.
+
+### `jsonBoolOr`
+
+```up
+func jsonBoolOr(obj: Json, key: str, defaultVal: bool) -> bool
+```
+
+Extract a named boolean property from a Json object, falling back to defaultVal.
+
+Parameters:
+- `obj`: Json object node.
+- `key`: Property name.
+- `defaultVal`: Fallback boolean.
+
+Returns: Extracted boolean value.
+
+### `splitCsvTrimmed`
+
+```up
+func splitCsvTrimmed(csv: str) -> List<str>
+```
+
+Split a comma-separated list of column names and trim surrounding whitespace.
+
+Parameters:
+- `csv`: Comma-separated column names (for example "email, createdAt").
+
+Returns: Trimmed list of column names.
+
+### `schemaFromReflectJson`
+
+```up
+func schemaFromReflectJson(typeInfoJsonStr: str, annotationsJsonStr: str) -> TableMeta
+```
+
+Parse a table schema from compile-time `reflect.typeInfoJson<T>()` and `reflect.annotationsJson()` payloads.
+
+Parameters:
+- `typeInfoJsonStr`: Output of `reflect.typeInfoJson<T>()`.
+- `annotationsJsonStr`: Output of `reflect.annotationsJson()`.
+
+Returns: Populated TableMeta incorporating all class-level and field-level ORM annotations.
+
+### `schemaFromTypeInfo`
+
+```up
+func schemaFromTypeInfo(typeInfoJsonStr: str) -> TableMeta
+```
+
+Reflect a TableMeta from a compile-time `reflect.typeInfoJson<T>()` string and the program's `reflect.annotationsJson()`.
+
+Parameters:
+- `typeInfoJsonStr`: Output of `reflect.typeInfoJson<MyModel>()`.
+
+Returns: TableMeta populated from compile-time type info and `@` annotations.
+
+### `schemaDiscoverTableModelNames`
+
+```up
+func schemaDiscoverTableModelNames() -> List<str>
+```
+
+List all model class names decorated with `@table(...)` across the compiled program.
+
+Returns: Ordered list of `@table`-annotated model class names.
+
+### `ormEncryptStr`
+
+```up
+func ormEncryptStr(key: str, aad: str, plaintext: str) -> str
+```
+
+Encrypt a plaintext string field using authenticated ChaCha20-Poly1305 AEAD for `@encrypted` columns.
+
+Parameters:
+- `key`: Secret encryption key.
+- `aad`: Additional authenticated data (typically "table.column").
+- `plaintext`: Plaintext string to seal.
+
+Returns: Encoded envelope string ("enc:v1:<nonce>:<ciphertext>").
+
+### `ormDecryptStr`
+
+```up
+func ormDecryptStr(key: str, aad: str, envelope: str) -> str
+```
+
+Decrypt an envelope produced by `ormEncryptStr`.
+
+Parameters:
+- `key`: Secret encryption key.
+- `aad`: Additional authenticated data matching encryption ("table.column").
+- `envelope`: Sealed envelope string.
+
+Returns: Decrypted plaintext string (throws OrmError if tampered or wrong key).
+
+### `ormNowTimestamp`
+
+```up
+func ormNowTimestamp() -> str
+```
+
+Return the current UTC timestamp formatted as an ISO-8601 epoch-millisecond string.
+
+Returns: Timestamp string suitable for @createdAt, @updatedAt, and @softDelete.
+
+### `SchemaRegistry`
+
+```up
+class SchemaRegistry
+```
+
+Central registry holding validated TableMeta schemas and field-encryption key configuration.
+
+Fields:
+- `tables: Map<str, TableMeta>`
+- `byModel: Map<str, TableMeta>`
+- `encryptionKey: str`
+
+### `SchemaRegistry.init`
+
+```up
+func SchemaRegistry.init(encryptionKey: str = "") -> SchemaRegistry
+```
+
+Create an empty SchemaRegistry.
+
+Parameters:
+- `encryptionKey`: Optional secret key used for `@encrypted` columns.
+
+### `SchemaRegistry.register`
+
+```up
+func SchemaRegistry.register(meta: TableMeta, validate: bool = true) -> nil
+```
+
+Register and validate a TableMeta.
+
+Parameters:
+- `meta`: TableMeta to register.
+- `validate`: When true, throws SchemaValidationError if invalid.
+
+### `SchemaRegistry.get`
+
+```up
+func SchemaRegistry.get(name: str) -> TableMeta?
+```
+
+Look up a registered TableMeta by SQL table name or model class name.
+
+Parameters:
+- `name`: Table name or model class name.
+
+Returns: TableMeta or nil if unregistered.
+
+### `SchemaRegistry.has`
+
+```up
+func SchemaRegistry.has(name: str) -> bool
+```
+
+Check whether a table or model is registered.
+
+Parameters:
+- `name`: Table or model name.
+
+Returns: True when present.
+
+### `SchemaRegistry.allTables`
+
+```up
+func SchemaRegistry.allTables() -> List<TableMeta>
+```
+
+Return all registered TableMeta entries in deterministic table-name order.
+
+Returns: Ordered list of TableMeta objects.
+
+### `SchemaRegistry.validateAll`
+
+```up
+func SchemaRegistry.validateAll() -> SchemaValidationResult
+```
+
+Validate all registered tables together, including cross-table foreign key and relation targets.
+
+Returns: Combined SchemaValidationResult.
+
+### `SchemaRegistry.prepareInsertValues`
+
+```up
+func SchemaRegistry.prepareInsertValues(tableName: str, input: Map<str, SqlValue>) -> Map<str,
+```
+
+Normalize and enrich an incoming field map for INSERT (column name mapping, timestamps, version=1, encryption).
+
+Parameters:
+- `tableName`: Target table name.
+- `input`: Values keyed by fieldName or columnName.
+
+Returns: Physical column-name keyed Map<str, SqlValue>.
+
+### `SchemaRegistry.prepareUpdateValues`
+
+```up
+func SchemaRegistry.prepareUpdateValues(tableName: str, input: Map<str, SqlValue>) -> Map<str,
+```
+
+Normalize and enrich an incoming field map for UPDATE (column mapping, @updatedAt, encryption).
+
+Parameters:
+- `tableName`: Target table name.
+- `input`: Partial update values keyed by fieldName or columnName.
+
+Returns: Physical column-name keyed Map<str, SqlValue>.
+
+### `SchemaRegistry.decryptRow`
+
+```up
+func SchemaRegistry.decryptRow(tableName: str, row: Row) -> Row
+```
+
+Decrypt any `@encrypted` columns in a returned Row into a new Row with plaintext values.
+
+Parameters:
+- `tableName`: Source table name.
+- `row`: Database Row.
+
+Returns: Row with `@encrypted` columns transparently decrypted.
+
+<a id="query"></a>
+## Query AST, Fluent QueryBuilder & upquery Pushdown
+
+Compositional Expr AST, QuerySpec IR, left-to-right QueryBuilder, UpQueryProvider/QueryableTable pushdown protocol, and in-memory expression/aggregate evaluators.
+
+### `ExprKind`
+
+```up
+enum ExprKind
+```
+
+Discriminant for SQL expression AST nodes.
+
+### `SortDir`
+
+```up
+enum SortDir
+```
+
+Sort direction for ORDER BY clauses.
+
+### `JoinKind`
+
+```up
+enum JoinKind
+```
+
+Join type variants supported across SQL dialects.
+
+### `IncludeStrategy`
+
+```up
+enum IncludeStrategy
+```
+
+Eager relation loading strategy to prevent N+1 queries.
+
+### `Expr`
+
+```up
+class Expr
+```
+
+Compositional SQL expression AST node with fluent predicate and arithmetic combinators.
+
+Fields:
+- `kind: int`
+- `tableName: str`
+- `colName: str`
+- `op: str`
+- `alias: str`
+- `rawSql: str`
+- `castType: str`
+- `val: SqlValue`
+- `left: Expr?`
+- `right: Expr?`
+- `extra: Expr?`
+- `args: List<Expr>`
+- `params: List<SqlValue>`
+- `partBy: List<Expr>`
+- `winOrderCols: List<Expr>`
+- `winOrderDirs: List<int>`
+- `subqueryIdx: int`
+
+### `Expr.init`
+
+```up
+func Expr.init(kind: int) -> Expr
+```
+
+Construct an Expr node (prefer col(), val(), fnSum(), rawExpr(), etc.).
+
+Parameters:
+- `kind`: ExprKind discriminant.
+
+### `Expr.clone`
+
+```up
+func Expr.clone() -> Expr
+```
+
+Deep-clone this Expr node so cloned queries own independent expression subtrees.
+
+Returns: Independent deep copy of this Expr.
+
+### `Expr.asAlias`
+
+```up
+func Expr.asAlias(name: str) -> Expr
+```
+
+Attach an output column alias (`AS alias`) and return self.
+
+Parameters:
+- `name`: Alias identifier.
+
+Returns: Self Expr.
+
+### `Expr.eq`
+
+```up
+func Expr.eq(rhs: Expr) -> Expr
+```
+
+Build an equality comparison (`this = rhs`).
+
+Parameters:
+- `rhs`: Right-hand expression.
+
+Returns: Binary equality Expr.
+
+### `Expr.neq`
+
+```up
+func Expr.neq(rhs: Expr) -> Expr
+```
+
+Build an inequality comparison (`this <> rhs`).
+
+Parameters:
+- `rhs`: Right-hand expression.
+
+Returns: Binary inequality Expr.
+
+### `Expr.gt`
+
+```up
+func Expr.gt(rhs: Expr) -> Expr
+```
+
+Build a greater-than comparison (`this > rhs`).
+
+Parameters:
+- `rhs`: Right-hand expression.
+
+Returns: Binary comparison Expr.
+
+### `Expr.gte`
+
+```up
+func Expr.gte(rhs: Expr) -> Expr
+```
+
+Build a greater-than-or-equal comparison (`this >= rhs`).
+
+Parameters:
+- `rhs`: Right-hand expression.
+
+Returns: Binary comparison Expr.
+
+### `Expr.lt`
+
+```up
+func Expr.lt(rhs: Expr) -> Expr
+```
+
+Build a less-than comparison (`this < rhs`).
+
+Parameters:
+- `rhs`: Right-hand expression.
+
+Returns: Binary comparison Expr.
+
+### `Expr.lte`
+
+```up
+func Expr.lte(rhs: Expr) -> Expr
+```
+
+Build a less-than-or-equal comparison (`this <= rhs`).
+
+Parameters:
+- `rhs`: Right-hand expression.
+
+Returns: Binary comparison Expr.
+
+### `Expr.eqVal`
+
+```up
+func Expr.eqVal(v: SqlValue) -> Expr
+```
+
+Compare equality against a SqlValue parameter (`this = $p`).
+
+Parameters:
+- `v`: Parameter value.
+
+Returns: Binary equality Expr.
+
+### `Expr.eqInt`
+
+```up
+func Expr.eqInt(v: int) -> Expr
+```
+
+Compare equality against an integer parameter.
+
+Parameters:
+- `v`: Integer value.
+
+Returns: Binary equality Expr.
+
+### `Expr.eqStr`
+
+```up
+func Expr.eqStr(v: str) -> Expr
+```
+
+Compare equality against a string parameter.
+
+Parameters:
+- `v`: String value.
+
+Returns: Binary equality Expr.
+
+### `Expr.eqBool`
+
+```up
+func Expr.eqBool(v: bool) -> Expr
+```
+
+Compare equality against a boolean parameter.
+
+Parameters:
+- `v`: Boolean value.
+
+Returns: Binary equality Expr.
+
+### `Expr.gtInt`
+
+```up
+func Expr.gtInt(v: int) -> Expr
+```
+
+Compare greater-than against an integer parameter.
+
+Parameters:
+- `v`: Integer value.
+
+Returns: Binary comparison Expr.
+
+### `Expr.gtFloat`
+
+```up
+func Expr.gtFloat(v: float) -> Expr
+```
+
+Compare greater-than against a float parameter.
+
+Parameters:
+- `v`: Float value.
+
+Returns: Binary comparison Expr.
+
+### `Expr.ltInt`
+
+```up
+func Expr.ltInt(v: int) -> Expr
+```
+
+Compare less-than against an integer parameter.
+
+Parameters:
+- `v`: Integer value.
+
+Returns: Binary comparison Expr.
+
+### `Expr.andExpr`
+
+```up
+func Expr.andExpr(rhs: Expr) -> Expr
+```
+
+Combine two predicates with logical AND.
+
+Parameters:
+- `rhs`: Right-hand predicate.
+
+Returns: Logical AND Expr.
+
+### `Expr.orExpr`
+
+```up
+func Expr.orExpr(rhs: Expr) -> Expr
+```
+
+Combine two predicates with logical OR.
+
+Parameters:
+- `rhs`: Right-hand predicate.
+
+Returns: Logical OR Expr.
+
+### `Expr.notExpr`
+
+```up
+func Expr.notExpr() -> Expr
+```
+
+Negate this boolean predicate (`NOT this`).
+
+Returns: Logical NOT Expr.
+
+### `Expr.add`
+
+```up
+func Expr.add(rhs: Expr) -> Expr
+```
+
+Build an arithmetic addition expression (`this + rhs`).
+
+Parameters:
+- `rhs`: Right-hand expression.
+
+Returns: Arithmetic Expr.
+
+### `Expr.sub`
+
+```up
+func Expr.sub(rhs: Expr) -> Expr
+```
+
+Build an arithmetic subtraction expression (`this - rhs`).
+
+Parameters:
+- `rhs`: Right-hand expression.
+
+Returns: Arithmetic Expr.
+
+### `Expr.mul`
+
+```up
+func Expr.mul(rhs: Expr) -> Expr
+```
+
+Build an arithmetic multiplication expression (`this * rhs`).
+
+Parameters:
+- `rhs`: Right-hand expression.
+
+Returns: Arithmetic Expr.
+
+### `Expr.div`
+
+```up
+func Expr.div(rhs: Expr) -> Expr
+```
+
+Build an arithmetic division expression (`this / rhs`).
+
+Parameters:
+- `rhs`: Right-hand expression.
+
+Returns: Arithmetic Expr.
+
+### `Expr.isNull`
+
+```up
+func Expr.isNull() -> Expr
+```
+
+Build an `IS NULL` predicate.
+
+Returns: IS NULL Expr.
+
+### `Expr.isNotNull`
+
+```up
+func Expr.isNotNull() -> Expr
+```
+
+Build an `IS NOT NULL` predicate.
+
+Returns: IS NOT NULL Expr.
+
+### `Expr.inValues`
+
+```up
+func Expr.inValues(vals: List<SqlValue>) -> Expr
+```
+
+Build a parameterized `IN (...)` list predicate.
+
+Parameters:
+- `vals`: Parameter values.
+
+Returns: IN list Expr.
+
+### `Expr.notInValues`
+
+```up
+func Expr.notInValues(vals: List<SqlValue>) -> Expr
+```
+
+Build a parameterized `NOT IN (...)` list predicate.
+
+Parameters:
+- `vals`: Parameter values.
+
+Returns: NOT IN list Expr.
+
+### `Expr.between`
+
+```up
+func Expr.between(low: SqlValue, high: SqlValue) -> Expr
+```
+
+Build a parameterized `BETWEEN low AND high` predicate.
+
+Parameters:
+- `low`: Lower bound value.
+- `high`: Upper bound value.
+
+Returns: BETWEEN Expr.
+
+### `Expr.like`
+
+```up
+func Expr.like(pattern: str) -> Expr
+```
+
+Build a parameterized SQL `LIKE` pattern predicate.
+
+Parameters:
+- `pattern`: SQL LIKE pattern string (for example "%@uplang.dev").
+
+Returns: LIKE Expr.
+
+### `Expr.ilike`
+
+```up
+func Expr.ilike(pattern: str) -> Expr
+```
+
+Build a parameterized case-insensitive `ILIKE` predicate (compiled portably per dialect).
+
+Parameters:
+- `pattern`: SQL pattern string.
+
+Returns: ILIKE Expr.
+
+### `Expr.castAs`
+
+```up
+func Expr.castAs(targetType: str) -> Expr
+```
+
+Build a SQL `CAST(this AS targetType)` expression.
+
+Parameters:
+- `targetType`: Target SQL type name (for example "INTEGER" or "TEXT").
+
+Returns: CAST Expr.
+
+### `col`
+
+```up
+func col(name: str) -> Expr
+```
+
+Create an unqualified column reference expression (`col`).
+
+Parameters:
+- `name`: Column name (supports "table.column" shorthand).
+
+Returns: Column Expr.
+
+### `tcol`
+
+```up
+func tcol(table: str, name: str) -> Expr
+```
+
+Create a table-qualified column reference expression (`table.col`).
+
+Parameters:
+- `table`: Table name or alias.
+- `name`: Column name.
+
+Returns: Qualified Column Expr.
+
+### `paramExpr`
+
+```up
+func paramExpr(v: SqlValue) -> Expr
+```
+
+Create a bound parameter expression from a SqlValue.
+
+Parameters:
+- `v`: SqlValue to bind safely.
+
+Returns: Parameter Expr.
+
+### `binExpr`
+
+```up
+func binExpr(op: str, left: Expr, right: Expr) -> Expr
+```
+
+Create a binary operator expression (`left op right`).
+
+Parameters:
+- `op`: Operator symbol ("=", "<>", ">", ">=", "<", "<=", "AND", "OR", "+", "-", "*", "/").
+- `left`: Left operand expression.
+- `right`: Right operand expression.
+
+Returns: Binary Expr.
+
+### `starExpr`
+
+```up
+func starExpr(table: str = "") -> Expr
+```
+
+Create a wildcard `*` selection expression (optionally table-qualified).
+
+Parameters:
+- `table`: Optional table name or alias.
+
+Returns: Star Expr.
+
+### `rawExpr`
+
+```up
+func rawExpr(sql: str, params: List<SqlValue>) -> Expr
+```
+
+Create a parameterized raw SQL escape-hatch expression (`?` placeholders bound to params).
+
+Parameters:
+- `sql`: Raw SQL fragment using `?` placeholders.
+- `params`: Bound SqlValue list matching every `?` in sql.
+
+Returns: Raw Expr.
+
+### `fnExpr`
+
+```up
+func fnExpr(name: str, args: List<Expr>) -> Expr
+```
+
+Create a SQL function call expression (`NAME(args...)`).
+
+Parameters:
+- `name`: Function name (for example "COALESCE", "LOWER", "SUM").
+- `args`: Ordered argument expressions.
+
+Returns: Function Expr.
+
+### `fnCountAll`
+
+```up
+func fnCountAll() -> Expr
+```
+
+Create `COUNT(*)`.
+
+Returns: COUNT(*) aggregate Expr.
+
+### `fnCount`
+
+```up
+func fnCount(expr: Expr) -> Expr
+```
+
+Create `COUNT(expr)`.
+
+Parameters:
+- `expr`: Target expression.
+
+Returns: COUNT aggregate Expr.
+
+### `fnCountDistinct`
+
+```up
+func fnCountDistinct(expr: Expr) -> Expr
+```
+
+Create `COUNT(DISTINCT expr)`.
+
+Parameters:
+- `expr`: Target expression.
+
+Returns: COUNT(DISTINCT ...) aggregate Expr.
+
+### `fnSum`
+
+```up
+func fnSum(expr: Expr) -> Expr
+```
+
+Create `SUM(expr)`.
+
+Parameters:
+- `expr`: Numeric expression.
+
+Returns: SUM aggregate Expr.
+
+### `fnAvg`
+
+```up
+func fnAvg(expr: Expr) -> Expr
+```
+
+Create `AVG(expr)`.
+
+Parameters:
+- `expr`: Numeric expression.
+
+Returns: AVG aggregate Expr.
+
+### `fnMin`
+
+```up
+func fnMin(expr: Expr) -> Expr
+```
+
+Create `MIN(expr)`.
+
+Parameters:
+- `expr`: Comparable expression.
+
+Returns: MIN aggregate Expr.
+
+### `fnMax`
+
+```up
+func fnMax(expr: Expr) -> Expr
+```
+
+Create `MAX(expr)`.
+
+Parameters:
+- `expr`: Comparable expression.
+
+Returns: MAX aggregate Expr.
+
+### `fnStringAgg`
+
+```up
+func fnStringAgg(expr: Expr, sep: str) -> Expr
+```
+
+Create portable string aggregation (`STRING_AGG` / `GROUP_CONCAT` / `LISTAGG` per dialect).
+
+Parameters:
+- `expr`: Text expression to aggregate.
+- `sep`: Separator string (for example ",").
+
+Returns: Portable string-aggregate Expr.
+
+### `fnCoalesce`
+
+```up
+func fnCoalesce(a: Expr, b: Expr) -> Expr
+```
+
+Create `COALESCE(a, b)`.
+
+Parameters:
+- `a`: Primary expression.
+- `b`: Fallback expression.
+
+Returns: COALESCE Expr.
+
+### `caseWhen`
+
+```up
+func caseWhen(cond: Expr, thenExpr: Expr, elseExpr: Expr) -> Expr
+```
+
+Create a SQL `CASE WHEN cond THEN thenExpr ELSE elseExpr END` expression.
+
+Parameters:
+- `cond`: Boolean condition expression.
+- `thenExpr`: Value when cond is true.
+- `elseExpr`: Value when cond is false.
+
+Returns: CASE WHEN Expr.
+
+### `winExpr`
+
+```up
+func winExpr(name: str, args: List<Expr>, partBy: List<Expr>, orderCols: List<Expr>, orderDirs: List<int>) -> Expr
+```
+
+Create a SQL window function expression (`FN(args...) OVER (PARTITION BY ... ORDER BY ...)`).
+
+Parameters:
+- `name`: Window function name ("ROW_NUMBER", "RANK", "DENSE_RANK", "LAG", "LEAD", "SUM", "AVG").
+- `args`: Function arguments (empty for ROW_NUMBER/RANK/DENSE_RANK).
+- `partBy`: Partition-by expressions.
+- `orderCols`: Order-by expressions inside OVER().
+- `orderDirs`: SortDir values matching orderCols.
+
+Returns: Window Expr.
+
+### `winRowNumber`
+
+```up
+func winRowNumber(partBy: List<Expr>, orderCols: List<Expr>, orderDirs: List<int>) -> Expr
+```
+
+Create `ROW_NUMBER() OVER (PARTITION BY ... ORDER BY ...)`.
+
+Parameters:
+- `partBy`: Partition-by expressions.
+- `orderCols`: Order-by expressions.
+- `orderDirs`: SortDir values matching orderCols.
+
+Returns: ROW_NUMBER window Expr.
+
+### `winRank`
+
+```up
+func winRank(partBy: List<Expr>, orderCols: List<Expr>, orderDirs: List<int>) -> Expr
+```
+
+Create `RANK() OVER (PARTITION BY ... ORDER BY ...)`.
+
+Parameters:
+- `partBy`: Partition-by expressions.
+- `orderCols`: Order-by expressions.
+- `orderDirs`: SortDir values matching orderCols.
+
+Returns: RANK window Expr.
+
+### `winDenseRank`
+
+```up
+func winDenseRank(partBy: List<Expr>, orderCols: List<Expr>, orderDirs: List<int>) -> Expr
+```
+
+Create `DENSE_RANK() OVER (PARTITION BY ... ORDER BY ...)`.
+
+Parameters:
+- `partBy`: Partition-by expressions.
+- `orderCols`: Order-by expressions.
+- `orderDirs`: SortDir values matching orderCols.
+
+Returns: DENSE_RANK window Expr.
+
+### `winLag`
+
+```up
+func winLag(expr: Expr, offset: int, partBy: List<Expr>, orderCols: List<Expr>, orderDirs: List<int>) -> Expr
+```
+
+Create `LAG(expr, offset) OVER (PARTITION BY ... ORDER BY ...)`.
+
+Parameters:
+- `expr`: Target expression.
+- `offset`: Row lookback offset (default 1).
+- `partBy`: Partition-by expressions.
+- `orderCols`: Order-by expressions.
+- `orderDirs`: SortDir values matching orderCols.
+
+Returns: LAG window Expr.
+
+### `winLead`
+
+```up
+func winLead(expr: Expr, offset: int, partBy: List<Expr>, orderCols: List<Expr>, orderDirs: List<int>) -> Expr
+```
+
+Create `LEAD(expr, offset) OVER (PARTITION BY ... ORDER BY ...)`.
+
+Parameters:
+- `expr`: Target expression.
+- `offset`: Row lookahead offset (default 1).
+- `partBy`: Partition-by expressions.
+- `orderCols`: Order-by expressions.
+- `orderDirs`: SortDir values matching orderCols.
+
+Returns: LEAD window Expr.
+
+### `winSum`
+
+```up
+func winSum(expr: Expr, partBy: List<Expr>, orderCols: List<Expr>, orderDirs: List<int>) -> Expr
+```
+
+Create `SUM(expr) OVER (PARTITION BY ... ORDER BY ...)`.
+
+Parameters:
+- `expr`: Target numeric expression.
+- `partBy`: Partition-by expressions.
+- `orderCols`: Order-by expressions.
+- `orderDirs`: SortDir values matching orderCols.
+
+Returns: Running/partition SUM window Expr.
+
+### `winAvg`
+
+```up
+func winAvg(expr: Expr, partBy: List<Expr>, orderCols: List<Expr>, orderDirs: List<int>) -> Expr
+```
+
+Create `AVG(expr) OVER (PARTITION BY ... ORDER BY ...)`.
+
+Parameters:
+- `expr`: Target numeric expression.
+- `partBy`: Partition-by expressions.
+- `orderCols`: Order-by expressions.
+- `orderDirs`: SortDir values matching orderCols.
+
+Returns: Running/partition AVG window Expr.
+
+### `JoinSpec`
+
+```up
+class JoinSpec
+```
+
+SQL JOIN clause specification.
+
+Fields:
+- `kind: int`
+- `table: str`
+- `alias: str`
+- `onExpr: Expr?`
+- `subqueryIdx: int`
+
+### `JoinSpec.init`
+
+```up
+func JoinSpec.init(kind: int, table: str, alias: str, onExpr: Expr?, subqueryIdx: int = -1) -> JoinSpec
+```
+
+Create a JoinSpec.
+
+Parameters:
+- `kind`: JoinKind discriminant.
+- `table`: Target table name (empty when joining a LATERAL subquery).
+- `alias`: Optional alias for the joined table.
+- `onExpr`: Join ON condition (nil for CROSS JOIN).
+- `subqueryIdx`: Index into QuerySpec.subqueries for LATERAL/derived joins (-1 if plain table).
+
+### `OrderSpec`
+
+```up
+class OrderSpec
+```
+
+SQL ORDER BY item specification.
+
+Fields:
+- `expr: Expr`
+- `dir: int`
+- `nullsFirst: bool`
+- `hasNullsOrder: bool`
+
+### `OrderSpec.init`
+
+```up
+func OrderSpec.init(expr: Expr, dir: int = SortDir.Asc, hasNullsOrder: bool = false, nullsFirst: bool = false) -> OrderSpec
+```
+
+Create an OrderSpec.
+
+Parameters:
+- `expr`: Expression to sort by.
+- `dir`: SortDir.Asc or SortDir.Desc.
+- `hasNullsOrder`: Whether NULLS FIRST/LAST is explicitly specified.
+- `nullsFirst`: True for NULLS FIRST, false for NULLS LAST.
+
+### `CteSpec`
+
+```up
+class CteSpec
+```
+
+Common Table Expression (`WITH [RECURSIVE] name AS (...)`) specification.
+
+Fields:
+- `name: str`
+- `recursive: bool`
+- `columns: List<str>`
+- `subqueryIdx: int`
+- `rawSql: str`
+- `rawParams: List<SqlValue>`
+
+### `CteSpec.init`
+
+```up
+func CteSpec.init(name: str, recursive: bool, columns: List<str>, subqueryIdx: int, rawSql: str = "", rawParams: List<SqlValue> = List<SqlValue>()) -> CteSpec
+```
+
+Create a CteSpec referencing a subquery index or raw SQL body.
+
+Parameters:
+- `name`: CTE alias name.
+- `recursive`: True for `WITH RECURSIVE`.
+- `columns`: Optional explicit CTE column names.
+- `subqueryIdx`: Index into QuerySpec.subqueries (-1 when using rawSql).
+- `rawSql`: Optional raw SQL body (for recursive UNION ALL anchor+step).
+- `rawParams`: Bound parameters for rawSql.
+
+### `IncludeSpec`
+
+```up
+class IncludeSpec
+```
+
+Eager relation include specification attached to a QuerySpec.
+
+Fields:
+- `relationName: str`
+- `strategy: int`
+
+### `IncludeSpec.init`
+
+```up
+func IncludeSpec.init(relationName: str, strategy: int = IncludeStrategy.BatchIn) -> IncludeSpec
+```
+
+Create an IncludeSpec.
+
+Parameters:
+- `relationName`: Declared relation name from TableMeta.
+- `strategy`: IncludeStrategy.BatchIn or IncludeStrategy.Join.
+
+### `QuerySpec`
+
+```up
+class QuerySpec
+```
+
+Complete dialect-agnostic SELECT Query IR supporting CTEs, JOINs, GROUP BY, HAVING, Window Functions, Subqueries, Pagination, Locking, and Eager Includes.
+
+Fields:
+- `table: str`
+- `tableAlias: str`
+- `distinct: bool`
+- `distinctOn: List<Expr>`
+- `selects: List<Expr>`
+- `ctes: List<CteSpec>`
+- `joins: List<JoinSpec>`
+- `wheres: List<Expr>`
+- `groupBy: List<Expr>`
+- `havings: List<Expr>`
+- `orderBy: List<OrderSpec>`
+- `limitVal: int`
+- `offsetVal: int`
+- `lockMode: int`
+- `includes: List<IncludeSpec>`
+- `includeSoftDeleted: bool`
+- `subqueries: List<QuerySpec>`
+
+### `QuerySpec.init`
+
+```up
+func QuerySpec.init(table: str, tableAlias: str = "") -> QuerySpec
+```
+
+Initialize an empty QuerySpec targeting a table.
+
+Parameters:
+- `table`: Physical table name.
+- `tableAlias`: Optional table alias.
+
+### `QuerySpec.addSubquery`
+
+```up
+func QuerySpec.addSubquery(sub: QuerySpec) -> int
+```
+
+Register an embedded subquery and return its stable index in `this.subqueries`.
+
+Parameters:
+- `sub`: Nested QuerySpec.
+
+Returns: Zero-based index for subquery references.
+
+### `QuerySpec.clone`
+
+```up
+func QuerySpec.clone() -> QuerySpec
+```
+
+Return a deep copy of this QuerySpec safe for branching fluent chains and temporary subqueries.
+
+Returns: Cloned QuerySpec.
+
+### `QueryBuilder`
+
+```up
+class QueryBuilder
+```
+
+Left-to-right fluent SQL QueryBuilder wrapping a QuerySpec IR.
+
+Fields:
+- `spec: QuerySpec`
+
+### `QueryBuilder.init`
+
+```up
+func QueryBuilder.init(table: str, tableAlias: str = "") -> QueryBuilder
+```
+
+Construct a QueryBuilder targeting the given table name.
+
+Parameters:
+- `table`: Primary table name.
+- `tableAlias`: Optional table alias.
+
+### `QueryBuilder.alias`
+
+```up
+func QueryBuilder.alias(alias: str) -> QueryBuilder
+```
+
+Assign or change the primary table alias.
+
+Parameters:
+- `alias`: Table alias identifier.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.select`
+
+```up
+func QueryBuilder.select(cols: List<str>) -> QueryBuilder
+```
+
+Select a list of column names (supports "table.column" syntax).
+
+Parameters:
+- `cols`: Column names to project.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.selectExpr`
+
+```up
+func QueryBuilder.selectExpr(expr: Expr) -> QueryBuilder
+```
+
+Append a rich Expr to the SELECT projection list.
+
+Parameters:
+- `expr`: Projection expression (aggregate, window function, arithmetic, aliased column).
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.selectSubquery`
+
+```up
+func QueryBuilder.selectSubquery(sub: QueryBuilder, alias: str) -> QueryBuilder
+```
+
+Append a scalar subquery projection `(SELECT ...) AS alias`.
+
+Parameters:
+- `sub`: Nested QueryBuilder.
+- `alias`: Output column alias.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.distinct`
+
+```up
+func QueryBuilder.distinct() -> QueryBuilder
+```
+
+Mark the query as `SELECT DISTINCT`.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.distinctOn`
+
+```up
+func QueryBuilder.distinctOn(cols: List<Expr>) -> QueryBuilder
+```
+
+Mark the query as `SELECT DISTINCT ON (cols...)` (PostgreSQL/CockroachDB/DuckDB).
+
+Parameters:
+- `cols`: Column expressions for DISTINCT ON.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.withCte`
+
+```up
+func QueryBuilder.withCte(name: str, sub: QueryBuilder, cols: List<str> = List<str>()) -> QueryBuilder
+```
+
+Attach a non-recursive Common Table Expression (`WITH name AS (...)`).
+
+Parameters:
+- `name`: CTE name.
+- `sub`: QueryBuilder defining the CTE body.
+- `cols`: Optional explicit CTE column names.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.withRecursive`
+
+```up
+func QueryBuilder.withRecursive(name: str, cols: List<str>, rawBody: str, params: List<SqlValue> = List<SqlValue>()) -> QueryBuilder
+```
+
+Attach a recursive Common Table Expression (`WITH RECURSIVE name (cols...) AS (rawBody)`).
+
+Parameters:
+- `name`: CTE name.
+- `cols`: Explicit recursive CTE column names.
+- `rawBody`: Parameterized recursive SQL body (`SELECT ... UNION ALL SELECT ...`).
+- `params`: Bound parameters for rawBody.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.join`
+
+```up
+func QueryBuilder.join(table: str, onExpr: Expr, alias: str = "") -> QueryBuilder
+```
+
+Append an `INNER JOIN table [alias] ON onExpr`.
+
+Parameters:
+- `table`: Joined table name.
+- `onExpr`: Join predicate expression.
+- `alias`: Optional alias for joined table.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.leftJoin`
+
+```up
+func QueryBuilder.leftJoin(table: str, onExpr: Expr, alias: str = "") -> QueryBuilder
+```
+
+Append a `LEFT JOIN table [alias] ON onExpr`.
+
+Parameters:
+- `table`: Joined table name.
+- `onExpr`: Join predicate expression.
+- `alias`: Optional alias for joined table.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.rightJoin`
+
+```up
+func QueryBuilder.rightJoin(table: str, onExpr: Expr, alias: str = "") -> QueryBuilder
+```
+
+Append a `RIGHT JOIN table [alias] ON onExpr`.
+
+Parameters:
+- `table`: Joined table name.
+- `onExpr`: Join predicate expression.
+- `alias`: Optional alias for joined table.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.fullJoin`
+
+```up
+func QueryBuilder.fullJoin(table: str, onExpr: Expr, alias: str = "") -> QueryBuilder
+```
+
+Append a `FULL OUTER JOIN table [alias] ON onExpr`.
+
+Parameters:
+- `table`: Joined table name.
+- `onExpr`: Join predicate expression.
+- `alias`: Optional alias for joined table.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.crossJoin`
+
+```up
+func QueryBuilder.crossJoin(table: str, alias: str = "") -> QueryBuilder
+```
+
+Append a `CROSS JOIN table [alias]`.
+
+Parameters:
+- `table`: Joined table name.
+- `alias`: Optional alias for joined table.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.lateralJoin`
+
+```up
+func QueryBuilder.lateralJoin(sub: QueryBuilder, alias: str) -> QueryBuilder
+```
+
+Append a `LEFT JOIN LATERAL (subquery) alias ON TRUE` join.
+
+Parameters:
+- `sub`: Correlated subquery builder.
+- `alias`: Alias for lateral subquery.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.filter`
+
+```up
+func QueryBuilder.filter(pred: Expr) -> QueryBuilder
+```
+
+Append a WHERE predicate (combined with existing WHERE predicates using AND).
+
+Parameters:
+- `pred`: Boolean predicate expression.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.andWhere`
+
+```up
+func QueryBuilder.andWhere(pred: Expr) -> QueryBuilder
+```
+
+Alias for `where(pred)` for explicit chaining readability.
+
+Parameters:
+- `pred`: Boolean predicate expression.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.orWhere`
+
+```up
+func QueryBuilder.orWhere(pred: Expr) -> QueryBuilder
+```
+
+Combine a WHERE predicate with the existing WHERE chain using OR.
+
+Parameters:
+- `pred`: Alternate predicate expression.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.whereInSubquery`
+
+```up
+func QueryBuilder.whereInSubquery(colName: str, sub: QueryBuilder) -> QueryBuilder
+```
+
+Add a `WHERE colName IN (SELECT ...)` subquery predicate.
+
+Parameters:
+- `colName`: Column name to test.
+- `sub`: Subquery builder returning a single column.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.whereNotInSubquery`
+
+```up
+func QueryBuilder.whereNotInSubquery(colName: str, sub: QueryBuilder) -> QueryBuilder
+```
+
+Add a `WHERE colName NOT IN (SELECT ...)` subquery predicate.
+
+Parameters:
+- `colName`: Column name to test.
+- `sub`: Subquery builder returning a single column.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.whereExists`
+
+```up
+func QueryBuilder.whereExists(sub: QueryBuilder) -> QueryBuilder
+```
+
+Add a `WHERE EXISTS (SELECT ...)` correlated subquery predicate.
+
+Parameters:
+- `sub`: Subquery builder.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.whereNotExists`
+
+```up
+func QueryBuilder.whereNotExists(sub: QueryBuilder) -> QueryBuilder
+```
+
+Add a `WHERE NOT EXISTS (SELECT ...)` correlated subquery predicate.
+
+Parameters:
+- `sub`: Subquery builder.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.groupBy`
+
+```up
+func QueryBuilder.groupBy(cols: List<str>) -> QueryBuilder
+```
+
+Add one or more columns to the `GROUP BY` clause.
+
+Parameters:
+- `cols`: Column names to group by.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.groupByExpr`
+
+```up
+func QueryBuilder.groupByExpr(expr: Expr) -> QueryBuilder
+```
+
+Add an arbitrary expression to the `GROUP BY` clause.
+
+Parameters:
+- `expr`: Grouping expression.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.having`
+
+```up
+func QueryBuilder.having(pred: Expr) -> QueryBuilder
+```
+
+Add a `HAVING` aggregate predicate.
+
+Parameters:
+- `pred`: Aggregate predicate expression.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.orderBy`
+
+```up
+func QueryBuilder.orderBy(colName: str) -> QueryBuilder
+```
+
+Add an ascending `ORDER BY colName ASC` key.
+
+Parameters:
+- `colName`: Column name to sort ascending.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.orderByDesc`
+
+```up
+func QueryBuilder.orderByDesc(colName: str) -> QueryBuilder
+```
+
+Add a descending `ORDER BY colName DESC` key.
+
+Parameters:
+- `colName`: Column name to sort descending.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.orderByExpr`
+
+```up
+func QueryBuilder.orderByExpr(expr: Expr, dir: int = SortDir.Asc) -> QueryBuilder
+```
+
+Add an arbitrary expression to `ORDER BY`.
+
+Parameters:
+- `expr`: Expression to sort by (for example `fnSum(col("o.total"))`).
+- `dir`: SortDir.Asc or SortDir.Desc.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.limit`
+
+```up
+func QueryBuilder.limit(n: int) -> QueryBuilder
+```
+
+Limit the maximum number of returned rows (`LIMIT n`).
+
+Parameters:
+- `n`: Maximum row count (>= 0).
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.take`
+
+```up
+func QueryBuilder.take(n: int) -> QueryBuilder
+```
+
+Alias for `limit(n)` matching `upquery` `take n` terminology.
+
+Parameters:
+- `n`: Maximum row count.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.offset`
+
+```up
+func QueryBuilder.offset(n: int) -> QueryBuilder
+```
+
+Skip the first `n` rows (`OFFSET n`).
+
+Parameters:
+- `n`: Row offset (>= 0).
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.skip`
+
+```up
+func QueryBuilder.skip(n: int) -> QueryBuilder
+```
+
+Alias for `offset(n)` matching `upquery` `skip n` terminology.
+
+Parameters:
+- `n`: Row offset.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.paginate`
+
+```up
+func QueryBuilder.paginate(page: int, pageSize: int) -> QueryBuilder
+```
+
+Apply 1-based offset pagination (`page >= 1`, `pageSize >= 1`).
+
+Parameters:
+- `page`: 1-based page number.
+- `pageSize`: Rows per page.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.afterCursor`
+
+```up
+func QueryBuilder.afterCursor(keyCol: str, cursorVal: SqlValue?, pageSize: int, desc: bool = false) -> QueryBuilder
+```
+
+Apply O(log N) keyset (cursor) pagination after a cursor value on an indexed column.
+
+Parameters:
+- `keyCol`: Ordered unique cursor column (for example "id" or "created_at").
+- `cursorVal`: Last seen value from previous page (nil for first page).
+- `pageSize`: Number of rows to fetch.
+- `desc`: True for descending cursor traversal (`< cursorVal`), false for ascending (`> cursorVal`).
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.forUpdate`
+
+```up
+func QueryBuilder.forUpdate() -> QueryBuilder
+```
+
+Request pessimistic `FOR UPDATE` row lock.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.forShare`
+
+```up
+func QueryBuilder.forShare() -> QueryBuilder
+```
+
+Request pessimistic `FOR SHARE` row lock.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.skipLocked`
+
+```up
+func QueryBuilder.skipLocked() -> QueryBuilder
+```
+
+Upgrade the active row lock mode with `SKIP LOCKED`.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.noWait`
+
+```up
+func QueryBuilder.noWait() -> QueryBuilder
+```
+
+Upgrade the active row lock mode with `NOWAIT`.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.include`
+
+```up
+func QueryBuilder.include(relationName: str, strategy: int = IncludeStrategy.BatchIn) -> QueryBuilder
+```
+
+Eagerly include a declared relation using Batch IN (default) or JOIN to prevent N+1 queries.
+
+Parameters:
+- `relationName`: Relation name declared on TableMeta.
+- `strategy`: IncludeStrategy.BatchIn or IncludeStrategy.Join.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.preload`
+
+```up
+func QueryBuilder.preload(relationName: str) -> QueryBuilder
+```
+
+Alias for `include(relationName, IncludeStrategy.BatchIn)`.
+
+Parameters:
+- `relationName`: Relation name to preload in a single batched `IN` query.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.withTrashed`
+
+```up
+func QueryBuilder.withTrashed() -> QueryBuilder
+```
+
+Include soft-deleted rows when querying tables with `@softDelete`.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.clone`
+
+```up
+func QueryBuilder.clone() -> QueryBuilder
+```
+
+Return an independent clone of this QueryBuilder.
+
+Returns: Cloned QueryBuilder.
+
+### `queryFrom`
+
+```up
+func queryFrom(table: str, alias: str = "") -> QueryBuilder
+```
+
+Construct a new fluent QueryBuilder starting from a table name.
+
+Parameters:
+- `table`: Primary SQL table name.
+- `alias`: Optional table alias.
+
+Returns: Fresh QueryBuilder instance.
+
+### `QueryableTable`
+
+```up
+class QueryableTable
+```
+
+First-class `upquery`-compatible pushdown source representing a database table. Supports every clause in `upquery` (join, left join, cross join, where, group by, having, orderby, distinct, skip, take, select).
+
+Fields:
+- `builder: QueryBuilder`
+
+### `QueryableTable.init`
+
+```up
+func QueryableTable.init(table: str, alias: str = "") -> QueryableTable
+```
+
+Create a QueryableTable bound to a table name and optional alias.
+
+Parameters:
+- `table`: Table name.
+- `alias`: Optional table alias.
+
+### `QueryableTable.toQuerySpec`
+
+```up
+func QueryableTable.toQuerySpec() -> QuerySpec
+```
+
+Return the accumulated QuerySpec IR.
+
+Returns: Underlying QuerySpec.
+
+### `QueryableTable.queryJoin`
+
+```up
+func QueryableTable.queryJoin(table: str, alias: str, leftCol: str, rightCol: str) -> QueryableTable
+```
+
+Push down an INNER JOIN clause.
+
+Parameters:
+- `table`: Joined table name.
+- `alias`: Joined table alias.
+- `leftCol`: Left join column.
+- `rightCol`: Right join column.
+
+Returns: Self QueryableTable.
+
+### `QueryableTable.queryLeftJoin`
+
+```up
+func QueryableTable.queryLeftJoin(table: str, alias: str, leftCol: str, rightCol: str) -> QueryableTable
+```
+
+Push down a LEFT OUTER JOIN clause.
+
+Parameters:
+- `table`: Joined table name.
+- `alias`: Joined table alias.
+- `leftCol`: Left join column.
+- `rightCol`: Right join column.
+
+Returns: Self QueryableTable.
+
+### `QueryableTable.queryCrossJoin`
+
+```up
+func QueryableTable.queryCrossJoin(table: str, alias: str) -> QueryableTable
+```
+
+Push down a CROSS JOIN clause.
+
+Parameters:
+- `table`: Joined table name.
+- `alias`: Joined table alias.
+
+Returns: Self QueryableTable.
+
+### `QueryableTable.queryWhere`
+
+```up
+func QueryableTable.queryWhere(pred: Expr) -> QueryableTable
+```
+
+Push down a WHERE predicate expression.
+
+Parameters:
+- `pred`: Filter predicate Expr.
+
+Returns: Self QueryableTable.
+
+### `QueryableTable.queryGroupBy`
+
+```up
+func QueryableTable.queryGroupBy(cols: List<str>) -> QueryableTable
+```
+
+Push down a GROUP BY key column list.
+
+Parameters:
+- `cols`: Grouping columns.
+
+Returns: Self QueryableTable.
+
+### `QueryableTable.queryHaving`
+
+```up
+func QueryableTable.queryHaving(pred: Expr) -> QueryableTable
+```
+
+Push down a HAVING group predicate.
+
+Parameters:
+- `pred`: Aggregate predicate Expr.
+
+Returns: Self QueryableTable.
+
+### `QueryableTable.queryOrderBy`
+
+```up
+func QueryableTable.queryOrderBy(expr: Expr, desc: bool = false) -> QueryableTable
+```
+
+Push down an ORDER BY key expression.
+
+Parameters:
+- `expr`: Sort key expression.
+- `desc`: True for descending order.
+
+Returns: Self QueryableTable.
+
+### `QueryableTable.queryDistinct`
+
+```up
+func QueryableTable.queryDistinct() -> QueryableTable
+```
+
+Push down a DISTINCT projection modifier.
+
+Returns: Self QueryableTable.
+
+### `QueryableTable.querySkip`
+
+```up
+func QueryableTable.querySkip(n: int) -> QueryableTable
+```
+
+Push down a SKIP (OFFSET) clause.
+
+Parameters:
+- `n`: Rows to skip.
+
+Returns: Self QueryableTable.
+
+### `QueryableTable.queryTake`
+
+```up
+func QueryableTable.queryTake(n: int) -> QueryableTable
+```
+
+Push down a TAKE (LIMIT) clause.
+
+Parameters:
+- `n`: Maximum rows to take.
+
+Returns: Self QueryableTable.
+
+### `QueryableTable.querySelect`
+
+```up
+func QueryableTable.querySelect(exprs: List<Expr>) -> QueryableTable
+```
+
+Push down a SELECT projection list.
+
+Parameters:
+- `exprs`: Projected expressions.
+
+Returns: Self QueryableTable.
+
+### `sqlLikeMatch`
+
+```up
+func sqlLikeMatch(text: str, pattern: str, caseInsensitive: bool) -> bool
+```
+
+Evaluate a SQL LIKE pattern (`%` matches any sequence, `_` matches any single character) against text.
+
+Parameters:
+- `text`: Candidate string.
+- `pattern`: SQL LIKE pattern.
+- `caseInsensitive`: True for ILIKE matching.
+
+Returns: True when text matches pattern.
+
+### `evalExprOnRow`
+
+```up
+func evalExprOnRow(expr: Expr, row: Map<str, SqlValue>) -> SqlValue
+```
+
+Evaluate an Expr against a single Row for in-memory `upquery` equivalence and pure-`up` driver execution.
+
+Parameters:
+- `expr`: Expression AST node.
+- `row`: Input row map.
+
+Returns: Evaluated SqlValue.
+
+### `evalAggOnGroup`
+
+```up
+func evalAggOnGroup(expr: Expr, groupRows: List<Map<str, SqlValue>>) -> SqlValue
+```
+
+Evaluate an aggregate Expr over a group of rows for in-memory `upquery` semantic verification.
+
+Parameters:
+- `expr`: Aggregate or group-key expression.
+- `groupRows`: Rows belonging to one group.
+
+Returns: Aggregated SqlValue.
+
+<a id="dialect"></a>
+## SQL Dialect Compiler Core
+
+Abstract SqlDialect base class compiling parameterized SELECT, JOIN, CTE, Window, Subquery, INSERT, UPSERT, UPDATE, DELETE, and DDL statements.
+
+### `CompiledSql`
+
+```up
+class CompiledSql
+```
+
+Compiled SQL statement paired with ordered bound parameter values.
+
+Fields:
+- `sql: str`
+- `params: List<SqlValue>`
+- `dialect: int`
+
+### `CompiledSql.init`
+
+```up
+func CompiledSql.init(sql: str, params: List<SqlValue>, dialect: int) -> CompiledSql
+```
+
+Create a CompiledSql bundle.
+
+Parameters:
+- `sql`: Dialect-specific parameterized SQL text.
+- `params`: Ordered SqlValue parameters matching dialect placeholders.
+- `dialect`: DialectKind variant used during compilation.
+
+### `sanitizeSqlIdent`
+
+```up
+func sanitizeSqlIdent(ident: str) -> str
+```
+
+Strict identifier sanitizer rejecting empty names and embedded NUL bytes.
+
+Parameters:
+- `ident`: Raw SQL identifier.
+
+Returns: Validated identifier string.
+
+### `quoteDoubleIdent`
+
+```up
+func quoteDoubleIdent(ident: str) -> str
+```
+
+Quote an identifier using ANSI double quotes, escaping embedded quotes as `""`.
+
+Parameters:
+- `ident`: Raw identifier.
+
+Returns: Double-quoted SQL identifier.
+
+### `quoteBacktickIdent`
+
+```up
+func quoteBacktickIdent(ident: str) -> str
+```
+
+Quote an identifier using MySQL backticks, escaping embedded backticks as `` `` ``.
+
+Parameters:
+- `ident`: Raw identifier.
+
+Returns: Backtick-quoted SQL identifier.
+
+### `quoteBracketIdent`
+
+```up
+func quoteBracketIdent(ident: str) -> str
+```
+
+Quote an identifier using SQL Server square brackets, escaping `]` as `]]`.
+
+Parameters:
+- `ident`: Raw identifier.
+
+Returns: Bracket-quoted SQL identifier.
+
+### `SqlDialect`
+
+```up
+class SqlDialect
+```
+
+Base SQL Dialect class implementing the full parameterized SQL compiler with virtual dialect hooks.
+
+Fields:
+- `table: str,`
+- `cols: List<str>,`
+- `values: List<SqlValue>,`
+- `conflictCols: List<str>,`
+- `updateCols: List<str>,`
+- `table: str,`
+- `cols: List<str>,`
+- `values: List<SqlValue>,`
+- `conflictCols: List<str>,`
+- `updateCols: List<str>`
+- `table: str,`
+- `cols: List<str>,`
+- `values: List<SqlValue>,`
+- `wheres: List<Expr>,`
+
+### `SqlDialect.kind`
+
+```up
+func SqlDialect.kind() -> int
+```
+
+Return the DialectKind variant of this dialect.
+
+### `SqlDialect.name`
+
+```up
+func SqlDialect.name() -> str
+```
+
+Return the lowercase name of this dialect.
+
+### `SqlDialect.quoteIdent`
+
+```up
+func SqlDialect.quoteIdent(ident: str) -> str
+```
+
+Quote and strictly escape a SQL identifier according to dialect rules.
+
+### `SqlDialect.placeholder`
+
+```up
+func SqlDialect.placeholder(index: int) -> str
+```
+
+Format a 1-based parameter placeholder (`?`, `$1`, `@p1`, or `:1`).
+
+### `SqlDialect.columnTypeSql`
+
+```up
+func SqlDialect.columnTypeSql(col: ColumnMeta) -> str
+```
+
+Map a ColumnMeta to its native dialect DDL column type string.
+
+### `SqlDialect.columnDefSql`
+
+```up
+func SqlDialect.columnDefSql(col: ColumnMeta) -> str
+```
+
+Emit dialect-specific primary key + auto-increment column definition fragment.
+
+### `SqlDialect.supportsReturning`
+
+```up
+func SqlDialect.supportsReturning() -> bool
+```
+
+Return true when dialect supports `RETURNING ...` on INSERT/UPDATE/DELETE.
+
+### `SqlDialect.supportsOutputInserted`
+
+```up
+func SqlDialect.supportsOutputInserted() -> bool
+```
+
+Return true when dialect uses MSSQL `OUTPUT INSERTED.*` syntax.
+
+### `SqlDialect.supportsDistinctOn`
+
+```up
+func SqlDialect.supportsDistinctOn() -> bool
+```
+
+Return true when dialect supports `SELECT DISTINCT ON (...)`.
+
+### `SqlDialect.supportsILike`
+
+```up
+func SqlDialect.supportsILike() -> bool
+```
+
+Return true when dialect natively supports `ILIKE`.
+
+### `SqlDialect.supportsOnConflict`
+
+```up
+func SqlDialect.supportsOnConflict() -> bool
+```
+
+Return true when dialect supports `ON CONFLICT (...) DO UPDATE SET ...`.
+
+### `SqlDialect.supportsOnDuplicateKey`
+
+```up
+func SqlDialect.supportsOnDuplicateKey() -> bool
+```
+
+Return true when dialect uses MySQL `ON DUPLICATE KEY UPDATE ...`.
+
+### `SqlDialect.supportsMergeUpsert`
+
+```up
+func SqlDialect.supportsMergeUpsert() -> bool
+```
+
+Return true when dialect uses ANSI `MERGE INTO ...` for upserts.
+
+### `SqlDialect.usesFetchNextPagination`
+
+```up
+func SqlDialect.usesFetchNextPagination() -> bool
+```
+
+Return true when dialect uses MSSQL `TOP (N)` / `OFFSET ... ROWS FETCH NEXT ... ROWS ONLY`.
+
+### `SqlDialect.usesOraclePagination`
+
+```up
+func SqlDialect.usesOraclePagination() -> bool
+```
+
+Return true when dialect uses Oracle `FETCH FIRST N ROWS ONLY` syntax.
+
+### `SqlDialect.stringAggSql`
+
+```up
+func SqlDialect.stringAggSql(exprSql: str, sepSql: str) -> str
+```
+
+Compile dialect-specific string aggregation (`STRING_AGG` / `GROUP_CONCAT` / `LISTAGG`).
+
+### `SqlDialect.lockClause`
+
+```up
+func SqlDialect.lockClause(lockMode: int) -> str
+```
+
+Compile trailing pessimistic lock clause (`FOR UPDATE`, `FOR SHARE`, `SKIP LOCKED`, `NOWAIT`).
+
+### `SqlDialect.tableHintClause`
+
+```up
+func SqlDialect.tableHintClause(lockMode: int) -> str
+```
+
+Compile optional FROM-table lock hints (used by MSSQL `WITH (UPDLOCK, ROWLOCK, READPAST)`).
+
+### `SqlDialect.compileBeginTx`
+
+```up
+func SqlDialect.compileBeginTx(isolation: int) -> List<str>
+```
+
+Compile dialect-specific transaction BEGIN statement list.
+
+### `SqlDialect.compileSavepoint`
+
+```up
+func SqlDialect.compileSavepoint(name: str) -> str
+```
+
+Compile a `SAVEPOINT name` statement.
+
+### `SqlDialect.compileReleaseSavepoint`
+
+```up
+func SqlDialect.compileReleaseSavepoint(name: str) -> str
+```
+
+Compile a `RELEASE SAVEPOINT name` statement.
+
+### `SqlDialect.compileRollbackToSavepoint`
+
+```up
+func SqlDialect.compileRollbackToSavepoint(name: str) -> str
+```
+
+Compile a `ROLLBACK TO SAVEPOINT name` statement.
+
+### `SqlDialect.bindParam`
+
+```up
+func SqlDialect.bindParam(v: SqlValue, params: List<SqlValue>) -> str
+```
+
+Bind a parameter value and return its dialect placeholder string.
+
+### `SqlDialect.rewriteRawSql`
+
+```up
+func SqlDialect.rewriteRawSql(rawSql: str, rawParams: List<SqlValue>, outParams: List<SqlValue>) -> str
+```
+
+Rewrite `?` placeholders inside a parameterized raw SQL fragment into dialect placeholders.
+
+### `SqlDialect.compileExpr`
+
+```up
+func SqlDialect.compileExpr(expr: Expr, subqueries: List<QuerySpec>, params: List<SqlValue>) -> str
+```
+
+Compile an Expr node into dialect SQL while appending bound parameters to `params`.
+
+### `SqlDialect.compileSelectInto`
+
+```up
+func SqlDialect.compileSelectInto(spec: QuerySpec, params: List<SqlValue>) -> str
+```
+
+Compile a QuerySpec into SQL appending parameters to `params` (supports recursive nested queries).
+
+### `SqlDialect.compileSelect`
+
+```up
+func SqlDialect.compileSelect(spec: QuerySpec) -> CompiledSql
+```
+
+Compile a SELECT QuerySpec into a CompiledSql statement.
+
+Parameters:
+- `spec`: QuerySpec IR.
+
+Returns: CompiledSql with SQL text and bound parameters.
+
+### `SqlDialect.compileInsert`
+
+```up
+func SqlDialect.compileInsert(table: str, cols: List<str>, values: List<SqlValue>, returningCols: List<str> = List<str>()) -> CompiledSql
+```
+
+Compile a single-row INSERT statement with optional RETURNING / OUTPUT clause.
+
+Parameters:
+- `table`: Target table name.
+- `cols`: Ordered column names.
+- `values`: Ordered SqlValue payloads matching cols.
+- `returningCols`: Optional columns to return.
+
+Returns: CompiledSql statement.
+
+### `SqlDialect.compileInsertMany`
+
+```up
+func SqlDialect.compileInsertMany(table: str, cols: List<str>, rows: List<List<SqlValue>>, returningCols: List<str> = List<str>()) -> CompiledSql
+```
+
+Compile a multi-row batched INSERT statement.
+
+Parameters:
+- `table`: Target table name.
+- `cols`: Ordered column names.
+- `rows`: Matrix of SqlValue lists (one per inserted row).
+- `returningCols`: Optional columns to return.
+
+Returns: CompiledSql statement.
+
+### `SqlDialect.compileUpsert`
+
+```up
+func SqlDialect.compileUpsert(table: str, cols: List<str>, values: List<SqlValue>, conflictCols: List<str>, updateCols: List<str>, returningCols: List<str> = List<str>()) -> CompiledSql
+```
+
+Compile a portable UPSERT statement (`ON CONFLICT`, `ON DUPLICATE KEY UPDATE`, or `MERGE INTO`).
+
+Parameters:
+- `table`: Target table name.
+- `cols`: Ordered column names.
+- `values`: Ordered SqlValues matching cols.
+- `conflictCols`: Unique/PK columns defining conflict identity.
+- `updateCols`: Columns to update on conflict (if empty, DO NOTHING).
+- `returningCols`: Optional RETURNING columns.
+
+Returns: CompiledSql statement.
+
+### `SqlDialect.compileMergeUpsert`
+
+```up
+func SqlDialect.compileMergeUpsert(table: str, cols: List<str>, values: List<SqlValue>, conflictCols: List<str>, updateCols: List<str>) -> CompiledSql
+```
+
+Compile ANSI/MSSQL/Oracle `MERGE INTO` upsert statement.
+
+### `SqlDialect.compileUpdate`
+
+```up
+func SqlDialect.compileUpdate(table: str, cols: List<str>, values: List<SqlValue>, wheres: List<Expr>, returningCols: List<str> = List<str>()) -> CompiledSql
+```
+
+Compile a parameterized UPDATE statement with optional WHERE and RETURNING clauses.
+
+Parameters:
+- `table`: Target table name.
+- `cols`: Columns to update.
+- `values`: Parameter values matching cols.
+- `wheres`: WHERE predicate expressions.
+- `returningCols`: Optional RETURNING columns.
+
+Returns: CompiledSql statement.
+
+### `SqlDialect.compileDelete`
+
+```up
+func SqlDialect.compileDelete(table: str, wheres: List<Expr>, returningCols: List<str> = List<str>()) -> CompiledSql
+```
+
+Compile a parameterized DELETE statement with optional WHERE and RETURNING clauses.
+
+Parameters:
+- `table`: Target table name.
+- `wheres`: WHERE predicate expressions.
+- `returningCols`: Optional RETURNING columns.
+
+Returns: CompiledSql statement.
+
+### `SqlDialect.compileCreateTable`
+
+```up
+func SqlDialect.compileCreateTable(meta: TableMeta, ifNotExists: bool = true) -> str
+```
+
+Compile a CREATE TABLE DDL statement from TableMeta.
+
+Parameters:
+- `meta`: Table schema metadata.
+- `ifNotExists`: Emit `IF NOT EXISTS` when supported.
+
+Returns: DDL SQL string.
+
+### `SqlDialect.compileCreateIndex`
+
+```up
+func SqlDialect.compileCreateIndex(table: str, idx: IndexMeta, ifNotExists: bool = true) -> str
+```
+
+Compile a CREATE [UNIQUE] INDEX DDL statement.
+
+Parameters:
+- `table`: Table name.
+- `idx`: Index metadata.
+- `ifNotExists`: Emit `IF NOT EXISTS` when supported.
+
+Returns: DDL SQL string.
+
+### `SqlDialect.compileDropTable`
+
+```up
+func SqlDialect.compileDropTable(table: str, ifExists: bool = true) -> str
+```
+
+Compile a DROP TABLE DDL statement.
+
+Parameters:
+- `table`: Table name.
+- `ifExists`: Emit `IF EXISTS` when supported.
+
+Returns: DDL SQL string.
+
+<a id="dialects-sqlite"></a>
+## SQLite 3 Dialect
+
+SQLite 3 SQL dialect (? placeholders, double-quote escaping, ON CONFLICT, RETURNING, JSON1).
+
+### `SqliteDialect`
+
+```up
+class SqliteDialect
+```
+
+SQLite 3 dialect supporting `?` placeholders, `"ident"` quoting, RETURNING, ON CONFLICT, and JSON1.
+
+### `SqliteDialect.init`
+
+```up
+func SqliteDialect.init() -> SqliteDialect
+```
+
+Create a SqliteDialect instance.
+
+### `SqliteDialect.kind`
+
+```up
+func SqliteDialect.kind() -> int
+```
+
+Return DialectKind.Sqlite.
+
+### `SqliteDialect.quoteIdent`
+
+```up
+func SqliteDialect.quoteIdent(ident: str) -> str
+```
+
+Quote an identifier with double quotes.
+
+### `SqliteDialect.placeholder`
+
+```up
+func SqliteDialect.placeholder(index: int) -> str
+```
+
+Return SQLite positional placeholder `?`.
+
+### `SqliteDialect.columnTypeSql`
+
+```up
+func SqliteDialect.columnTypeSql(col: ColumnMeta) -> str
+```
+
+Map SqlType to SQLite affinity column types.
+
+### `SqliteDialect.columnDefSql`
+
+```up
+func SqliteDialect.columnDefSql(col: ColumnMeta) -> str
+```
+
+Emit SQLite column definition including `INTEGER PRIMARY KEY AUTOINCREMENT`.
+
+### `SqliteDialect.supportsReturning`
+
+```up
+func SqliteDialect.supportsReturning() -> bool
+```
+
+SQLite 3.35+ supports RETURNING.
+
+### `SqliteDialect.supportsOnConflict`
+
+```up
+func SqliteDialect.supportsOnConflict() -> bool
+```
+
+SQLite 3.24+ supports ON CONFLICT DO UPDATE.
+
+### `SqliteDialect.stringAggSql`
+
+```up
+func SqliteDialect.stringAggSql(exprSql: str, sepSql: str) -> str
+```
+
+SQLite uses `GROUP_CONCAT(expr, sep)`.
+
+### `SqliteDialect.lockClause`
+
+```up
+func SqliteDialect.lockClause(lockMode: int) -> str
+```
+
+SQLite manages concurrency via database-level locks; omit SELECT FOR UPDATE suffix.
+
+### `SqliteDialect.compileBeginTx`
+
+```up
+func SqliteDialect.compileBeginTx(isolation: int) -> List<str>
+```
+
+Map IsolationLevel to SQLite BEGIN DEFERRED / IMMEDIATE / EXCLUSIVE.
+
+<a id="dialects-postgres"></a>
+## PostgreSQL Dialect
+
+PostgreSQL SQL dialect ($1..$n placeholders, DISTINCT ON, ON CONFLICT, RETURNING, JSONB, SKIP LOCKED).
+
+### `PostgresDialect`
+
+```up
+class PostgresDialect
+```
+
+PostgreSQL 14+ dialect supporting `$1..$n` placeholders, JSONB, DISTINCT ON, ILIKE, RETURNING, and SKIP LOCKED.
+
+### `PostgresDialect.init`
+
+```up
+func PostgresDialect.init() -> PostgresDialect
+```
+
+Create a PostgresDialect instance.
+
+### `PostgresDialect.kind`
+
+```up
+func PostgresDialect.kind() -> int
+```
+
+Return DialectKind.Postgres.
+
+### `PostgresDialect.quoteIdent`
+
+```up
+func PostgresDialect.quoteIdent(ident: str) -> str
+```
+
+Quote an identifier with ANSI double quotes.
+
+### `PostgresDialect.placeholder`
+
+```up
+func PostgresDialect.placeholder(index: int) -> str
+```
+
+Return PostgreSQL numbered placeholder `$index`.
+
+### `PostgresDialect.columnTypeSql`
+
+```up
+func PostgresDialect.columnTypeSql(col: ColumnMeta) -> str
+```
+
+Map SqlType to native PostgreSQL DDL types (`BIGSERIAL`, `JSONB`, `TIMESTAMPTZ`, `UUID`, `BYTEA`).
+
+### `PostgresDialect.supportsReturning`
+
+```up
+func PostgresDialect.supportsReturning() -> bool
+```
+
+PostgreSQL supports RETURNING.
+
+### `PostgresDialect.supportsDistinctOn`
+
+```up
+func PostgresDialect.supportsDistinctOn() -> bool
+```
+
+PostgreSQL supports DISTINCT ON (...).
+
+### `PostgresDialect.supportsILike`
+
+```up
+func PostgresDialect.supportsILike() -> bool
+```
+
+PostgreSQL supports native ILIKE.
+
+### `PostgresDialect.supportsOnConflict`
+
+```up
+func PostgresDialect.supportsOnConflict() -> bool
+```
+
+PostgreSQL supports ON CONFLICT DO UPDATE.
+
+<a id="dialects-mysql"></a>
+## MySQL 8 & MariaDB Dialects
+
+MySQL 8 and MariaDB SQL dialects (? placeholders, backtick quoting, ON DUPLICATE KEY UPDATE, MariaDB RETURNING).
+
+### `MysqlDialect`
+
+```up
+class MysqlDialect
+```
+
+MySQL 8+ dialect supporting backtick quoting, `?` placeholders, AUTO_INCREMENT, and ON DUPLICATE KEY UPDATE.
+
+### `MysqlDialect.init`
+
+```up
+func MysqlDialect.init() -> MysqlDialect
+```
+
+Create a MysqlDialect instance.
+
+### `MysqlDialect.kind`
+
+```up
+func MysqlDialect.kind() -> int
+```
+
+Return DialectKind.Mysql.
+
+### `MysqlDialect.quoteIdent`
+
+```up
+func MysqlDialect.quoteIdent(ident: str) -> str
+```
+
+Quote an identifier with MySQL backticks.
+
+### `MysqlDialect.placeholder`
+
+```up
+func MysqlDialect.placeholder(index: int) -> str
+```
+
+Return MySQL `?` placeholder.
+
+### `MysqlDialect.columnTypeSql`
+
+```up
+func MysqlDialect.columnTypeSql(col: ColumnMeta) -> str
+```
+
+Map SqlType to native MySQL 8 DDL column types.
+
+### `MysqlDialect.columnDefSql`
+
+```up
+func MysqlDialect.columnDefSql(col: ColumnMeta) -> str
+```
+
+Emit MySQL column definition including `AUTO_INCREMENT`.
+
+### `MysqlDialect.supportsReturning`
+
+```up
+func MysqlDialect.supportsReturning() -> bool
+```
+
+MySQL 8 uses LAST_INSERT_ID() instead of RETURNING.
+
+### `MysqlDialect.supportsOnConflict`
+
+```up
+func MysqlDialect.supportsOnConflict() -> bool
+```
+
+MySQL uses ON DUPLICATE KEY UPDATE instead of ON CONFLICT.
+
+### `MysqlDialect.supportsOnDuplicateKey`
+
+```up
+func MysqlDialect.supportsOnDuplicateKey() -> bool
+```
+
+Enable ON DUPLICATE KEY UPDATE compilation.
+
+### `MysqlDialect.stringAggSql`
+
+```up
+func MysqlDialect.stringAggSql(exprSql: str, sepSql: str) -> str
+```
+
+MySQL uses `GROUP_CONCAT(expr SEPARATOR sep)`.
+
+### `MysqlDialect.compileBeginTx`
+
+```up
+func MysqlDialect.compileBeginTx(isolation: int) -> List<str>
+```
+
+MySQL requires SET TRANSACTION ISOLATION LEVEL prior to START TRANSACTION.
+
+### `MariaDbDialect`
+
+```up
+class MariaDbDialect
+```
+
+MariaDB 10.5+ dialect extending MySQL with native `RETURNING` support.
+
+### `MariaDbDialect.init`
+
+```up
+func MariaDbDialect.init() -> MariaDbDialect
+```
+
+Create a MariaDbDialect instance.
+
+### `MariaDbDialect.kind`
+
+```up
+func MariaDbDialect.kind() -> int
+```
+
+Return DialectKind.MariaDb.
+
+### `MariaDbDialect.supportsReturning`
+
+```up
+func MariaDbDialect.supportsReturning() -> bool
+```
+
+MariaDB 10.5+ natively supports RETURNING on INSERT/DELETE.
+
+<a id="dialects-mssql"></a>
+## Microsoft SQL Server Dialect
+
+T-SQL dialect ([ident] quoting, @p1..@pn parameters, OFFSET/FETCH, OUTPUT INSERTED, MERGE INTO, UPDLOCK/READPAST).
+
+### `MssqlDialect`
+
+```up
+class MssqlDialect
+```
+
+Microsoft SQL Server (T-SQL) dialect supporting `[ident]` quoting, `@p1..@pn`, OUTPUT INSERTED, MERGE INTO, and FETCH NEXT.
+
+### `MssqlDialect.init`
+
+```up
+func MssqlDialect.init() -> MssqlDialect
+```
+
+Create an MssqlDialect instance.
+
+### `MssqlDialect.kind`
+
+```up
+func MssqlDialect.kind() -> int
+```
+
+Return DialectKind.Mssql.
+
+### `MssqlDialect.quoteIdent`
+
+```up
+func MssqlDialect.quoteIdent(ident: str) -> str
+```
+
+Quote an identifier with T-SQL square brackets.
+
+### `MssqlDialect.placeholder`
+
+```up
+func MssqlDialect.placeholder(index: int) -> str
+```
+
+Return T-SQL named positional placeholder `@p1`, `@p2`, ...
+
+### `MssqlDialect.columnTypeSql`
+
+```up
+func MssqlDialect.columnTypeSql(col: ColumnMeta) -> str
+```
+
+Map SqlType to native SQL Server T-SQL column types.
+
+### `MssqlDialect.columnDefSql`
+
+```up
+func MssqlDialect.columnDefSql(col: ColumnMeta) -> str
+```
+
+Emit T-SQL column definition including `IDENTITY(1,1)`.
+
+### `MssqlDialect.supportsReturning`
+
+```up
+func MssqlDialect.supportsReturning() -> bool
+```
+
+MSSQL uses OUTPUT INSERTED.* rather than RETURNING.
+
+### `MssqlDialect.supportsOutputInserted`
+
+```up
+func MssqlDialect.supportsOutputInserted() -> bool
+```
+
+Enable OUTPUT INSERTED.* emission for INSERT/UPDATE.
+
+### `MssqlDialect.supportsOnConflict`
+
+```up
+func MssqlDialect.supportsOnConflict() -> bool
+```
+
+MSSQL uses MERGE INTO rather than ON CONFLICT.
+
+### `MssqlDialect.supportsMergeUpsert`
+
+```up
+func MssqlDialect.supportsMergeUpsert() -> bool
+```
+
+Enable ANSI/T-SQL MERGE INTO upsert compilation.
+
+### `MssqlDialect.usesFetchNextPagination`
+
+```up
+func MssqlDialect.usesFetchNextPagination() -> bool
+```
+
+Enable TOP (N) and OFFSET ... ROWS FETCH NEXT ... ROWS ONLY pagination.
+
+### `MssqlDialect.lockClause`
+
+```up
+func MssqlDialect.lockClause(lockMode: int) -> str
+```
+
+MSSQL applies row-level locks via table hints rather than trailing FOR UPDATE.
+
+### `MssqlDialect.tableHintClause`
+
+```up
+func MssqlDialect.tableHintClause(lockMode: int) -> str
+```
+
+Emit T-SQL table lock hints (`WITH (UPDLOCK, ROWLOCK, ...)`).
+
+### `MssqlDialect.compileBeginTx`
+
+```up
+func MssqlDialect.compileBeginTx(isolation: int) -> List<str>
+```
+
+Compile T-SQL isolation level + BEGIN TRANSACTION.
+
+### `MssqlDialect.compileSavepoint`
+
+```up
+func MssqlDialect.compileSavepoint(name: str) -> str
+```
+
+Compile T-SQL `SAVE TRANSACTION name`.
+
+### `MssqlDialect.compileReleaseSavepoint`
+
+```up
+func MssqlDialect.compileReleaseSavepoint(name: str) -> str
+```
+
+T-SQL does not require explicit RELEASE SAVEPOINT.
+
+### `MssqlDialect.compileRollbackToSavepoint`
+
+```up
+func MssqlDialect.compileRollbackToSavepoint(name: str) -> str
+```
+
+Compile T-SQL `ROLLBACK TRANSACTION name`.
+
+<a id="dialects-oracle"></a>
+## Oracle Database Dialect
+
+Oracle SQL dialect (:1..:n placeholders, FETCH FIRST, MERGE INTO, IDENTITY/NUMBER/VARCHAR2/CLOB/RAW).
+
+### `OracleDialect`
+
+```up
+class OracleDialect
+```
+
+Oracle Database 19c/23ai dialect supporting `"IDENT"` quoting, `:1..:n` binds, IDENTITY, FETCH FIRST, LISTAGG, and MERGE INTO.
+
+### `OracleDialect.init`
+
+```up
+func OracleDialect.init() -> OracleDialect
+```
+
+Create an OracleDialect instance.
+
+### `OracleDialect.kind`
+
+```up
+func OracleDialect.kind() -> int
+```
+
+Return DialectKind.Oracle.
+
+### `OracleDialect.quoteIdent`
+
+```up
+func OracleDialect.quoteIdent(ident: str) -> str
+```
+
+Quote an identifier with Oracle double quotes.
+
+### `OracleDialect.placeholder`
+
+```up
+func OracleDialect.placeholder(index: int) -> str
+```
+
+Return Oracle bind placeholder `:1`, `:2`, ...
+
+### `OracleDialect.columnTypeSql`
+
+```up
+func OracleDialect.columnTypeSql(col: ColumnMeta) -> str
+```
+
+Map SqlType to native Oracle DDL types (`NUMBER`, `VARCHAR2`, `CLOB`, `RAW`, `TIMESTAMP WITH TIME ZONE`).
+
+### `OracleDialect.columnDefSql`
+
+```up
+func OracleDialect.columnDefSql(col: ColumnMeta) -> str
+```
+
+Emit Oracle column definition including `GENERATED BY DEFAULT ON NULL AS IDENTITY`.
+
+### `OracleDialect.supportsReturning`
+
+```up
+func OracleDialect.supportsReturning() -> bool
+```
+
+Oracle RETURNING requires host INTO bind variables handled by the driver.
+
+### `OracleDialect.supportsOnConflict`
+
+```up
+func OracleDialect.supportsOnConflict() -> bool
+```
+
+Oracle uses MERGE INTO rather than ON CONFLICT.
+
+### `OracleDialect.supportsMergeUpsert`
+
+```up
+func OracleDialect.supportsMergeUpsert() -> bool
+```
+
+Enable Oracle MERGE INTO ... FROM DUAL upsert compilation.
+
+### `OracleDialect.usesOraclePagination`
+
+```up
+func OracleDialect.usesOraclePagination() -> bool
+```
+
+Enable Oracle 12c+ FETCH FIRST / OFFSET ... ROWS FETCH NEXT pagination.
+
+### `OracleDialect.stringAggSql`
+
+```up
+func OracleDialect.stringAggSql(exprSql: str, sepSql: str) -> str
+```
+
+Oracle uses `LISTAGG(expr, sep) WITHIN GROUP (ORDER BY expr)`.
+
+### `OracleDialect.compileBeginTx`
+
+```up
+func OracleDialect.compileBeginTx(isolation: int) -> List<str>
+```
+
+Oracle transaction isolation syntax (`SET TRANSACTION ISOLATION LEVEL ...`).
+
+<a id="dialects-extras"></a>
+## DuckDB, CockroachDB, LibSQL & Memory Dialects
+
+OLAP DuckDB, CockroachDB, LibSQL/Turso, and Pure-up Memory SQL dialects plus unified dialectFor factory.
+
+### `DuckDbDialect`
+
+```up
+class DuckDbDialect
+```
+
+DuckDB OLAP dialect supporting `?` placeholders, DISTINCT ON, ILIKE, RETURNING, and ON CONFLICT.
+
+### `DuckDbDialect.init`
+
+```up
+func DuckDbDialect.init() -> DuckDbDialect
+```
+
+Create a DuckDbDialect instance.
+
+### `DuckDbDialect.kind`
+
+```up
+func DuckDbDialect.kind() -> int
+```
+
+Return DialectKind.DuckDb.
+
+### `DuckDbDialect.quoteIdent`
+
+```up
+func DuckDbDialect.quoteIdent(ident: str) -> str
+```
+
+Quote an identifier with double quotes.
+
+### `DuckDbDialect.placeholder`
+
+```up
+func DuckDbDialect.placeholder(index: int) -> str
+```
+
+Return DuckDB positional placeholder `?`.
+
+### `DuckDbDialect.columnTypeSql`
+
+```up
+func DuckDbDialect.columnTypeSql(col: ColumnMeta) -> str
+```
+
+Map SqlType to native DuckDB analytical types.
+
+### `DuckDbDialect.supportsDistinctOn`
+
+```up
+func DuckDbDialect.supportsDistinctOn() -> bool
+```
+
+DuckDB supports DISTINCT ON.
+
+### `DuckDbDialect.supportsILike`
+
+```up
+func DuckDbDialect.supportsILike() -> bool
+```
+
+DuckDB supports native ILIKE.
+
+### `DuckDbDialect.supportsReturning`
+
+```up
+func DuckDbDialect.supportsReturning() -> bool
+```
+
+DuckDB supports RETURNING.
+
+### `DuckDbDialect.lockClause`
+
+```up
+func DuckDbDialect.lockClause(lockMode: int) -> str
+```
+
+DuckDB omits SELECT FOR UPDATE row locks.
+
+### `CockroachDialect`
+
+```up
+class CockroachDialect
+```
+
+CockroachDB dialect extending PostgreSQL wire/SQL with `SERIALIZABLE` default and `unique_rowid()`.
+
+### `CockroachDialect.init`
+
+```up
+func CockroachDialect.init() -> CockroachDialect
+```
+
+Create a CockroachDialect instance.
+
+### `CockroachDialect.kind`
+
+```up
+func CockroachDialect.kind() -> int
+```
+
+Return DialectKind.CockroachDb.
+
+### `CockroachDialect.columnTypeSql`
+
+```up
+func CockroachDialect.columnTypeSql(col: ColumnMeta) -> str
+```
+
+Use `INT8` for distributed auto-increment primary keys and PostgreSQL types otherwise.
+
+### `CockroachDialect.compileBeginTx`
+
+```up
+func CockroachDialect.compileBeginTx(isolation: int) -> List<str>
+```
+
+CockroachDB always executes transactions at SERIALIZABLE isolation.
+
+### `LibSqlDialect`
+
+```up
+class LibSqlDialect
+```
+
+LibSQL / Turso dialect extending SQLite 3 compatibility for edge/HTTP SQLite deployments.
+
+### `LibSqlDialect.init`
+
+```up
+func LibSqlDialect.init() -> LibSqlDialect
+```
+
+Create a LibSqlDialect instance.
+
+### `LibSqlDialect.kind`
+
+```up
+func LibSqlDialect.kind() -> int
+```
+
+Return DialectKind.LibSql.
+
+### `MemoryDialect`
+
+```up
+class MemoryDialect
+```
+
+Pure-`up` In-Memory dialect (SQLite-compatible syntax with zero C or network dependencies).
+
+### `MemoryDialect.init`
+
+```up
+func MemoryDialect.init() -> MemoryDialect
+```
+
+Create a MemoryDialect instance.
+
+### `MemoryDialect.kind`
+
+```up
+func MemoryDialect.kind() -> int
+```
+
+Return DialectKind.Memory.
+
+### `dialectFor`
+
+```up
+func dialectFor(kind: int) -> SqlDialect
+```
+
+Resolve a concrete SqlDialect instance for any DialectKind enum variant.
+
+Parameters:
+- `kind`: DialectKind enum value.
+
+Returns: Concrete SqlDialect implementation.
+
+<a id="driver"></a>
+## Driver Contract & DSN Parser
+
+Abstract DbDriver interface, structured execution hooks, introspection hook, and URI DSN parser.
+
+### `DsnConfig`
+
+```up
+class DsnConfig
+```
+
+Parsed database connection URI / DSN components.
+
+Fields:
+- `scheme: str`
+- `user: str`
+- `password: str`
+- `host: str`
+- `port: int`
+- `database: str`
+- `options: Map<str, str>`
+
+### `DsnConfig.init`
+
+```up
+func DsnConfig.init(scheme: str, user: str, password: str, host: str, port: int, database: str) -> DsnConfig
+```
+
+Create a DsnConfig with explicit fields.
+
+Parameters:
+- `scheme`: URI scheme ("postgres", "mysql", "mssql", "oracle", "sqlite", "duckdb", "libsql").
+- `user`: Username.
+- `password`: Password.
+- `host`: Hostname or IP address.
+- `port`: TCP port number (0 for default).
+- `database`: Database name or file path.
+
+### `DsnConfig.option`
+
+```up
+func DsnConfig.option(key: str, defaultVal: str = "") -> str
+```
+
+Look up a DSN query option with a fallback default.
+
+Parameters:
+- `key`: Option key (for example "sslmode" or "timeout").
+- `defaultVal`: Fallback string.
+
+Returns: Option value or defaultVal.
+
+### `parseDsn`
+
+```up
+func parseDsn(dsn: str, defaultPort: int = 0) -> DsnConfig
+```
+
+Parse a database connection URI (`scheme://[user[:pass]@]host[:port][/database][?k=v&...]`).
+
+Parameters:
+- `dsn`: Connection URI string.
+- `defaultPort`: Default TCP port when omitted from URI.
+
+Returns: Populated DsnConfig.
+
+### `DbDriver`
+
+```up
+class DbDriver
+```
+
+Abstract base contract implemented by every `up.orm` database driver.
+
+Fields:
+- `table: str,`
+- `cols: List<str>,`
+- `values: List<SqlValue>,`
+- `conflictCols: List<str>,`
+- `updateCols: List<str>,`
+- `table: str,`
+- `cols: List<str>,`
+- `values: List<SqlValue>,`
+- `wheres: List<Expr>,`
+
+### `DbDriver.dialectKind`
+
+```up
+func DbDriver.dialectKind() -> int
+```
+
+Return the DialectKind associated with this driver.
+
+### `DbDriver.driverName`
+
+```up
+func DbDriver.driverName() -> str
+```
+
+Return a short human-readable driver name (for example "sqlite3", "postgres-wire", "memory").
+
+### `DbDriver.isOpen`
+
+```up
+func DbDriver.isOpen() -> bool
+```
+
+Return true while the underlying connection or handle is open and usable.
+
+### `DbDriver.ping`
+
+```up
+func DbDriver.ping() -> bool
+```
+
+Perform a lightweight health check against the database connection.
+
+### `DbDriver.query`
+
+```up
+func DbDriver.query(sql: str, params: List<SqlValue>) -> ResultSet
+```
+
+Execute a parameterized SQL query returning rows.
+
+### `DbDriver.execute`
+
+```up
+func DbDriver.execute(sql: str, params: List<SqlValue>) -> ExecResult
+```
+
+Execute a parameterized DML/DDL SQL statement returning affected row metadata.
+
+### `DbDriver.close`
+
+```up
+func DbDriver.close() -> nil
+```
+
+Close the underlying connection and release native/OS resources deterministically.
+
+### `DbDriver.dialect`
+
+```up
+func DbDriver.dialect() -> SqlDialect
+```
+
+Return the SqlDialect instance paired with this driver.
+
+### `DbDriver.begin`
+
+```up
+func DbDriver.begin(isolation: int = IsolationLevel.ReadCommitted) -> nil
+```
+
+Begin a database transaction at the requested IsolationLevel.
+
+### `DbDriver.commit`
+
+```up
+func DbDriver.commit() -> nil
+```
+
+Commit the active database transaction.
+
+### `DbDriver.rollback`
+
+```up
+func DbDriver.rollback() -> nil
+```
+
+Roll back the active database transaction.
+
+### `DbDriver.savepoint`
+
+```up
+func DbDriver.savepoint(name: str) -> nil
+```
+
+Create a nested transaction savepoint.
+
+### `DbDriver.releaseSavepoint`
+
+```up
+func DbDriver.releaseSavepoint(name: str) -> nil
+```
+
+Release a nested transaction savepoint.
+
+### `DbDriver.rollbackToSavepoint`
+
+```up
+func DbDriver.rollbackToSavepoint(name: str) -> nil
+```
+
+Roll back to a nested transaction savepoint.
+
+### `DbDriver.supportsStructuredExec`
+
+```up
+func DbDriver.supportsStructuredExec() -> bool
+```
+
+Return true if this driver natively evaluates QuerySpec IR directly (used by MemoryDriver).
+
+### `DbDriver.introspectTables`
+
+```up
+func DbDriver.introspectTables() -> List<TableMeta>
+```
+
+Return introspected TableMeta definitions for drivers that hold in-memory schema metadata.
+
+### `DbDriver.execCreateTable`
+
+```up
+func DbDriver.execCreateTable(meta: TableMeta, ifNotExists: bool = true) -> nil
+```
+
+Structured CREATE TABLE hook (defaults to compiling DDL via SqlDialect).
+
+### `DbDriver.execDropTable`
+
+```up
+func DbDriver.execDropTable(table: str, ifExists: bool = true) -> nil
+```
+
+Structured DROP TABLE hook (defaults to compiling DDL via SqlDialect).
+
+### `DbDriver.execQuerySpec`
+
+```up
+func DbDriver.execQuerySpec(spec: QuerySpec) -> ResultSet
+```
+
+Structured QuerySpec SELECT execution hook (defaults to compiling SQL via SqlDialect).
+
+### `DbDriver.execInsertRows`
+
+```up
+func DbDriver.execInsertRows(table: str, cols: List<str>, rows: List<List<SqlValue>>, returningCols: List<str> = List<str>()) -> ExecResult
+```
+
+Structured INSERT execution hook (defaults to compiling SQL via SqlDialect).
+
+### `DbDriver.execUpsertRow`
+
+```up
+func DbDriver.execUpsertRow(table: str, cols: List<str>, values: List<SqlValue>, conflictCols: List<str>, updateCols: List<str>, returningCols: List<str> = List<str>()) -> ExecResult
+```
+
+Structured UPSERT execution hook (defaults to compiling SQL via SqlDialect).
+
+### `DbDriver.execUpdateRows`
+
+```up
+func DbDriver.execUpdateRows(table: str, cols: List<str>, values: List<SqlValue>, wheres: List<Expr>, returningCols: List<str> = List<str>()) -> ExecResult
+```
+
+Structured UPDATE execution hook (defaults to compiling SQL via SqlDialect).
+
+### `DbDriver.execDeleteRows`
+
+```up
+func DbDriver.execDeleteRows(table: str, wheres: List<Expr>, returningCols: List<str> = List<str>()) -> ExecResult
+```
+
+Structured DELETE execution hook (defaults to compiling SQL via SqlDialect).
+
+### `driverMissingErr`
+
+```up
+func driverMissingErr(driverLabel: str, libNames: str) -> Error
+```
+
+Helper creating a uniform DriverMissingError when an optional native C library is absent.
+
+Parameters:
+- `driverLabel`: Driver display name.
+- `libNames`: Pipe-separated candidate shared library names.
+
+Returns: Throwable OrmError(DriverMissing).
+
+<a id="drivers-memory"></a>
+## Pure-up In-Memory Driver
+
+Zero-dependency in-memory relational engine with full JOIN, GROUP BY, HAVING, Window, CTE, Subquery, and Transaction/Savepoint support.
+
+### `MemTable`
+
+```up
+class MemTable
+```
+
+Internal in-memory table storage with schema metadata, auto-increment sequence, and row maps.
+
+Fields:
+- `name: str`
+- `meta: TableMeta?`
+- `columns: List<str>`
+- `nextAutoId: int`
+- `rows: List<Map<str, SqlValue>>`
+
+### `MemTable.init`
+
+```up
+func MemTable.init(name: str, meta: TableMeta?) -> MemTable
+```
+
+Create an empty in-memory table.
+
+Parameters:
+- `name`: Table name.
+- `meta`: Optional TableMeta schema.
+
+### `MemTable.clone`
+
+```up
+func MemTable.clone() -> MemTable
+```
+
+Deep-clone this MemTable for transactional snapshot rollback and savepoints.
+
+Returns: Independent MemTable snapshot.
+
+### `MemSnapshot`
+
+```up
+class MemSnapshot
+```
+
+Snapshot of all tables inside MemoryDriver used for transaction rollback and savepoints.
+
+Fields:
+- `name: str`
+- `tables: Map<str, MemTable>`
+
+### `MemSnapshot.init`
+
+```up
+func MemSnapshot.init(name: str, source: Map<str, MemTable>) -> MemSnapshot
+```
+
+Capture a deep copy of all tables under a snapshot label.
+
+Parameters:
+- `name`: Snapshot label (for example "__tx__" or savepoint name).
+- `source`: Current table map.
+
+### `memCloneRowMap`
+
+```up
+func memCloneRowMap(src: Map<str, SqlValue>) -> Map<str,
+```
+
+Copy a row map into a fresh Map<str, SqlValue>.
+
+### `memMergeRow`
+
+```up
+func memMergeRow(left: Map<str, SqlValue>, right: Map<str, SqlValue>, rightPrefix: str) -> Map<str,
+```
+
+Merge two row maps with optional table/alias qualification for JOIN execution.
+
+### `memQualifyRow`
+
+```up
+func memQualifyRow(row: Map<str, SqlValue>, tableName: str, alias: str) -> Map<str,
+```
+
+Prefix all columns of a row map with its table name or alias while keeping bare names.
+
+### `memExprHasAgg`
+
+```up
+func memExprHasAgg(expr: Expr) -> bool
+```
+
+Determine whether an Expr contains an aggregate function call.
+
+### `memOutputColName`
+
+```up
+func memOutputColName(expr: Expr, idx: int) -> str
+```
+
+Compute the output column label for a projected Expr.
+
+### `memSortRows`
+
+```up
+func memSortRows(rows: List<Map<str, SqlValue>>, orderBy: List<OrderSpec>, evalFn: (Expr, Map<str, SqlValue>) -> SqlValue) -> nil
+```
+
+Stable insertion sort over row maps using an OrderSpec list (composite multi-key sort).
+
+### `MemoryDriver`
+
+```up
+class MemoryDriver
+```
+
+Pure-`up` zero-dependency In-Memory relational driver supporting full QuerySpec IR and transactional savepoints.
+
+Fields:
+- `tables: Map<str, MemTable>`
+- `opened: bool`
+- `inTx: bool`
+- `snapshots: List<MemSnapshot>`
+- `table: str,`
+- `cols: List<str>,`
+- `values: List<SqlValue>,`
+- `conflictCols: List<str>,`
+- `updateCols: List<str>,`
+- `table: str,`
+- `cols: List<str>,`
+- `values: List<SqlValue>,`
+- `wheres: List<Expr>,`
+
+### `MemoryDriver.init`
+
+```up
+func MemoryDriver.init() -> MemoryDriver
+```
+
+Create a fresh empty MemoryDriver instance.
+
+### `MemoryDriver.dialectKind`
+
+```up
+func MemoryDriver.dialectKind() -> int
+```
+
+Return DialectKind.Memory.
+
+### `MemoryDriver.driverName`
+
+```up
+func MemoryDriver.driverName() -> str
+```
+
+Return "memory".
+
+### `MemoryDriver.isOpen`
+
+```up
+func MemoryDriver.isOpen() -> bool
+```
+
+Return true while open.
+
+### `MemoryDriver.ping`
+
+```up
+func MemoryDriver.ping() -> bool
+```
+
+Return true when open.
+
+### `MemoryDriver.close`
+
+```up
+func MemoryDriver.close() -> nil
+```
+
+Close the in-memory driver and release all table storage.
+
+### `MemoryDriver.supportsStructuredExec`
+
+```up
+func MemoryDriver.supportsStructuredExec() -> bool
+```
+
+MemoryDriver natively evaluates structured QuerySpec IR.
+
+### `MemoryDriver.introspectTables`
+
+```up
+func MemoryDriver.introspectTables() -> List<TableMeta>
+```
+
+Return all user-table TableMeta definitions stored inside this MemoryDriver.
+
+### `MemoryDriver.begin`
+
+```up
+func MemoryDriver.begin(isolation: int = IsolationLevel.ReadCommitted) -> nil
+```
+
+Begin a snapshot-backed transaction.
+
+### `MemoryDriver.commit`
+
+```up
+func MemoryDriver.commit() -> nil
+```
+
+Commit the active transaction and discard snapshots.
+
+### `MemoryDriver.rollback`
+
+```up
+func MemoryDriver.rollback() -> nil
+```
+
+Roll back all mutations performed since begin().
+
+### `MemoryDriver.savepoint`
+
+```up
+func MemoryDriver.savepoint(name: str) -> nil
+```
+
+Push a named savepoint snapshot inside the current transaction.
+
+### `MemoryDriver.releaseSavepoint`
+
+```up
+func MemoryDriver.releaseSavepoint(name: str) -> nil
+```
+
+Release a named savepoint snapshot.
+
+### `MemoryDriver.rollbackToSavepoint`
+
+```up
+func MemoryDriver.rollbackToSavepoint(name: str) -> nil
+```
+
+Restore table state back to the named savepoint without closing the outer transaction.
+
+### `MemoryDriver.ensureOpen`
+
+```up
+func MemoryDriver.ensureOpen() -> nil
+```
+
+Ensure the driver handle has not been closed.
+
+### `MemoryDriver.execCreateTable`
+
+```up
+func MemoryDriver.execCreateTable(meta: TableMeta, ifNotExists: bool = true) -> nil
+```
+
+Create an in-memory table from TableMeta.
+
+### `MemoryDriver.execDropTable`
+
+```up
+func MemoryDriver.execDropTable(table: str, ifExists: bool = true) -> nil
+```
+
+Drop an in-memory table.
+
+### `MemoryDriver.getTable`
+
+```up
+func MemoryDriver.getTable(name: str) -> MemTable
+```
+
+Retrieve an existing MemTable or throw QueryError.
+
+### `MemoryDriver.checkConstraints`
+
+```up
+func MemoryDriver.checkConstraints(tbl: MemTable, row: Map<str, SqlValue>, ignoreRowIdx: int = -1) -> nil
+```
+
+Enforce NOT NULL, PRIMARY KEY, UNIQUE, and FOREIGN KEY constraints on a row before storing.
+
+### `MemoryDriver.buildReturning`
+
+```up
+func MemoryDriver.buildReturning(tbl: MemTable, rows: List<Map<str, SqlValue>>, returningCols: List<str>) -> ResultSet
+```
+
+Build a ResultSet from row maps for RETURNING clauses.
+
+### `MemoryDriver.execInsertRows`
+
+```up
+func MemoryDriver.execInsertRows(table: str, cols: List<str>, rows: List<List<SqlValue>>, returningCols: List<str> = List<str>()) -> ExecResult
+```
+
+Insert one or more rows into an in-memory table with auto-increment and constraint checks.
+
+### `MemoryDriver.execUpsertRow`
+
+```up
+func MemoryDriver.execUpsertRow(table: str, cols: List<str>, values: List<SqlValue>, conflictCols: List<str>, updateCols: List<str>, returningCols: List<str> = List<str>()) -> ExecResult
+```
+
+Execute an UPSERT (insert or update on conflict columns) against an in-memory table.
+
+### `MemoryDriver.execUpdateRows`
+
+```up
+func MemoryDriver.execUpdateRows(table: str, cols: List<str>, values: List<SqlValue>, wheres: List<Expr>, returningCols: List<str> = List<str>()) -> ExecResult
+```
+
+Update matching rows in an in-memory table.
+
+### `MemoryDriver.execDeleteRows`
+
+```up
+func MemoryDriver.execDeleteRows(table: str, wheres: List<Expr>, returningCols: List<str> = List<str>()) -> ExecResult
+```
+
+Delete matching rows from an in-memory table.
+
+### `MemoryDriver.evalWithSubs`
+
+```up
+func MemoryDriver.evalWithSubs(expr: Expr, row: Map<str, SqlValue>, subqueries: List<QuerySpec>, cteTables: Map<str, MemTable>) -> SqlValue
+```
+
+Evaluate an Expr with full subquery support (`IN (SELECT)`, `EXISTS (SELECT)`, scalar subquery).
+
+### `MemoryDriver.execQuerySpec`
+
+```up
+func MemoryDriver.execQuerySpec(spec: QuerySpec) -> ResultSet
+```
+
+Execute a QuerySpec IR natively in-memory (supports CTEs, JOINs, WHERE, GROUP BY, HAVING, Window Functions, DISTINCT, ORDER BY, LIMIT/OFFSET).
+
+### `MemoryDriver.execQueryWithCtes`
+
+```up
+func MemoryDriver.execQueryWithCtes(spec: QuerySpec, outerCtes: Map<str, MemTable>) -> ResultSet
+```
+
+Internal QuerySpec evaluator with CTE scope map.
+
+### `MemoryDriver.evalWindowIntoRows`
+
+```up
+func MemoryDriver.evalWindowIntoRows(win: Expr, outCol: str, rows: List<Map<str, SqlValue>>) -> nil
+```
+
+Evaluate a Window function expression across rows and attach its result under `outCol`.
+
+### `MemoryDriver.query`
+
+```up
+func MemoryDriver.query(sql: str, params: List<SqlValue>) -> ResultSet
+```
+
+Execute simple raw SQL statements (`SELECT 1`, `BEGIN`, `COMMIT`, `ROLLBACK`) on MemoryDriver.
+
+### `MemoryDriver.execute`
+
+```up
+func MemoryDriver.execute(sql: str, params: List<SqlValue>) -> ExecResult
+```
+
+Execute simple raw SQL control statements on MemoryDriver.
+
+<a id="drivers-sqlite"></a>
+## Native SQLite 3 C-ABI Driver
+
+Lazy @c.extern dynamic-loading SQLite 3 driver across Linux, macOS, and Windows (winsqlite3.dll/sqlite3.dll) with WAL and prepared bindings.
+
+### `SQLITE_LIBS`
+
+```up
+const SQLITE_LIBS: str = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll"
+```
+
+Pipe-separated native library candidates for SQLite 3 across Linux, macOS, and Windows (preferring Windows System32 `winsqlite3.dll`).
+
+### `SQLITE_OK`
+
+```up
+const SQLITE_OK: int = 0
+```
+
+SQLite result code constants.
+
+### `SQLITE_ROW`
+
+```up
+const SQLITE_ROW: int = 100
+```
+
+SQLite step code indicating another row is ready.
+
+### `SQLITE_DONE`
+
+```up
+const SQLITE_DONE: int = 101
+```
+
+SQLite step code indicating statement execution has completed.
+
+### `SQLITE_OPEN_READWRITE`
+
+```up
+const SQLITE_OPEN_READWRITE: int = 2
+```
+
+SQLite open flag: read-write mode.
+
+### `SQLITE_OPEN_CREATE`
+
+```up
+const SQLITE_OPEN_CREATE: int = 4
+```
+
+SQLite open flag: create file if missing.
+
+### `SQLITE_OPEN_URI`
+
+```up
+const SQLITE_OPEN_URI: int = 64
+```
+
+SQLite open flag: URI filename interpretation.
+
+### `SQLITE_OPEN_FULLMUTEX`
+
+```up
+const SQLITE_OPEN_FULLMUTEX: int = 65536
+```
+
+SQLite open flag: full mutex / serialized threading mode.
+
+### `SQLITE_INTEGER`
+
+```up
+const SQLITE_INTEGER: int = 1
+```
+
+SQLite column type codes.
+
+### `SQLITE_FLOAT`
+
+```up
+const SQLITE_FLOAT: int = 2
+```
+
+SQLite floating-point column type code.
+
+### `SQLITE_TEXT`
+
+```up
+const SQLITE_TEXT: int = 3
+```
+
+SQLite UTF-8 text column type code.
+
+### `SQLITE_BLOB`
+
+```up
+const SQLITE_BLOB: int = 4
+```
+
+SQLite binary BLOB column type code.
+
+### `SQLITE_NULL`
+
+```up
+const SQLITE_NULL: int = 5
+```
+
+SQLite NULL column type code.
+
+### `sqliteInitialize`
+
+```up
+func sqliteInitialize() -> int32
+```
+
+C-ABI binding to `sqlite3_initialize`.
+
+### `sqliteOpenV2`
+
+```up
+func sqliteOpenV2(filename: str, ppDb: Ptr, flags: int32, zVfs: Ptr) -> int32
+```
+
+C-ABI binding to `sqlite3_open_v2`.
+
+### `sqliteCloseV2`
+
+```up
+func sqliteCloseV2(db: Ptr) -> int32
+```
+
+C-ABI binding to `sqlite3_close_v2`.
+
+### `sqliteBusyTimeout`
+
+```up
+func sqliteBusyTimeout(db: Ptr, ms: int32) -> int32
+```
+
+C-ABI binding to `sqlite3_busy_timeout`.
+
+### `sqlitePrepareV2`
+
+```up
+func sqlitePrepareV2(db: Ptr, sql: str, nByte: int32, ppStmt: Ptr, pzTail: Ptr) -> int32
+```
+
+C-ABI binding to `sqlite3_prepare_v2`.
+
+### `sqliteStep`
+
+```up
+func sqliteStep(stmt: Ptr) -> int32
+```
+
+C-ABI binding to `sqlite3_step`.
+
+### `sqliteFinalize`
+
+```up
+func sqliteFinalize(stmt: Ptr) -> int32
+```
+
+C-ABI binding to `sqlite3_finalize`.
+
+### `sqliteBindNull`
+
+```up
+func sqliteBindNull(stmt: Ptr, idx: int32) -> int32
+```
+
+C-ABI binding to `sqlite3_bind_null`.
+
+### `sqliteBindInt64`
+
+```up
+func sqliteBindInt64(stmt: Ptr, idx: int32, val: int) -> int32
+```
+
+C-ABI binding to `sqlite3_bind_int64`.
+
+### `sqliteBindDouble`
+
+```up
+func sqliteBindDouble(stmt: Ptr, idx: int32, val: float64) -> int32
+```
+
+C-ABI binding to `sqlite3_bind_double`.
+
+### `sqliteBindText`
+
+```up
+func sqliteBindText(stmt: Ptr, idx: int32, val: str, nBytes: int32, destructor: Ptr) -> int32
+```
+
+C-ABI binding to `sqlite3_bind_text`.
+
+### `sqliteBindBlob`
+
+```up
+func sqliteBindBlob(stmt: Ptr, idx: int32, val: Ptr, nBytes: int32, destructor: Ptr) -> int32
+```
+
+C-ABI binding to `sqlite3_bind_blob`.
+
+### `sqliteColumnCount`
+
+```up
+func sqliteColumnCount(stmt: Ptr) -> int32
+```
+
+C-ABI binding to `sqlite3_column_count`.
+
+### `sqliteColumnName`
+
+```up
+func sqliteColumnName(stmt: Ptr, iCol: int32) -> Ptr
+```
+
+C-ABI binding to `sqlite3_column_name`.
+
+### `sqliteColumnType`
+
+```up
+func sqliteColumnType(stmt: Ptr, iCol: int32) -> int32
+```
+
+C-ABI binding to `sqlite3_column_type`.
+
+### `sqliteColumnInt64`
+
+```up
+func sqliteColumnInt64(stmt: Ptr, iCol: int32) -> int
+```
+
+C-ABI binding to `sqlite3_column_int64`.
+
+### `sqliteColumnDouble`
+
+```up
+func sqliteColumnDouble(stmt: Ptr, iCol: int32) -> float64
+```
+
+C-ABI binding to `sqlite3_column_double`.
+
+### `sqliteColumnText`
+
+```up
+func sqliteColumnText(stmt: Ptr, iCol: int32) -> Ptr
+```
+
+C-ABI binding to `sqlite3_column_text`.
+
+### `sqliteColumnBlob`
+
+```up
+func sqliteColumnBlob(stmt: Ptr, iCol: int32) -> Ptr
+```
+
+C-ABI binding to `sqlite3_column_blob`.
+
+### `sqliteColumnBytes`
+
+```up
+func sqliteColumnBytes(stmt: Ptr, iCol: int32) -> int32
+```
+
+C-ABI binding to `sqlite3_column_bytes`.
+
+### `sqliteChanges`
+
+```up
+func sqliteChanges(db: Ptr) -> int32
+```
+
+C-ABI binding to `sqlite3_changes`.
+
+### `sqliteLastInsertRowid`
+
+```up
+func sqliteLastInsertRowid(db: Ptr) -> int
+```
+
+C-ABI binding to `sqlite3_last_insert_rowid`.
+
+### `sqliteErrmsg`
+
+```up
+func sqliteErrmsg(db: Ptr) -> Ptr
+```
+
+C-ABI binding to `sqlite3_errmsg`.
+
+### `sqliteLibVersion`
+
+```up
+func sqliteLibVersion() -> Ptr
+```
+
+C-ABI binding to `sqlite3_libversion`.
+
+### `sqliteVersion`
+
+```up
+func sqliteVersion() -> str
+```
+
+Return the runtime SQLite 3 library version string (or empty string if unavailable).
+
+Returns: SQLite version string (for example "3.45.1") or "".
+
+### `sqliteIsAvailable`
+
+```up
+func sqliteIsAvailable() -> bool
+```
+
+Check whether a native SQLite 3 shared library with required C-ABI symbols is available on the current host.
+
+Returns: True when libsqlite3 / winsqlite3 can be loaded dynamically and exposes `sqlite3_open_v2` / `sqlite3_prepare_v2`.
+
+### `SqliteDriver`
+
+```up
+class SqliteDriver
+```
+
+Native SQLite 3 driver using lazy dynamic loading with WAL, busy_timeout, foreign_keys, and full prepared-statement binding.
+
+Fields:
+- `path: str`
+- `handle: Ptr`
+- `opened: bool`
+- `busyTimeoutMs: int`
+- `enableWal: bool`
+- `enableForeignKeys: bool`
+
+### `SqliteDriver.init`
+
+```up
+func SqliteDriver.init(path: str = ":memory:", busyTimeoutMs: int = 5000, enableWal: bool = true, enableForeignKeys: bool = true) -> SqliteDriver
+```
+
+Open a SQLite 3 database connection (use ":memory:" for an in-memory SQLite database).
+
+Parameters:
+- `path`: File path or ":memory:".
+- `busyTimeoutMs`: Busy lock timeout in milliseconds (default 5000).
+- `enableWal`: Enable WAL journal mode on file-backed databases (default true).
+- `enableForeignKeys`: Enforce PRAGMA foreign_keys = ON (default true).
+
+### `SqliteDriver.dialectKind`
+
+```up
+func SqliteDriver.dialectKind() -> int
+```
+
+Return DialectKind.Sqlite.
+
+### `SqliteDriver.driverName`
+
+```up
+func SqliteDriver.driverName() -> str
+```
+
+Return "sqlite3".
+
+### `SqliteDriver.isOpen`
+
+```up
+func SqliteDriver.isOpen() -> bool
+```
+
+Return true while the SQLite handle is open.
+
+### `SqliteDriver.ping`
+
+```up
+func SqliteDriver.ping() -> bool
+```
+
+Verify the SQLite connection with `SELECT 1`.
+
+### `SqliteDriver.close`
+
+```up
+func SqliteDriver.close() -> nil
+```
+
+Close the SQLite 3 database handle cleanly.
+
+### `SqliteDriver.lastErrMsg`
+
+```up
+func SqliteDriver.lastErrMsg() -> str
+```
+
+Read the latest SQLite error message from this connection handle.
+
+### `SqliteDriver.bindParams`
+
+```up
+func SqliteDriver.bindParams(stmt: Ptr, params: List<SqlValue>) -> nil
+```
+
+Bind all SqlValue parameters onto a prepared sqlite3_stmt pointer (1-based).
+
+### `SqliteDriver.prepareStmt`
+
+```up
+func SqliteDriver.prepareStmt(sql: str) -> Ptr
+```
+
+Prepare a SQLite statement and return its native `sqlite3_stmt*` pointer.
+
+### `SqliteDriver.query`
+
+```up
+func SqliteDriver.query(sql: str, params: List<SqlValue>) -> ResultSet
+```
+
+Execute a parameterized query returning a populated ResultSet.
+
+### `SqliteDriver.execute`
+
+```up
+func SqliteDriver.execute(sql: str, params: List<SqlValue>) -> ExecResult
+```
+
+Execute a parameterized DML or DDL statement returning affected rows and lastInsertId.
+
+<a id="drivers-postgres"></a>
+## PostgreSQL Wire Protocol v3 Driver
+
+Pure-up TCP Wire Protocol v3 driver with Startup, SCRAM-SHA-256/MD5/Cleartext auth, Simple & Extended Query, COPY, and LISTEN/NOTIFY.
+
+### `PG_PROTO_V3`
+
+```up
+const PG_PROTO_V3: int = 196608
+```
+
+PostgreSQL protocol v3.0 magic number (3 << 16).
+
+### `PG_SSL_CODE`
+
+```up
+const PG_SSL_CODE: int = 80877103
+```
+
+PostgreSQL SSLRequest magic code (80877103).
+
+### `PgNotification`
+
+```up
+class PgNotification
+```
+
+PostgreSQL asynchronous LISTEN/NOTIFY message payload.
+
+Fields:
+- `backendPid: int`
+- `channel: str`
+- `payload: str`
+
+### `PgNotification.init`
+
+```up
+func PgNotification.init(backendPid: int, channel: str, payload: str) -> PgNotification
+```
+
+Create a PgNotification record.
+
+Parameters:
+- `backendPid`: PostgreSQL server process ID.
+- `channel`: Notification channel name.
+- `payload`: Notification text payload.
+
+### `PgFrame`
+
+```up
+class PgFrame
+```
+
+Decoded PostgreSQL backend wire protocol frame (`1-byte type` + `4-byte BE length` + payload).
+
+Fields:
+- `msgType: int`
+- `payload: Bytes`
+
+### `PgFrame.init`
+
+```up
+func PgFrame.init(msgType: int, payload: Bytes) -> PgFrame
+```
+
+Create a PgFrame.
+
+Parameters:
+- `msgType`: Single ASCII message-type byte (for example 82='R', 84='T', 68='D', 67='C', 90='Z', 69='E').
+- `payload`: Frame body bytes excluding type and 4-byte length header.
+
+### `pgPushBe16`
+
+```up
+func pgPushBe16(buf: List<int>, v: int) -> nil
+```
+
+Append a big-endian 16-bit integer into a byte list.
+
+### `pgPushBe32`
+
+```up
+func pgPushBe32(buf: List<int>, v: int) -> nil
+```
+
+Append a big-endian 32-bit integer into a byte list.
+
+### `pgPushStr`
+
+```up
+func pgPushStr(buf: List<int>, s: str) -> nil
+```
+
+Append raw UTF-8 string bytes into a byte list.
+
+### `pgPushCStr`
+
+```up
+func pgPushCStr(buf: List<int>, s: str) -> nil
+```
+
+Append a NUL-terminated C string into a byte list.
+
+### `pgListToBytes`
+
+```up
+func pgListToBytes(buf: List<int>) -> Bytes
+```
+
+Materialize a List<int> byte array into a compact Bytes buffer.
+
+### `pgReadBe32`
+
+```up
+func pgReadBe32(b: Bytes, off: int) -> int
+```
+
+Read a big-endian signed 32-bit integer from a Bytes buffer at offset `off`.
+
+### `pgReadBe16`
+
+```up
+func pgReadBe16(b: Bytes, off: int) -> int
+```
+
+Read a big-endian unsigned 16-bit integer from a Bytes buffer at offset `off`.
+
+### `pgReadCStr`
+
+```up
+func pgReadCStr(b: Bytes, off: int) -> List<str>
+```
+
+Read a NUL-terminated string from a Bytes buffer starting at `off` and return `[text, nextOffset]`.
+
+### `pgEncodeStartup`
+
+```up
+func pgEncodeStartup(user: str, database: str, appName: str = "up.orm") -> Bytes
+```
+
+Encode a PostgreSQL v3 StartupMessage frame.
+
+Parameters:
+- `user`: Database user name.
+- `database`: Target database name.
+- `appName`: Optional application_name parameter.
+
+Returns: Encoded StartupMessage Bytes.
+
+### `pgEncodeSslRequest`
+
+```up
+func pgEncodeSslRequest() -> Bytes
+```
+
+Encode a PostgreSQL SSLRequest probe packet.
+
+Returns: 8-byte SSLRequest packet.
+
+### `pgWrapMsg`
+
+```up
+func pgWrapMsg(msgType: int, body: List<int>) -> Bytes
+```
+
+Wrap a typed PostgreSQL frontend message (`1-byte type` + `4-byte BE length` + `body`).
+
+### `pgEncodePassword`
+
+```up
+func pgEncodePassword(secret: str) -> Bytes
+```
+
+Encode a PasswordMessage (`'p'`) for cleartext or MD5 authentication.
+
+Parameters:
+- `secret`: Cleartext password or `"md5" + hex` hash.
+
+Returns: Encoded wire packet.
+
+### `pgEncodeSaslInitial`
+
+```up
+func pgEncodeSaslInitial(mechanism: str, clientFirst: str) -> Bytes
+```
+
+Encode a SASLInitialResponse (`'p'`) for SCRAM-SHA-256 authentication.
+
+Parameters:
+- `mechanism`: SASL mechanism name (for example "SCRAM-SHA-256").
+- `clientFirst`: Initial client-first-message text.
+
+Returns: Encoded wire packet.
+
+### `pgEncodeSaslResponse`
+
+```up
+func pgEncodeSaslResponse(clientFinal: str) -> Bytes
+```
+
+Encode a SASLResponse (`'p'`) carrying client-final-message for SCRAM-SHA-256.
+
+Parameters:
+- `clientFinal`: SCRAM client-final-message text.
+
+Returns: Encoded wire packet.
+
+### `pgEncodeSimpleQuery`
+
+```up
+func pgEncodeSimpleQuery(sql: str) -> Bytes
+```
+
+Encode a Simple Query (`'Q'`) packet.
+
+Parameters:
+- `sql`: SQL statement text.
+
+Returns: Encoded wire packet.
+
+### `pgEncodeExtendedQuery`
+
+```up
+func pgEncodeExtendedQuery(stmtName: str, sql: str, params: List<SqlValue>) -> Bytes
+```
+
+Encode a PostgreSQL Extended Query sequence (Parse + Bind + Describe + Execute + Sync).
+
+Parameters:
+- `stmtName`: Prepared statement name (empty string for unnamed statement).
+- `sql`: Parameterized SQL text (`$1`, `$2`, ...).
+- `params`: Ordered SqlValue parameters.
+
+Returns: Concatenated Extended Query wire bytes.
+
+### `pgEncodeCopyData`
+
+```up
+func pgEncodeCopyData(data: str) -> Bytes
+```
+
+Encode a COPY data chunk (`'d'`).
+
+Parameters:
+- `data`: Raw COPY payload text (for example TSV/CSV lines).
+
+Returns: Encoded CopyData packet.
+
+### `pgEncodeCopyDone`
+
+```up
+func pgEncodeCopyDone() -> Bytes
+```
+
+Encode a COPY completion packet (`'c'`).
+
+Returns: Encoded CopyDone packet.
+
+### `pgEncodeTerminate`
+
+```up
+func pgEncodeTerminate() -> Bytes
+```
+
+Encode a Terminate (`'X'`) packet.
+
+Returns: Encoded Terminate packet.
+
+### `pgXorBytes`
+
+```up
+func pgXorBytes(a: Bytes, b: Bytes) -> Bytes
+```
+
+XOR two equal-length byte buffers and return a new Bytes buffer.
+
+### `pgHexToBytes`
+
+```up
+func pgHexToBytes(h: str) -> Bytes
+```
+
+Decode a hex string into raw Bytes (100% NUL-byte safe).
+
+### `pgHmacSha256Raw`
+
+```up
+func pgHmacSha256Raw(key: Bytes, msg: Bytes) -> Bytes
+```
+
+Compute HMAC-SHA256 returning raw 32-byte Bytes via `crypto.hmacSha256`.
+
+### `pgScramPbkdf2Sha256`
+
+```up
+func pgScramPbkdf2Sha256(password: str, salt: Bytes, iterations: int) -> Bytes
+```
+
+Compute PBKDF2-HMAC-SHA256 (32-byte output) for PostgreSQL SCRAM-SHA-256 authentication.
+
+Parameters:
+- `password`: User password string.
+- `salt`: Raw salt bytes decoded from server-first-message.
+- `iterations`: Iteration count from server-first-message.
+
+Returns: 32-byte SaltedPassword Bytes.
+
+### `pgScramClientFinal`
+
+```up
+func pgScramClientFinal(clientFirstBare: str, serverFirst: str, password: str) -> str
+```
+
+Build SCRAM-SHA-256 client-final-message from server-first-message parameters.
+
+Parameters:
+- `clientFirstBare`: Client-first-message-bare (`n=...,r=...`).
+- `serverFirst`: Server-first-message (`r=...,s=...,i=...`).
+- `password`: User password.
+
+Returns: Client-final-message containing computed proof `p=...`.
+
+### `pgDecodeRowDesc`
+
+```up
+func pgDecodeRowDesc(payload: Bytes) -> List<List<str>>
+```
+
+Decode a PostgreSQL RowDescription (`'T'`) payload into column names and type OIDs.
+
+Parameters:
+- `payload`: RowDescription payload bytes.
+
+Returns: Pair `[colNames, colOidStrs]`.
+
+### `pgDecodeDataRow`
+
+```up
+func pgDecodeDataRow(payload: Bytes, colOids: List<str>) -> List<SqlValue>
+```
+
+Decode a PostgreSQL DataRow (`'D'`) payload into typed SqlValues using RowDescription OIDs.
+
+Parameters:
+- `payload`: DataRow payload bytes.
+- `colOids`: List of stringified PostgreSQL type OIDs.
+
+Returns: Ordered list of SqlValues for one row.
+
+### `pgDecodeErrorFields`
+
+```up
+func pgDecodeErrorFields(payload: Bytes) -> Map<str,
+```
+
+Decode a PostgreSQL ErrorResponse (`'E'`) or NoticeResponse (`'N'`) payload into field map.
+
+Parameters:
+- `payload`: ErrorResponse payload bytes.
+
+Returns: Map keyed by PostgreSQL field codes (`S`, `C`, `M`, `D`).
+
+### `pgDecodeNotification`
+
+```up
+func pgDecodeNotification(payload: Bytes) -> PgNotification
+```
+
+Decode a PostgreSQL NotificationResponse (`'A'`) payload into a PgNotification.
+
+Parameters:
+- `payload`: NotificationResponse payload bytes.
+
+Returns: Decoded PgNotification.
+
+### `pgParseCommandTag`
+
+```up
+func pgParseCommandTag(tag: str) -> int
+```
+
+Parse affected row count from a PostgreSQL CommandComplete tag (for example "INSERT 0 3" -> 3).
+
+Parameters:
+- `tag`: CommandComplete tag string.
+
+Returns: Parsed integer row count (0 if non-DML).
+
+### `PostgresDriver`
+
+```up
+class PostgresDriver
+```
+
+Pure-`up` PostgreSQL Wire Protocol v3 driver over native TCP sockets.
+
+Fields:
+- `dsn: DsnConfig`
+- `stream: TcpStream?`
+- `opened: bool`
+- `readBuf: List<int>`
+- `readPos: int`
+- `backendPid: int`
+- `backendSecret: int`
+- `txStatus: int`
+- `serverParams: Map<str, str>`
+- `notifications: List<PgNotification>`
+
+### `PostgresDriver.init`
+
+```up
+func PostgresDriver.init(dsnUri: str, timeoutMs: int = 5000) -> PostgresDriver
+```
+
+Open and authenticate a native PostgreSQL v3 wire connection from a DSN URI.
+
+Parameters:
+- `dsnUri`: PostgreSQL URI (`postgres://user:pass@host:5432/dbname`).
+- `timeoutMs`: Connection and socket read/write timeout in milliseconds.
+
+### `PostgresDriver.dialectKind`
+
+```up
+func PostgresDriver.dialectKind() -> int
+```
+
+Return DialectKind.Postgres.
+
+### `PostgresDriver.driverName`
+
+```up
+func PostgresDriver.driverName() -> str
+```
+
+Return "postgres-wire".
+
+### `PostgresDriver.isOpen`
+
+```up
+func PostgresDriver.isOpen() -> bool
+```
+
+Return true while the TCP wire connection is open.
+
+### `PostgresDriver.ping`
+
+```up
+func PostgresDriver.ping() -> bool
+```
+
+Send `SELECT 1` over the wire to verify liveness.
+
+### `PostgresDriver.close`
+
+```up
+func PostgresDriver.close() -> nil
+```
+
+Send a Terminate (`'X'`) frame and close the TCP socket cleanly.
+
+### `PostgresDriver.sendBytes`
+
+```up
+func PostgresDriver.sendBytes(data: Bytes) -> nil
+```
+
+Write raw Bytes completely to the active TCP socket.
+
+### `PostgresDriver.readExact`
+
+```up
+func PostgresDriver.readExact(n: int) -> Bytes
+```
+
+Read exactly `n` bytes from the buffered TCP stream.
+
+### `PostgresDriver.readFrame`
+
+```up
+func PostgresDriver.readFrame() -> PgFrame
+```
+
+Read the next framed PostgreSQL backend message (`type` + `len` + `payload`).
+
+### `PostgresDriver.handshake`
+
+```up
+func PostgresDriver.handshake() -> nil
+```
+
+Perform PostgreSQL Startup + Authentication (Trust, Cleartext, SCRAM-SHA-256) until ReadyForQuery.
+
+### `PostgresDriver.query`
+
+```up
+func PostgresDriver.query(sql: str, params: List<SqlValue>) -> ResultSet
+```
+
+Execute a query using Simple Query (when 0 params) or Extended Query Protocol (Parse/Bind/Execute/Sync).
+
+### `PostgresDriver.execute`
+
+```up
+func PostgresDriver.execute(sql: str, params: List<SqlValue>) -> ExecResult
+```
+
+Execute a DML/DDL statement and return affected row metadata.
+
+### `PostgresDriver.listen`
+
+```up
+func PostgresDriver.listen(channel: str) -> nil
+```
+
+Subscribe to a PostgreSQL LISTEN channel.
+
+Parameters:
+- `channel`: Notification channel name.
+
+### `PostgresDriver.drainNotifications`
+
+```up
+func PostgresDriver.drainNotifications() -> List<PgNotification>
+```
+
+Drain and return any queued asynchronous LISTEN/NOTIFY notifications.
+
+Returns: List of received PgNotification messages.
+
+<a id="drivers-mysql"></a>
+## MySQL 8 / MariaDB Wire Protocol Driver
+
+Pure-up TCP Wire Protocol driver supporting Handshake v10, caching_sha2_password, mysql_native_password, COM_PING, and COM_QUERY.
+
+### `MYSQL_CAP_DEFAULT`
+
+```up
+const MYSQL_CAP_DEFAULT: int = 17309704
+```
+
+MySQL client capability flags (CLIENT_PROTOCOL_41 | CLIENT_SECURE_CONNECTION | CLIENT_PLUGIN_AUTH | CLIENT_CONNECT_WITH_DB | CLIENT_DEPRECATE_EOF).
+
+### `MYSQL_COM_QUIT`
+
+```up
+const MYSQL_COM_QUIT: int = 1
+```
+
+MySQL command byte constants.
+
+### `MYSQL_COM_QUERY`
+
+```up
+const MYSQL_COM_QUERY: int = 3
+```
+
+MySQL COM_QUERY command byte.
+
+### `MYSQL_COM_PING`
+
+```up
+const MYSQL_COM_PING: int = 14
+```
+
+MySQL COM_PING command byte.
+
+### `MYSQL_COM_STMT_PREPARE`
+
+```up
+const MYSQL_COM_STMT_PREPARE: int = 22
+```
+
+MySQL COM_STMT_PREPARE command byte.
+
+### `MYSQL_COM_STMT_EXECUTE`
+
+```up
+const MYSQL_COM_STMT_EXECUTE: int = 23
+```
+
+MySQL COM_STMT_EXECUTE command byte.
+
+### `MYSQL_COM_STMT_CLOSE`
+
+```up
+const MYSQL_COM_STMT_CLOSE: int = 25
+```
+
+MySQL COM_STMT_CLOSE command byte.
+
+### `MysqlHandshakeV10`
+
+```up
+class MysqlHandshakeV10
+```
+
+Parsed MySQL Initial Handshake v10 server greeting.
+
+Fields:
+- `protocolVersion: int`
+- `serverVersion: str`
+- `connectionId: int`
+- `capabilities: int`
+- `charset: int`
+- `statusFlags: int`
+- `authPluginName: str`
+- `authSalt: Bytes`
+
+### `MysqlHandshakeV10.init`
+
+```up
+func MysqlHandshakeV10.init() -> MysqlHandshakeV10
+```
+
+Create a MysqlHandshakeV10 descriptor.
+
+### `MysqlPacket`
+
+```up
+class MysqlPacket
+```
+
+Decoded MySQL wire packet (3-byte LE length + 1-byte seqId + payload).
+
+Fields:
+- `seqId: int`
+- `payload: Bytes`
+
+### `MysqlPacket.init`
+
+```up
+func MysqlPacket.init(seqId: int, payload: Bytes) -> MysqlPacket
+```
+
+Create a MysqlPacket.
+
+Parameters:
+- `seqId`: Packet sequence ID (0..255).
+- `payload`: Packet body bytes.
+
+### `myPushLe16`
+
+```up
+func myPushLe16(buf: List<int>, v: int) -> nil
+```
+
+Append a little-endian 16-bit integer to a byte list.
+
+### `myPushLe32`
+
+```up
+func myPushLe32(buf: List<int>, v: int) -> nil
+```
+
+Append a little-endian 32-bit integer to a byte list.
+
+### `myPushLenEncInt`
+
+```up
+func myPushLenEncInt(buf: List<int>, v: int) -> nil
+```
+
+Append a MySQL length-encoded integer into a byte list.
+
+### `myReadLenEncInt`
+
+```up
+func myReadLenEncInt(b: Bytes, off: int) -> List<int>
+```
+
+Read a MySQL length-encoded integer from Bytes at `off`, returning `[value, nextOffset]`.
+
+### `myListToBytes`
+
+```up
+func myListToBytes(buf: List<int>) -> Bytes
+```
+
+Materialize a byte list into Bytes.
+
+### `mysqlFramePacket`
+
+```up
+func mysqlFramePacket(seqId: int, payload: Bytes) -> Bytes
+```
+
+Wrap a MySQL packet payload with its 3-byte LE length header and 1-byte sequence ID.
+
+Parameters:
+- `seqId`: Packet sequence ID.
+- `payload`: Raw packet body bytes.
+
+Returns: Framed MySQL wire packet.
+
+### `myHexToBytes`
+
+```up
+func myHexToBytes(h: str) -> Bytes
+```
+
+Decode a hex string into raw Bytes (100% NUL-byte safe).
+
+### `myB64ToBytes`
+
+```up
+func myB64ToBytes(s: str) -> Bytes
+```
+
+Decode a base64 string into raw Bytes (100% NUL-byte safe, exact RFC 4648 length).
+
+### `mysqlCachingSha2Scramble`
+
+```up
+func mysqlCachingSha2Scramble(password: str, salt: Bytes) -> Bytes
+```
+
+Compute MySQL 8 `caching_sha2_password` auth scramble: `XOR(SHA256(pwd), SHA256(SHA256(SHA256(pwd)) || salt))`.
+
+Parameters:
+- `password`: Cleartext password string.
+- `salt`: 20-byte server nonce from Handshake v10.
+
+Returns: 32-byte scrambled auth token (empty if password is empty).
+
+### `mysqlNativePasswordScramble`
+
+```up
+func mysqlNativePasswordScramble(password: str, salt: Bytes) -> Bytes
+```
+
+Compute legacy `mysql_native_password` auth scramble: `XOR(SHA1(pwd), SHA1(salt || SHA1(SHA1(pwd))))`.
+
+Parameters:
+- `password`: Cleartext password string.
+- `salt`: 20-byte server nonce from Handshake v10.
+
+Returns: 20-byte scrambled auth token.
+
+### `mysqlParseHandshakeV10`
+
+```up
+func mysqlParseHandshakeV10(payload: Bytes) -> MysqlHandshakeV10
+```
+
+Parse a MySQL Initial Handshake v10 payload.
+
+Parameters:
+- `payload`: Server greeting packet payload.
+
+Returns: Decoded MysqlHandshakeV10 descriptor.
+
+### `mysqlEncodeHandshakeResponse41`
+
+```up
+func mysqlEncodeHandshakeResponse41(user: str, authResp: Bytes, database: str, pluginName: str) -> Bytes
+```
+
+Encode a MySQL HandshakeResponse41 packet.
+
+Parameters:
+- `user`: Database user.
+- `authResp`: Scrambled password token.
+- `database`: Target database schema name.
+- `pluginName`: Auth plugin name ("caching_sha2_password" or "mysql_native_password").
+
+Returns: Encoded packet body (frame with seqId=1 via `mysqlFramePacket`).
+
+### `mysqlEncodeTextCmd`
+
+```up
+func mysqlEncodeTextCmd(cmd: int, sql: str) -> Bytes
+```
+
+Encode a `COM_QUERY` or `COM_STMT_PREPARE` command packet.
+
+Parameters:
+- `cmd`: Command byte (MYSQL_COM_QUERY or MYSQL_COM_STMT_PREPARE).
+- `sql`: SQL statement text.
+
+Returns: Framed MySQL packet with seqId=0.
+
+### `mysqlQuoteValue`
+
+```up
+func mysqlQuoteValue(v: SqlValue) -> str
+```
+
+Escape a SqlValue literal safely when substituting into a text-protocol statement fallback.
+
+### `mysqlBindTextParams`
+
+```up
+func mysqlBindTextParams(sql: str, params: List<SqlValue>) -> str
+```
+
+Bind `?` placeholders for MySQL text protocol fallback while respecting quoted string literals.
+
+### `MysqlDriver`
+
+```up
+class MysqlDriver
+```
+
+Pure-`up` MySQL 8 / MariaDB native TCP wire protocol driver.
+
+Fields:
+- `dsn: DsnConfig`
+- `isMariaDb: bool`
+- `stream: TcpStream?`
+- `opened: bool`
+- `readBuf: List<int>`
+- `readPos: int`
+- `serverVersion: str`
+
+### `MysqlDriver.init`
+
+```up
+func MysqlDriver.init(dsnUri: str, isMariaDb: bool = false, timeoutMs: int = 5000) -> MysqlDriver
+```
+
+Open and authenticate a MySQL 8 or MariaDB wire connection from a DSN URI.
+
+Parameters:
+- `dsnUri`: MySQL URI (`mysql://user:pass@host:3306/dbname`).
+- `isMariaDb`: Set true to enable MariaDB dialect (`RETURNING` support).
+- `timeoutMs`: Connection and socket timeout in milliseconds.
+
+### `MysqlDriver.dialectKind`
+
+```up
+func MysqlDriver.dialectKind() -> int
+```
+
+Return DialectKind.MariaDb or DialectKind.Mysql.
+
+### `MysqlDriver.driverName`
+
+```up
+func MysqlDriver.driverName() -> str
+```
+
+Return "mariadb-wire" or "mysql-wire".
+
+### `MysqlDriver.isOpen`
+
+```up
+func MysqlDriver.isOpen() -> bool
+```
+
+Return true while socket is open.
+
+### `MysqlDriver.ping`
+
+```up
+func MysqlDriver.ping() -> bool
+```
+
+Send `COM_PING` to verify MySQL server liveness.
+
+### `MysqlDriver.close`
+
+```up
+func MysqlDriver.close() -> nil
+```
+
+Send `COM_QUIT` and close the TCP connection.
+
+### `MysqlDriver.sendBytes`
+
+```up
+func MysqlDriver.sendBytes(data: Bytes) -> nil
+```
+
+Write raw bytes to the TCP socket.
+
+### `MysqlDriver.readExact`
+
+```up
+func MysqlDriver.readExact(n: int) -> Bytes
+```
+
+Read exactly `n` bytes from the buffered stream.
+
+### `MysqlDriver.readPacket`
+
+```up
+func MysqlDriver.readPacket() -> MysqlPacket
+```
+
+Read the next framed MySQL packet.
+
+### `MysqlDriver.throwErrPacket`
+
+```up
+func MysqlDriver.throwErrPacket(payload: Bytes, sql: str = "") -> nil
+```
+
+Decode an ERR packet (`0xFF`) and throw a structured OrmError.
+
+### `MysqlDriver.handshake`
+
+```up
+func MysqlDriver.handshake() -> nil
+```
+
+Execute MySQL Handshake v10 + authentication negotiation.
+
+### `MysqlDriver.query`
+
+```up
+func MysqlDriver.query(sql: str, params: List<SqlValue>) -> ResultSet
+```
+
+Execute a query via `COM_QUERY` and decode OK or ResultSet packets.
+
+### `MysqlDriver.execute`
+
+```up
+func MysqlDriver.execute(sql: str, params: List<SqlValue>) -> ExecResult
+```
+
+Execute a DML/DDL statement returning affected rows and `LAST_INSERT_ID()`.
+
+<a id="drivers-mssql"></a>
+## MSSQL TDS / ODBC Driver
+
+Microsoft SQL Server TDS 7.4 packet framing utilities and lazy @c.extern ODBC driver.
+
+### `ODBC_LIBS`
+
+```up
+const ODBC_LIBS: str = "libodbc.so.2|libodbc.so|libiodbc.dylib|odbc32.dll"
+```
+
+Pipe-separated native ODBC driver manager candidates across Linux, macOS, and Windows.
+
+### `TDS_PKT_SQL_BATCH`
+
+```up
+const TDS_PKT_SQL_BATCH: int = 1
+```
+
+TDS 7.4 packet type constants.
+
+### `TDS_PKT_RPC`
+
+```up
+const TDS_PKT_RPC: int = 3
+```
+
+TDS 7.4 RPC packet type.
+
+### `TDS_PKT_RESPONSE`
+
+```up
+const TDS_PKT_RESPONSE: int = 4
+```
+
+TDS 7.4 tabular response packet type.
+
+### `TDS_PKT_LOGIN7`
+
+```up
+const TDS_PKT_LOGIN7: int = 16
+```
+
+TDS 7.4 Login7 packet type.
+
+### `TDS_PKT_PRELOGIN`
+
+```up
+const TDS_PKT_PRELOGIN: int = 18
+```
+
+TDS 7.4 Prelogin packet type.
+
+### `SQL_HANDLE_ENV`
+
+```up
+const SQL_HANDLE_ENV: int = 1
+```
+
+ODBC handle type constants.
+
+### `SQL_HANDLE_DBC`
+
+```up
+const SQL_HANDLE_DBC: int = 2
+```
+
+ODBC connection handle type.
+
+### `SQL_HANDLE_STMT`
+
+```up
+const SQL_HANDLE_STMT: int = 3
+```
+
+ODBC statement handle type.
+
+### `SQL_SUCCESS`
+
+```up
+const SQL_SUCCESS: int = 0
+```
+
+ODBC success return code.
+
+### `SQL_SUCCESS_WITH_INFO`
+
+```up
+const SQL_SUCCESS_WITH_INFO: int = 1
+```
+
+ODBC success-with-info return code.
+
+### `odbcAllocHandle`
+
+```up
+func odbcAllocHandle(handleType: int16, inputHandle: Ptr, outputHandlePtr: Ptr) -> int16
+```
+
+C-ABI binding to ODBC `SQLAllocHandle`.
+
+### `odbcSetEnvAttr`
+
+```up
+func odbcSetEnvAttr(envHandle: Ptr, attr: int32, valPtr: Ptr, strLen: int32) -> int16
+```
+
+C-ABI binding to ODBC `SQLSetEnvAttr`.
+
+### `odbcDriverConnect`
+
+```up
+func odbcDriverConnect(dbc: Ptr, hwnd: Ptr, inConnStr: str, inLen: int16, outConnStr: Ptr, outMax: int16, outLenPtr: Ptr, driverCompletion: uint16) -> int16
+```
+
+C-ABI binding to ODBC `SQLDriverConnect`.
+
+### `odbcExecDirect`
+
+```up
+func odbcExecDirect(stmt: Ptr, sql: str, textLen: int32) -> int16
+```
+
+C-ABI binding to ODBC `SQLExecDirect`.
+
+### `odbcFetch`
+
+```up
+func odbcFetch(stmt: Ptr) -> int16
+```
+
+C-ABI binding to ODBC `SQLFetch`.
+
+### `odbcNumResultCols`
+
+```up
+func odbcNumResultCols(stmt: Ptr, colCountPtr: Ptr) -> int16
+```
+
+C-ABI binding to ODBC `SQLNumResultCols`.
+
+### `odbcDisconnect`
+
+```up
+func odbcDisconnect(dbc: Ptr) -> int16
+```
+
+C-ABI binding to ODBC `SQLDisconnect`.
+
+### `odbcFreeHandle`
+
+```up
+func odbcFreeHandle(handleType: int16, handle: Ptr) -> int16
+```
+
+C-ABI binding to ODBC `SQLFreeHandle`.
+
+### `mssqlOdbcAvailable`
+
+```up
+func mssqlOdbcAvailable() -> bool
+```
+
+Check whether an ODBC driver manager library is available on the host.
+
+Returns: True when libodbc / libiodbc / odbc32 is loadable.
+
+### `mssqlBuildOdbcConnStr`
+
+```up
+func mssqlBuildOdbcConnStr(dsnUri: str, driverName: str = "ODBC Driver 18 for SQL Server") -> str
+```
+
+Build an ODBC connection string from an `mssql://` DSN URI.
+
+Parameters:
+- `dsnUri`: MSSQL connection URI (`mssql://sa:pass@localhost:1433/appdb`).
+- `driverName`: ODBC driver name (default "ODBC Driver 18 for SQL Server").
+
+Returns: Formatted ODBC connection string.
+
+### `tdsEncodePacket`
+
+```up
+func tdsEncodePacket(pktType: int, packetId: int, payload: Bytes) -> Bytes
+```
+
+Encode a TDS 7.4 packet header (8 bytes) + payload.
+
+Parameters:
+- `pktType`: TDS packet type (TDS_PKT_PRELOGIN, TDS_PKT_LOGIN7, TDS_PKT_SQL_BATCH, TDS_PKT_RPC).
+- `packetId`: 1-based packet sequence counter.
+- `payload`: Raw TDS packet body.
+
+Returns: Framed TDS packet bytes.
+
+### `tdsEncodeSqlBatch`
+
+```up
+func tdsEncodeSqlBatch(sql: str, packetId: int = 1) -> Bytes
+```
+
+Encode a TDS 7.4 SQLBatch packet carrying a UTF-16LE encoded T-SQL statement.
+
+Parameters:
+- `sql`: T-SQL statement text.
+- `packetId`: Packet sequence counter.
+
+Returns: Framed TDS 7.4 SQLBatch packet bytes.
+
+### `MssqlDriver`
+
+```up
+class MssqlDriver
+```
+
+Microsoft SQL Server driver backed by lazy ODBC C-ABI bindings and TDS 7.4 wire helpers.
+
+Fields:
+- `dsn: DsnConfig`
+- `connStr: str`
+- `envHandle: Ptr`
+- `dbcHandle: Ptr`
+- `opened: bool`
+
+### `MssqlDriver.init`
+
+```up
+func MssqlDriver.init(dsnUri: str) -> MssqlDriver
+```
+
+Open a Microsoft SQL Server connection via native ODBC driver manager.
+
+Parameters:
+- `dsnUri`: MSSQL URI (`mssql://user:pass@host:1433/dbname`).
+
+### `MssqlDriver.dialectKind`
+
+```up
+func MssqlDriver.dialectKind() -> int
+```
+
+Return DialectKind.Mssql.
+
+### `MssqlDriver.driverName`
+
+```up
+func MssqlDriver.driverName() -> str
+```
+
+Return "mssql-odbc".
+
+### `MssqlDriver.isOpen`
+
+```up
+func MssqlDriver.isOpen() -> bool
+```
+
+Return true while ODBC handles are active.
+
+### `MssqlDriver.ping`
+
+```up
+func MssqlDriver.ping() -> bool
+```
+
+Execute `SELECT 1` to check liveness.
+
+### `MssqlDriver.close`
+
+```up
+func MssqlDriver.close() -> nil
+```
+
+Disconnect and free ODBC DBC and ENV handles cleanly.
+
+### `MssqlDriver.query`
+
+```up
+func MssqlDriver.query(sql: str, params: List<SqlValue>) -> ResultSet
+```
+
+Execute a query through ODBC.
+
+### `MssqlDriver.execute`
+
+```up
+func MssqlDriver.execute(sql: str, params: List<SqlValue>) -> ExecResult
+```
+
+Execute a DML/DDL statement through ODBC.
+
+<a id="drivers-oracle"></a>
+## Oracle EZConnect / ODPI-C Driver
+
+Oracle EZConnect URI builder and lazy @c.extern ODPI-C / OCI driver.
+
+### `ORACLE_LIBS`
+
+```up
+const ORACLE_LIBS: str = "libodpic.so|libodpic.dylib|odpic.dll|libclntsh.so"
+```
+
+Pipe-separated native ODPI-C / Oracle Instant Client shared library candidates.
+
+### `odpiContextCreate`
+
+```up
+func odpiContextCreate(majorVer: uint32, minorVer: uint32, params: Ptr, ppCtx: Ptr, errInfo: Ptr) -> int32
+```
+
+C-ABI binding to ODPI-C `dpiContext_createWithParams`.
+
+### `odpiContextDestroy`
+
+```up
+func odpiContextDestroy(ctx: Ptr) -> int32
+```
+
+C-ABI binding to ODPI-C `dpiContext_destroy`.
+
+### `odpiConnCreate`
+
+```up
+func odpiConnCreate(ctx: Ptr, user: str, userLen: uint32, pwd: str, pwdLen: uint32, connStr: str, connStrLen: uint32, commonParams: Ptr, createParams: Ptr, ppConn: Ptr) -> int32
+```
+
+C-ABI binding to ODPI-C `dpiConn_create`.
+
+### `odpiConnPing`
+
+```up
+func odpiConnPing(conn: Ptr) -> int32
+```
+
+C-ABI binding to ODPI-C `dpiConn_ping`.
+
+### `odpiConnCommit`
+
+```up
+func odpiConnCommit(conn: Ptr) -> int32
+```
+
+C-ABI binding to ODPI-C `dpiConn_commit`.
+
+### `odpiConnRollback`
+
+```up
+func odpiConnRollback(conn: Ptr) -> int32
+```
+
+C-ABI binding to ODPI-C `dpiConn_rollback`.
+
+### `odpiConnClose`
+
+```up
+func odpiConnClose(conn: Ptr, mode: uint32, tag: Ptr, tagLen: uint32) -> int32
+```
+
+C-ABI binding to ODPI-C `dpiConn_close`.
+
+### `odpiConnPrepareStmt`
+
+```up
+func odpiConnPrepareStmt(conn: Ptr, scrollable: int32, sql: str, sqlLen: uint32, tag: Ptr, tagLen: uint32, ppStmt: Ptr) -> int32
+```
+
+C-ABI binding to ODPI-C `dpiConn_prepareStmt`.
+
+### `odpiStmtExecute`
+
+```up
+func odpiStmtExecute(stmt: Ptr, mode: uint32, numQueryColsPtr: Ptr) -> int32
+```
+
+C-ABI binding to ODPI-C `dpiStmt_execute`.
+
+### `odpiStmtRelease`
+
+```up
+func odpiStmtRelease(stmt: Ptr) -> int32
+```
+
+C-ABI binding to ODPI-C `dpiStmt_release`.
+
+### `oracleIsAvailable`
+
+```up
+func oracleIsAvailable() -> bool
+```
+
+Check whether ODPI-C / OCI native library is installed on this host.
+
+Returns: True when libodpic or libclntsh is loadable.
+
+### `oracleBuildEzConnect`
+
+```up
+func oracleBuildEzConnect(dsnUri: str) -> str
+```
+
+Build an Oracle EZConnect connection string (`host:port/service_name`) from an `oracle://` URI.
+
+Parameters:
+- `dsnUri`: Oracle connection URI (`oracle://app:secret@db.internal:1521/ORCLPDB1`).
+
+Returns: EZConnect descriptor string.
+
+### `OracleDriver`
+
+```up
+class OracleDriver
+```
+
+Oracle Database driver backed by lazy ODPI-C / OCI dynamic bindings.
+
+Fields:
+- `dsn: DsnConfig`
+- `ezConnect: str`
+- `ctxHandle: Ptr`
+- `connHandle: Ptr`
+- `opened: bool`
+
+### `OracleDriver.init`
+
+```up
+func OracleDriver.init(dsnUri: str) -> OracleDriver
+```
+
+Open an Oracle Database connection via ODPI-C.
+
+Parameters:
+- `dsnUri`: Oracle URI (`oracle://user:pass@host:1521/service`).
+
+### `OracleDriver.dialectKind`
+
+```up
+func OracleDriver.dialectKind() -> int
+```
+
+Return DialectKind.Oracle.
+
+### `OracleDriver.driverName`
+
+```up
+func OracleDriver.driverName() -> str
+```
+
+Return "oracle-odpi".
+
+### `OracleDriver.isOpen`
+
+```up
+func OracleDriver.isOpen() -> bool
+```
+
+Return true while the Oracle ODPI-C connection is active.
+
+### `OracleDriver.ping`
+
+```up
+func OracleDriver.ping() -> bool
+```
+
+Ping the Oracle database server via `dpiConn_ping`.
+
+### `OracleDriver.commit`
+
+```up
+func OracleDriver.commit() -> nil
+```
+
+Commit the active Oracle transaction via `dpiConn_commit`.
+
+### `OracleDriver.rollback`
+
+```up
+func OracleDriver.rollback() -> nil
+```
+
+Roll back the active Oracle transaction via `dpiConn_rollback`.
+
+### `OracleDriver.close`
+
+```up
+func OracleDriver.close() -> nil
+```
+
+Close the Oracle connection and destroy the ODPI-C context cleanly.
+
+### `OracleDriver.query`
+
+```up
+func OracleDriver.query(sql: str, params: List<SqlValue>) -> ResultSet
+```
+
+Prepare and execute a statement on Oracle via ODPI-C.
+
+### `OracleDriver.execute`
+
+```up
+func OracleDriver.execute(sql: str, params: List<SqlValue>) -> ExecResult
+```
+
+Execute a DML/DDL statement on Oracle.
+
+<a id="drivers-duckdb"></a>
+## DuckDB, CockroachDB & LibSQL Drivers
+
+DuckDB @c.extern OLAP driver, CockroachDB driver with SQLSTATE 40001 serializable retry, and LibSQL/Turso driver.
+
+### `DUCKDB_LIBS`
+
+```up
+const DUCKDB_LIBS: str = "libduckdb.so|libduckdb.dylib|duckdb.dll"
+```
+
+Pipe-separated native DuckDB shared library candidates across Linux, macOS, and Windows.
+
+### `duckOpen`
+
+```up
+func duckOpen(path: str, ppDb: Ptr) -> int32
+```
+
+C-ABI binding to DuckDB `duckdb_open`.
+
+### `duckConnect`
+
+```up
+func duckConnect(db: Ptr, ppConn: Ptr) -> int32
+```
+
+C-ABI binding to DuckDB `duckdb_connect`.
+
+### `duckDisconnect`
+
+```up
+func duckDisconnect(ppConn: Ptr) -> nil
+```
+
+C-ABI binding to DuckDB `duckdb_disconnect`.
+
+### `duckClose`
+
+```up
+func duckClose(ppDb: Ptr) -> nil
+```
+
+C-ABI binding to DuckDB `duckdb_close`.
+
+### `duckQuery`
+
+```up
+func duckQuery(conn: Ptr, sql: str, outRes: Ptr) -> int32
+```
+
+C-ABI binding to DuckDB `duckdb_query`.
+
+### `duckDestroyResult`
+
+```up
+func duckDestroyResult(outRes: Ptr) -> nil
+```
+
+C-ABI binding to DuckDB `duckdb_destroy_result`.
+
+### `duckdbIsAvailable`
+
+```up
+func duckdbIsAvailable() -> bool
+```
+
+Check whether the native DuckDB C library is available on this host.
+
+Returns: True when libduckdb is loadable.
+
+### `DuckDbDriver`
+
+```up
+class DuckDbDriver
+```
+
+DuckDB OLAP embedded analytical database driver backed by lazy `@c.extern` dynamic loading.
+
+Fields:
+- `path: str`
+- `dbHandle: Ptr`
+- `connHandle: Ptr`
+- `opened: bool`
+
+### `DuckDbDriver.init`
+
+```up
+func DuckDbDriver.init(path: str = ":memory:") -> DuckDbDriver
+```
+
+Open a DuckDB database (use ":memory:" or "" for an in-memory OLAP instance).
+
+Parameters:
+- `path`: File path or ":memory:".
+
+### `DuckDbDriver.dialectKind`
+
+```up
+func DuckDbDriver.dialectKind() -> int
+```
+
+Return DialectKind.DuckDb.
+
+### `DuckDbDriver.driverName`
+
+```up
+func DuckDbDriver.driverName() -> str
+```
+
+Return "duckdb".
+
+### `DuckDbDriver.isOpen`
+
+```up
+func DuckDbDriver.isOpen() -> bool
+```
+
+Return true while open.
+
+### `DuckDbDriver.ping`
+
+```up
+func DuckDbDriver.ping() -> bool
+```
+
+Execute `SELECT 1` to check DuckDB health.
+
+### `DuckDbDriver.close`
+
+```up
+func DuckDbDriver.close() -> nil
+```
+
+Disconnect and close DuckDB handles deterministically.
+
+### `DuckDbDriver.query`
+
+```up
+func DuckDbDriver.query(sql: str, params: List<SqlValue>) -> ResultSet
+```
+
+Execute a SQL query on DuckDB.
+
+### `DuckDbDriver.execute`
+
+```up
+func DuckDbDriver.execute(sql: str, params: List<SqlValue>) -> ExecResult
+```
+
+Execute a DML/DDL statement on DuckDB.
+
+### `CockroachDriver`
+
+```up
+class CockroachDriver
+```
+
+CockroachDB driver built atop PostgreSQL Wire Protocol v3 with SQLSTATE 40001 serializable retry helper.
+
+Fields:
+- `inner: PostgresDriver`
+- `maxRetries: int`
+
+### `CockroachDriver.init`
+
+```up
+func CockroachDriver.init(dsnUri: str, maxRetries: int = 5) -> CockroachDriver
+```
+
+Open a CockroachDB connection over PostgreSQL Wire Protocol v3 (default port 26257).
+
+Parameters:
+- `dsnUri`: CockroachDB URI (`postgresql://root@localhost:26257/defaultdb`).
+- `maxRetries`: Automatic retry limit on SQLSTATE 40001 serialization conflicts.
+
+### `CockroachDriver.dialectKind`
+
+```up
+func CockroachDriver.dialectKind() -> int
+```
+
+Return DialectKind.CockroachDb.
+
+### `CockroachDriver.driverName`
+
+```up
+func CockroachDriver.driverName() -> str
+```
+
+Return "cockroachdb-wire".
+
+### `CockroachDriver.isOpen`
+
+```up
+func CockroachDriver.isOpen() -> bool
+```
+
+Return true while underlying Postgres wire socket is open.
+
+### `CockroachDriver.ping`
+
+```up
+func CockroachDriver.ping() -> bool
+```
+
+Ping CockroachDB server.
+
+### `CockroachDriver.close`
+
+```up
+func CockroachDriver.close() -> nil
+```
+
+Close the CockroachDB wire connection.
+
+### `CockroachDriver.query`
+
+```up
+func CockroachDriver.query(sql: str, params: List<SqlValue>) -> ResultSet
+```
+
+Query CockroachDB with automatic retry on transient SQLSTATE 40001 serialization failures.
+
+### `CockroachDriver.execute`
+
+```up
+func CockroachDriver.execute(sql: str, params: List<SqlValue>) -> ExecResult
+```
+
+Execute DML/DDL against CockroachDB with automatic retry on SQLSTATE 40001.
+
+### `LibSqlDriver`
+
+```up
+class LibSqlDriver
+```
+
+LibSQL / Turso compatible driver supporting local SQLite/LibSQL files and edge dialect semantics.
+
+Fields:
+- `inner: SqliteDriver`
+- `remoteUrl: str`
+- `authToken: str`
+
+### `LibSqlDriver.init`
+
+```up
+func LibSqlDriver.init(localPath: str = ":memory:", remoteUrl: str = "", authToken: str = "") -> LibSqlDriver
+```
+
+Open a LibSQL / Turso local or embedded-replica connection.
+
+Parameters:
+- `localPath`: Local SQLite/LibSQL file path or ":memory:".
+- `remoteUrl`: Optional Turso libsql:// or https:// sync endpoint URL.
+- `authToken`: Optional Turso bearer auth token.
+
+### `LibSqlDriver.dialectKind`
+
+```up
+func LibSqlDriver.dialectKind() -> int
+```
+
+Return DialectKind.LibSql.
+
+### `LibSqlDriver.driverName`
+
+```up
+func LibSqlDriver.driverName() -> str
+```
+
+Return "libsql".
+
+### `LibSqlDriver.isOpen`
+
+```up
+func LibSqlDriver.isOpen() -> bool
+```
+
+Return true while underlying handle is open.
+
+### `LibSqlDriver.ping`
+
+```up
+func LibSqlDriver.ping() -> bool
+```
+
+Verify connection health.
+
+### `LibSqlDriver.close`
+
+```up
+func LibSqlDriver.close() -> nil
+```
+
+Close the LibSQL connection cleanly.
+
+### `LibSqlDriver.query`
+
+```up
+func LibSqlDriver.query(sql: str, params: List<SqlValue>) -> ResultSet
+```
+
+Execute a parameterized query.
+
+### `LibSqlDriver.execute`
+
+```up
+func LibSqlDriver.execute(sql: str, params: List<SqlValue>) -> ExecResult
+```
+
+Execute a parameterized DML/DDL statement.
+
+<a id="hooks"></a>
+## Lifecycle Hooks & Structured Query Logger
+
+before/after Insert/Update/Delete hooks with cancellation plus JSON QueryLogger with slow-query tracing.
+
+### `HookEvent`
+
+```up
+enum HookEvent
+```
+
+Lifecycle hook event types emitted around ORM write operations.
+
+### `hookEventName`
+
+```up
+func hookEventName(ev: int) -> str
+```
+
+Return the canonical name of a HookEvent variant.
+
+Parameters:
+- `ev`: HookEvent enum value.
+
+Returns: Event name string (for example "beforeInsert").
+
+### `HookContext`
+
+```up
+class HookContext
+```
+
+Mutable hook invocation context passed to lifecycle callbacks.
+
+Fields:
+- `event: int`
+- `table: str`
+- `values: Map<str, SqlValue>`
+- `pkValue: SqlValue?`
+- `cancelled: bool`
+- `cancelReason: str`
+
+### `HookContext.init`
+
+```up
+func HookContext.init(event: int, table: str, values: Map<str, SqlValue>, pkValue: SqlValue? = nil) -> HookContext
+```
+
+Create a HookContext for a single write operation.
+
+Parameters:
+- `event`: HookEvent variant.
+- `table`: Target table name.
+- `values`: Column value map (mutable by beforeInsert/beforeUpdate hooks).
+- `pkValue`: Optional primary key value (set on update/delete or afterInsert).
+
+### `HookContext.cancel`
+
+```up
+func HookContext.cancel(reason: str) -> nil
+```
+
+Abort the pending write operation from a `before*` hook.
+
+Parameters:
+- `reason`: Human-readable cancellation reason.
+
+### `HookEntry`
+
+```up
+class HookEntry
+```
+
+Registered lifecycle hook entry binding a table/event filter to a callback closure.
+
+Fields:
+- `table: str`
+- `event: int`
+- `callback: (HookContext) -> nil`
+
+### `HookEntry.init`
+
+```up
+func HookEntry.init(table: str, event: int, callback: (HookContext) -> nil) -> HookEntry
+```
+
+Create a HookEntry.
+
+Parameters:
+- `table`: Table name or "*" for all tables.
+- `event`: HookEvent variant.
+- `callback`: Hook closure receiving HookContext.
+
+### `HookRegistry`
+
+```up
+class HookRegistry
+```
+
+Registry managing ordered lifecycle hooks for ORM write operations.
+
+Fields:
+- `entries: List<HookEntry>`
+
+### `HookRegistry.init`
+
+```up
+func HookRegistry.init() -> HookRegistry
+```
+
+Create an empty HookRegistry.
+
+### `HookRegistry.on`
+
+```up
+func HookRegistry.on(table: str, event: int, cb: (HookContext) -> nil) -> nil
+```
+
+Register a callback for a specific table (or "*" for all tables) and HookEvent.
+
+Parameters:
+- `table`: Target table name or "*".
+- `event`: HookEvent variant.
+- `cb`: Callback receiving HookContext.
+
+### `HookRegistry.beforeInsert`
+
+```up
+func HookRegistry.beforeInsert(table: str, cb: (HookContext) -> nil) -> nil
+```
+
+Register a `beforeInsert` hook for a table.
+
+Parameters:
+- `table`: Target table name or "*".
+- `cb`: Hook callback.
+
+### `HookRegistry.afterInsert`
+
+```up
+func HookRegistry.afterInsert(table: str, cb: (HookContext) -> nil) -> nil
+```
+
+Register an `afterInsert` hook for a table.
+
+Parameters:
+- `table`: Target table name or "*".
+- `cb`: Hook callback.
+
+### `HookRegistry.beforeUpdate`
+
+```up
+func HookRegistry.beforeUpdate(table: str, cb: (HookContext) -> nil) -> nil
+```
+
+Register a `beforeUpdate` hook for a table.
+
+Parameters:
+- `table`: Target table name or "*".
+- `cb`: Hook callback.
+
+### `HookRegistry.afterUpdate`
+
+```up
+func HookRegistry.afterUpdate(table: str, cb: (HookContext) -> nil) -> nil
+```
+
+Register an `afterUpdate` hook for a table.
+
+Parameters:
+- `table`: Target table name or "*".
+- `cb`: Hook callback.
+
+### `HookRegistry.beforeDelete`
+
+```up
+func HookRegistry.beforeDelete(table: str, cb: (HookContext) -> nil) -> nil
+```
+
+Register a `beforeDelete` hook for a table.
+
+Parameters:
+- `table`: Target table name or "*".
+- `cb`: Hook callback.
+
+### `HookRegistry.afterDelete`
+
+```up
+func HookRegistry.afterDelete(table: str, cb: (HookContext) -> nil) -> nil
+```
+
+Register an `afterDelete` hook for a table.
+
+Parameters:
+- `table`: Target table name or "*".
+- `cb`: Hook callback.
+
+### `HookRegistry.emit`
+
+```up
+func HookRegistry.emit(ctx: HookContext) -> nil
+```
+
+Dispatch all matching hooks in registration order, stopping early if cancelled.
+
+Parameters:
+- `ctx`: HookContext for the active operation.
+
+### `HookRegistry.clear`
+
+```up
+func HookRegistry.clear() -> nil
+```
+
+Remove all registered hooks.
+
+### `QueryLogEntry`
+
+```up
+class QueryLogEntry
+```
+
+Structured trace entry captured for every executed SQL query.
+
+Fields:
+- `sql: str`
+- `params: List<str>`
+- `dialect: str`
+- `durationUs: int`
+- `rowCount: int`
+- `ok: bool`
+- `errorMsg: str`
+- `traceId: str`
+- `timestampMs: int`
+- `sql: str,`
+- `params: List<str>,`
+- `dialect: str,`
+- `durationUs: int,`
+- `rowCount: int,`
+- `ok: bool,`
+
+### `QueryLogEntry.init`
+
+```up
+func QueryLogEntry.init(sql: str, params: List<str>, dialect: str, durationUs: int, rowCount: int, ok: bool, errorMsg: str = "", traceId: str = "") -> QueryLogEntry
+```
+
+Create a QueryLogEntry.
+
+Parameters:
+- `sql`: Executed SQL statement.
+- `params`: Display representations of bound parameters.
+- `dialect`: Dialect name.
+- `durationUs`: Execution duration in microseconds.
+- `rowCount`: Returned or affected row count.
+- `ok`: True when execution succeeded.
+- `errorMsg`: Error message when `ok == false`.
+- `traceId`: Optional distributed trace correlation ID.
+
+### `QueryLogEntry.toJson`
+
+```up
+func QueryLogEntry.toJson() -> str
+```
+
+Serialize this QueryLogEntry as a structured JSON log line.
+
+Returns: Compact JSON string.
+
+### `QueryLogger`
+
+```up
+class QueryLogger
+```
+
+Structured query logger and latency tracer with bounded history and slow-query detection.
+
+Fields:
+- `enabled: bool`
+- `echoStdout: bool`
+- `slowThresholdUs: int`
+- `maxEntries: int`
+- `entries: List<QueryLogEntry>`
+- `totalQueries: int`
+- `slowQueries: int`
+- `failedQueries: int`
+- `currentTraceId: str`
+- `sql: str,`
+- `params: List<SqlValue>,`
+- `dialect: str,`
+- `durationUs: int,`
+- `rowCount: int,`
+- `ok: bool,`
+
+### `QueryLogger.init`
+
+```up
+func QueryLogger.init(enabled: bool = true, maxEntries: int = 512, slowThresholdUs: int = 100000, echoStdout: bool = false) -> QueryLogger
+```
+
+Create a QueryLogger.
+
+Parameters:
+- `enabled`: Record queries when true.
+- `maxEntries`: Maximum retained entries in ring buffer (default 512).
+- `slowThresholdUs`: Slow-query alert threshold in microseconds (default 100000 = 100ms).
+- `echoStdout`: Print JSON log lines to stdout when true.
+
+### `QueryLogger.record`
+
+```up
+func QueryLogger.record(sql: str, params: List<SqlValue>, dialect: str, durationUs: int, rowCount: int, ok: bool, errorMsg: str = "") -> nil
+```
+
+Record a completed query execution.
+
+Parameters:
+- `sql`: SQL statement.
+- `params`: Bound SqlValue list.
+- `dialect`: Dialect name.
+- `durationUs`: Execution latency in microseconds.
+- `rowCount`: Row count returned or affected.
+- `ok`: Execution success flag.
+- `errorMsg`: Error message if failed.
+
+### `QueryLogger.last`
+
+```up
+func QueryLogger.last() -> QueryLogEntry?
+```
+
+Return the most recently recorded QueryLogEntry, or nil if none.
+
+Returns: Latest QueryLogEntry or nil.
+
+### `QueryLogger.clear`
+
+```up
+func QueryLogger.clear() -> nil
+```
+
+Clear all recorded log entries and reset counters.
+
+<a id="pool"></a>
+## Connection Pool, Statement LRU & Replica Router
+
+upflow-safe ConnectionPool with RAII PoolLease, idle eviction, health checks, PreparedStmtLru cache, and read/write ReplicaRouter.
+
+### `PoolConfig`
+
+```up
+class PoolConfig
+```
+
+Configuration for ConnectionPool sizing, timeouts, health checks, and strict N+1 protection.
+
+Fields:
+- `minConns: int`
+- `maxConns: int`
+- `acquireTimeoutMs: int`
+- `idleTimeoutMs: int`
+- `healthCheckOnAcquire: bool`
+- `stmtCacheCapacity: int`
+- `queryTimeoutMs: int`
+- `strictLazyMode: bool`
+
+### `PoolConfig.init`
+
+```up
+func PoolConfig.init(minConns: int = 1, maxConns: int = 16, acquireTimeoutMs: int = 5000, idleTimeoutMs: int = 300000, healthCheckOnAcquire: bool = true, stmtCacheCapacity: int = 128, queryTimeoutMs: int = 30000, strictLazyMode: bool = false) -> PoolConfig
+```
+
+Create a PoolConfig with production-ready defaults.
+
+Parameters:
+- `minConns`: Minimum warm connections kept open.
+- `maxConns`: Maximum concurrent connections allowed.
+- `acquireTimeoutMs`: Timeout waiting for a free connection in milliseconds.
+- `idleTimeoutMs`: Idle duration after which excess connections are evicted.
+- `healthCheckOnAcquire`: Run `ping()` before handing out a pooled connection.
+- `stmtCacheCapacity`: Maximum entries in the Prepared Statement LRU cache.
+- `queryTimeoutMs`: Default per-query timeout in milliseconds (0 disables).
+- `strictLazyMode`: Block accidental N+1 lazy loading when true.
+
+### `CachedStmtEntry`
+
+```up
+class CachedStmtEntry
+```
+
+Entry inside the Prepared Statement LRU cache.
+
+Fields:
+- `sqlKey: str`
+- `stmtName: str`
+- `hitCount: int`
+- `lastUsedTick: int`
+
+### `CachedStmtEntry.init`
+
+```up
+func CachedStmtEntry.init(sqlKey: str, stmtName: str, tick: int) -> CachedStmtEntry
+```
+
+Create a CachedStmtEntry.
+
+Parameters:
+- `sqlKey`: Parameterized SQL text key.
+- `stmtName`: Generated driver statement identifier (for example "up_stmt_1").
+- `tick`: Logical access clock tick.
+
+### `PreparedStmtLru`
+
+```up
+class PreparedStmtLru
+```
+
+Bounded Prepared Statement LRU cache tracking hits, misses, and evictions.
+
+Fields:
+- `capacity: int`
+- `entries: Map<str, CachedStmtEntry>`
+- `tick: int`
+- `nextId: int`
+- `hits: int`
+- `misses: int`
+- `evictions: int`
+
+### `PreparedStmtLru.init`
+
+```up
+func PreparedStmtLru.init(capacity: int = 128) -> PreparedStmtLru
+```
+
+Create a PreparedStmtLru with the specified capacity.
+
+Parameters:
+- `capacity`: Maximum cached statements (0 disables caching).
+
+### `PreparedStmtLru.getOrPrepare`
+
+```up
+func PreparedStmtLru.getOrPrepare(sql: str) -> str
+```
+
+Look up or insert a SQL statement into the LRU cache, returning its prepared statement name.
+
+Parameters:
+- `sql`: Parameterized SQL string.
+
+Returns: Stable prepared statement identifier.
+
+### `PreparedStmtLru.size`
+
+```up
+func PreparedStmtLru.size() -> int
+```
+
+Return current number of cached prepared statements.
+
+Returns: Cache size.
+
+### `PreparedStmtLru.clear`
+
+```up
+func PreparedStmtLru.clear() -> nil
+```
+
+Clear all cached entries.
+
+### `PoolStats`
+
+```up
+class PoolStats
+```
+
+Snapshot of ConnectionPool health and utilization metrics.
+
+Fields:
+- `totalCreated: int`
+- `idleCount: int`
+- `activeCount: int`
+- `maxConns: int`
+- `acquires: int`
+- `evictions: int`
+- `healthFailures: int`
+- `totalCreated: int,`
+- `idleCount: int,`
+- `activeCount: int,`
+- `maxConns: int,`
+- `acquires: int,`
+- `evictions: int,`
+- `healthFailures: int`
+
+### `PoolStats.init`
+
+```up
+func PoolStats.init(totalCreated: int, idleCount: int, activeCount: int, maxConns: int, acquires: int, evictions: int, healthFailures: int) -> PoolStats
+```
+
+Create a PoolStats record.
+
+### `PooledConn`
+
+```up
+class PooledConn
+```
+
+Internal pooled connection wrapper with idle timestamp tracking.
+
+Fields:
+- `id: int`
+- `driver: DbDriver`
+- `lastUsedMs: int`
+
+### `PooledConn.init`
+
+```up
+func PooledConn.init(id: int, driver: DbDriver) -> PooledConn
+```
+
+Wrap a live DbDriver connection.
+
+Parameters:
+- `id`: Unique connection ID within the pool.
+- `driver`: Underlying DbDriver instance.
+
+### `ConnectionPool`
+
+```up
+class ConnectionPool
+```
+
+Thread-safe (`upflow`-safe) database connection pool with idle eviction, health checks, and bounded concurrency.
+
+Fields:
+- `config: PoolConfig`
+- `factory: () -> DbDriver`
+- `mu: int`
+- `idle: List<PooledConn>`
+- `activeCount: int`
+- `totalCreated: int`
+- `acquires: int`
+- `evictions: int`
+- `healthFailures: int`
+- `closed: bool`
+
+### `ConnectionPool.init`
+
+```up
+func ConnectionPool.init(factory: () -> DbDriver, config: PoolConfig = PoolConfig()) -> ConnectionPool
+```
+
+Create a ConnectionPool backed by a driver factory closure.
+
+Parameters:
+- `factory`: Closure creating a new DbDriver connection on demand.
+- `config`: PoolConfig controlling sizing, timeouts, and health checks.
+
+### `ConnectionPool.acquire`
+
+```up
+func ConnectionPool.acquire() -> PoolLease
+```
+
+Acquire a healthy connection from the pool, waiting up to `acquireTimeoutMs` if saturated.
+
+Returns: RAII PoolLease releasing the connection automatically on `close()`.
+
+### `ConnectionPool.releaseConn`
+
+```up
+func ConnectionPool.releaseConn(pc: PooledConn) -> nil
+```
+
+Return a leased PooledConn back into the idle pool (or close it if pool is closed/unhealthy).
+
+Parameters:
+- `pc`: PooledConn being returned.
+
+### `ConnectionPool.evictIdle`
+
+```up
+func ConnectionPool.evictIdle() -> int
+```
+
+Evict idle connections exceeding `idleTimeoutMs` while preserving `minConns`.
+
+Returns: Number of evicted connections.
+
+### `ConnectionPool.stats`
+
+```up
+func ConnectionPool.stats() -> PoolStats
+```
+
+Return a consistent snapshot of pool statistics.
+
+Returns: PoolStats metrics snapshot.
+
+### `ConnectionPool.close`
+
+```up
+func ConnectionPool.close() -> nil
+```
+
+Close all idle connections and release the underlying mutex deterministically.
+
+### `PoolLease`
+
+```up
+class PoolLease
+```
+
+RAII lease over a pooled database connection compatible with `with pool.acquire() as lease { ... }`.
+
+Fields:
+- `pool: ConnectionPool`
+- `conn: PooledConn`
+- `released: bool`
+
+### `PoolLease.init`
+
+```up
+func PoolLease.init(pool: ConnectionPool, conn: PooledConn) -> PoolLease
+```
+
+Construct a PoolLease bound to its owning pool and connection.
+
+Parameters:
+- `pool`: Owning ConnectionPool.
+- `conn`: Leased PooledConn.
+
+### `PoolLease.driver`
+
+```up
+func PoolLease.driver() -> DbDriver
+```
+
+Access the leased DbDriver instance.
+
+Returns: Active DbDriver.
+
+### `PoolLease.close`
+
+```up
+func PoolLease.close() -> nil
+```
+
+Release the connection back to the pool (idempotent; called automatically by `with`).
+
+### `ReplicaRouter`
+
+```up
+class ReplicaRouter
+```
+
+Read/Write Replica router directing write queries to primary and read queries round-robin across replicas.
+
+Fields:
+- `primary: DbDriver`
+- `replicas: List<DbDriver>`
+- `rrCursor: int`
+- `readCount: int`
+- `writeCount: int`
+
+### `ReplicaRouter.init`
+
+```up
+func ReplicaRouter.init(primary: DbDriver, replicas: List<DbDriver> = List<DbDriver>()) -> ReplicaRouter
+```
+
+Create a ReplicaRouter with a primary writer and optional read replicas.
+
+Parameters:
+- `primary`: Primary read-write DbDriver.
+- `replicas`: Optional list of read-only replica DbDrivers.
+
+### `ReplicaRouter.addReplica`
+
+```up
+func ReplicaRouter.addReplica(replica: DbDriver) -> nil
+```
+
+Register an additional read replica driver.
+
+Parameters:
+- `replica`: Read-only DbDriver.
+
+### `ReplicaRouter.forWrite`
+
+```up
+func ReplicaRouter.forWrite() -> DbDriver
+```
+
+Select the writer driver (always primary).
+
+Returns: Primary DbDriver.
+
+### `ReplicaRouter.forRead`
+
+```up
+func ReplicaRouter.forRead(forcePrimary: bool = false) -> DbDriver
+```
+
+Select a healthy read driver (round-robin across replicas, falling back to primary).
+
+Parameters:
+- `forcePrimary`: When true (for example inside a transaction or read-after-write), always return primary.
+
+Returns: Selected DbDriver.
+
+### `ReplicaRouter.closeReplicas`
+
+```up
+func ReplicaRouter.closeReplicas() -> nil
+```
+
+Close all replica connections (primary is closed by its owner).
+
+<a id="database"></a>
+## High-Level Database, Transactions & DbQuery
+
+Unified Database facade, RAII Transaction/SavepointScope, fluent DbQuery, bulk insertMany, upsert, optimistic locking, soft delete, and N+1-free preloading.
+
+### `SavepointScope`
+
+```up
+class SavepointScope
+```
+
+RAII savepoint guard compatible with `with tx.savepointScope("sp1") as sp { ... }`. Automatically rolls back to the savepoint on scope exit unless `release()` is called.
+
+Fields:
+- `driver: DbDriver`
+- `name: str`
+- `finished: bool`
+
+### `SavepointScope.init`
+
+```up
+func SavepointScope.init(driver: DbDriver, name: str) -> SavepointScope
+```
+
+Create and immediately start a named savepoint.
+
+Parameters:
+- `driver`: Active transaction DbDriver.
+- `name`: Savepoint identifier.
+
+### `SavepointScope.release`
+
+```up
+func SavepointScope.release() -> nil
+```
+
+Release this savepoint and keep its mutations.
+
+### `SavepointScope.rollback`
+
+```up
+func SavepointScope.rollback() -> nil
+```
+
+Explicitly roll back to this savepoint.
+
+### `SavepointScope.close`
+
+```up
+func SavepointScope.close() -> nil
+```
+
+RAII cleanup invoked automatically by `with`: rolls back if neither released nor rolled back.
+
+### `Database`
+
+```up
+class Database
+```
+
+High-level ORM Database handle unifying multi-DB drivers, schema registry, replica routing, hooks, query logging, and transactions.
+
+Fields:
+- `router: ReplicaRouter`
+- `schema: SchemaRegistry`
+- `hooks: HookRegistry`
+- `logger: QueryLogger`
+- `stmtCache: PreparedStmtLru`
+- `strictLazyMode: bool`
+- `inTx: bool`
+- `cancelHandle: int`
+- `faultKinds: List<int>`
+- `faultMessages: List<str>`
+- `faultStates: List<str>`
+- `table: str,`
+- `values: Map<str, SqlValue>,`
+- `conflictCols: List<str>,`
+- `updateCols: List<str>,`
+- `table: str,`
+- `pkVal: SqlValue,`
+- `values: Map<str, SqlValue>,`
+
+### `Database.init`
+
+```up
+func Database.init(primary: DbDriver, config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database
+```
+
+Construct a Database wrapping a primary DbDriver and optional configuration.
+
+Parameters:
+- `primary`: Primary read-write DbDriver.
+- `config`: Optional PoolConfig settings (stmt cache capacity, strictLazyMode).
+- `encryptionKey`: Optional secret key for `@encrypted` columns.
+
+### `Database.dialect`
+
+```up
+func Database.dialect() -> SqlDialect
+```
+
+Return the primary SqlDialect instance.
+
+Returns: Active SqlDialect.
+
+### `Database.dialectKind`
+
+```up
+func Database.dialectKind() -> int
+```
+
+Return the active DialectKind variant.
+
+Returns: DialectKind enum value.
+
+### `Database.driverName`
+
+```up
+func Database.driverName() -> str
+```
+
+Return the primary driver name.
+
+Returns: Driver identifier string.
+
+### `Database.addReadReplica`
+
+```up
+func Database.addReadReplica(replica: DbDriver) -> nil
+```
+
+Attach a read-only replica DbDriver for automatic read/write routing.
+
+Parameters:
+- `replica`: Read replica DbDriver.
+
+### `Database.setCancelToken`
+
+```up
+func Database.setCancelToken(token: int) -> nil
+```
+
+Attach a cooperative cancellation token handle (`cancel.new()` / `cancel.withTimeout(ms)`).
+
+Parameters:
+- `token`: Cancel handle (0 to clear).
+
+### `Database.queueFault`
+
+```up
+func Database.queueFault(kind: int, message: str, sqlState: str = "", times: int = 1) -> nil
+```
+
+Queue one or more synthetic faults to fire on the next Database operations (used by testing fault injection).
+
+Parameters:
+- `kind`: OrmErrorKind to throw.
+- `message`: Synthetic error message.
+- `sqlState`: Optional ANSI SQLSTATE code.
+- `times`: Number of consecutive operations that should fail.
+
+### `Database.clearFaults`
+
+```up
+func Database.clearFaults() -> nil
+```
+
+Clear any pending synthetic faults queued on this Database.
+
+### `Database.checkCancelled`
+
+```up
+func Database.checkCancelled() -> nil
+```
+
+Check whether the attached cancellation token or a queued synthetic fault has fired.
+
+### `Database.ping`
+
+```up
+func Database.ping() -> bool
+```
+
+Ping the primary database connection.
+
+Returns: True when healthy.
+
+### `Database.close`
+
+```up
+func Database.close() -> nil
+```
+
+Close primary and replica connections deterministically (compatible with `with db as d { ... }`).
+
+### `Database.registerTable`
+
+```up
+func Database.registerTable(meta: TableMeta, validate: bool = true) -> nil
+```
+
+Register and validate a declarative TableMeta schema.
+
+Parameters:
+- `meta`: TableMeta (from `schemaOf<T>()` or explicit builder).
+- `validate`: Throw SchemaValidationError if invalid (default true).
+
+### `Database.createTable`
+
+```up
+func Database.createTable(meta: TableMeta, ifNotExists: bool = true) -> nil
+```
+
+Create a single table (and its declared indexes) in the database.
+
+Parameters:
+- `meta`: TableMeta to materialize.
+- `ifNotExists`: Emit IF NOT EXISTS (default true).
+
+### `Database.syncSchema`
+
+```up
+func Database.syncSchema() -> nil
+```
+
+Materialize all registered tables in the database (`CREATE TABLE IF NOT EXISTS`).
+
+### `Database.dropTable`
+
+```up
+func Database.dropTable(table: str, ifExists: bool = true) -> nil
+```
+
+Drop a table by name.
+
+Parameters:
+- `table`: Table name.
+- `ifExists`: Emit IF EXISTS (default true).
+
+### `Database.tx`
+
+```up
+func Database.tx(isolation: int = IsolationLevel.ReadCommitted) -> Transaction
+```
+
+Start a RAII Transaction compatible with `with db.tx() as tx { ...; tx.commit() }`. Automatically rolls back if the scope exits without calling `tx.commit()`.
+
+Parameters:
+- `isolation`: IsolationLevel (default ReadCommitted).
+
+Returns: Active RAII Transaction handle.
+
+### `Database.transaction`
+
+```up
+func Database.transaction(fn: (Transaction) -> nil, isolation: int = IsolationLevel.ReadCommitted) -> nil
+```
+
+Execute a closure inside a transaction: auto-commits on normal return, auto-rolls back on throw.
+
+Parameters:
+- `fn`: Transaction body closure receiving the Transaction handle.
+- `isolation`: IsolationLevel (default ReadCommitted).
+
+### `Database.query`
+
+```up
+func Database.query(table: str, alias: str = "") -> DbQuery
+```
+
+Create a fluent DbQuery bound to this Database for left-to-right chaining.
+
+Parameters:
+- `table`: Primary table name.
+- `alias`: Optional table alias.
+
+Returns: Fluent DbQuery instance.
+
+### `Database.table`
+
+```up
+func Database.table(name: str, alias: str = "") -> QueryableTable
+```
+
+Return a first-class `upquery`-compatible QueryableTable source for SQL pushdown.
+
+Parameters:
+- `name`: Table name.
+- `alias`: Optional table alias.
+
+Returns: QueryableTable pushdown handle.
+
+### `Database.execQueryable`
+
+```up
+func Database.execQueryable(qt: QueryableTable) -> ResultSet
+```
+
+Compile and execute a `QueryableTable` pushdown query directly against the database.
+
+Parameters:
+- `qt`: QueryableTable carrying accumulated `upquery` clauses.
+
+Returns: ResultSet from SQL pushdown execution.
+
+### `Database.applySoftDeleteFilter`
+
+```up
+func Database.applySoftDeleteFilter(spec: QuerySpec) -> QuerySpec
+```
+
+Apply default `@softDelete` filter (`deleted_at IS NULL`) to a QuerySpec copy when applicable.
+
+### `Database.decryptResultSet`
+
+```up
+func Database.decryptResultSet(table: str, rs: ResultSet) -> ResultSet
+```
+
+Decrypt any `@encrypted` columns across all rows in a ResultSet.
+
+### `Database.executeQuerySpec`
+
+```up
+func Database.executeQuerySpec(spec: QuerySpec) -> ResultSet
+```
+
+Execute a QuerySpec IR, routing reads to replicas (unless in transaction or locked), caching prepared SQL, and logging latency.
+
+Parameters:
+- `spec`: QuerySpec IR to execute.
+
+Returns: ResultSet.
+
+### `Database.executeQueryWithRelations`
+
+```up
+func Database.executeQueryWithRelations(spec: QuerySpec) -> List<HydratedRow>
+```
+
+Execute a QuerySpec and eagerly preload all declared `.include(...)` relations without N+1 queries.
+
+Parameters:
+- `spec`: QuerySpec IR with one or more IncludeSpec entries.
+
+Returns: List of HydratedRow objects containing parent rows and attached child rows.
+
+### `Database.preloadRelationBatch`
+
+```up
+func Database.preloadRelationBatch(rel: RelationMeta, parents: List<HydratedRow>) -> nil
+```
+
+Preload a single RelationMeta across all parent HydratedRows using a single batched `IN (...)` query (0 N+1).
+
+### `Database.lazyLoadRelation`
+
+```up
+func Database.lazyLoadRelation(table: str, parentRow: Row, relName: str) -> List<Row>
+```
+
+Lazily load a relation for a single parent row — blocked automatically with StrictLazyLoadError when `strictLazyMode == true`.
+
+Parameters:
+- `table`: Parent table name.
+- `parentRow`: Parent Row.
+- `relName`: Relation name.
+
+Returns: List of related rows.
+
+### `Database.insert`
+
+```up
+func Database.insert(table: str, values: Map<str, SqlValue>, returningCols: List<str> = List<str>()) -> ExecResult
+```
+
+Insert a single row with lifecycle hooks, automatic `@createdAt`/`@updatedAt`/`@version`, and field encryption.
+
+Parameters:
+- `table`: Target table name.
+- `values`: Column/field value map.
+- `returningCols`: Optional RETURNING columns.
+
+Returns: ExecResult with affectedRows, lastInsertId, and optional returning ResultSet.
+
+### `Database.insertMany`
+
+```up
+func Database.insertMany(table: str, rows: List<Map<str, SqlValue>>, batchSize: int = 200) -> int
+```
+
+Insert many rows using automatic batch chunking for optimal throughput and parameter-limit safety.
+
+Parameters:
+- `table`: Target table name.
+- `rows`: List of field/column value maps.
+- `batchSize`: Maximum rows per INSERT statement (default 200).
+
+Returns: Total inserted row count.
+
+### `Database.upsert`
+
+```up
+func Database.upsert(table: str, values: Map<str, SqlValue>, conflictCols: List<str>, updateCols: List<str>, returningCols: List<str> = List<str>()) -> ExecResult
+```
+
+Execute a portable UPSERT (`ON CONFLICT`, `ON DUPLICATE KEY UPDATE`, or `MERGE INTO`).
+
+Parameters:
+- `table`: Target table name.
+- `values`: Column values.
+- `conflictCols`: Unique/PK columns identifying conflict.
+- `updateCols`: Columns updated on conflict (empty for DO NOTHING).
+- `returningCols`: Optional RETURNING columns.
+
+Returns: ExecResult.
+
+### `Database.update`
+
+```up
+func Database.update(table: str, pkVal: SqlValue, values: Map<str, SqlValue>, expectedVersion: int = -1, returningCols: List<str> = List<str>()) -> ExecResult
+```
+
+Update a row by primary key, automatically enforcing `@version` optimistic locking when `expectedVersion >= 0`.
+
+Parameters:
+- `table`: Target table name.
+- `pkVal`: Primary key SqlValue.
+- `values`: Partial column update map.
+- `expectedVersion`: Expected `@version` value for optimistic locking (-1 to skip version check).
+- `returningCols`: Optional RETURNING columns.
+
+Returns: ExecResult (throws OptimisticLockError when expectedVersion mismatches).
+
+### `Database.updateWhere`
+
+```up
+func Database.updateWhere(table: str, pred: Expr, values: Map<str, SqlValue>, returningCols: List<str> = List<str>()) -> ExecResult
+```
+
+Update all rows matching a WHERE predicate expression.
+
+Parameters:
+- `table`: Target table name.
+- `pred`: WHERE predicate Expr.
+- `values`: Partial column update map.
+- `returningCols`: Optional RETURNING columns.
+
+Returns: ExecResult.
+
+### `Database.delete`
+
+```up
+func Database.delete(table: str, pkVal: SqlValue) -> ExecResult
+```
+
+Delete a row by primary key — automatically performs a soft delete when `@softDelete` is declared on the table.
+
+Parameters:
+- `table`: Target table name.
+- `pkVal`: Primary key SqlValue.
+
+Returns: ExecResult.
+
+### `Database.hardDelete`
+
+```up
+func Database.hardDelete(table: str, pkVal: SqlValue) -> ExecResult
+```
+
+Permanently delete a row by primary key even on tables with `@softDelete`.
+
+Parameters:
+- `table`: Target table name.
+- `pkVal`: Primary key SqlValue.
+
+Returns: ExecResult.
+
+### `Database.restore`
+
+```up
+func Database.restore(table: str, pkVal: SqlValue) -> ExecResult
+```
+
+Restore a soft-deleted row by setting its `@softDelete` column back to NULL.
+
+Parameters:
+- `table`: Target table name.
+- `pkVal`: Primary key SqlValue.
+
+Returns: ExecResult.
+
+### `Database.deleteWhere`
+
+```up
+func Database.deleteWhere(table: str, pred: Expr, returningCols: List<str> = List<str>()) -> ExecResult
+```
+
+Permanently delete all rows matching a WHERE predicate expression.
+
+Parameters:
+- `table`: Target table name.
+- `pred`: WHERE predicate Expr.
+- `returningCols`: Optional RETURNING columns.
+
+Returns: ExecResult.
+
+### `Database.rawQuery`
+
+```up
+func Database.rawQuery(sql: str, params: List<SqlValue>) -> ResultSet
+```
+
+Execute a parameterized raw SQL SELECT escape hatch (parameter list is mandatory for SQL injection safety).
+
+Parameters:
+- `sql`: Raw SQL query with dialect placeholders.
+- `params`: Ordered bound SqlValue list.
+
+Returns: ResultSet.
+
+### `Database.rawExec`
+
+```up
+func Database.rawExec(sql: str, params: List<SqlValue>) -> ExecResult
+```
+
+Execute a parameterized raw SQL DML/DDL escape hatch (parameter list is mandatory).
+
+Parameters:
+- `sql`: Raw SQL statement with dialect placeholders.
+- `params`: Ordered bound SqlValue list.
+
+Returns: ExecResult.
+
+### `Transaction`
+
+```up
+class Transaction
+```
+
+RAII Transaction handle compatible with `with db.tx() as tx { ...; tx.commit() }`. Rolls back automatically on early return or thrown exception if `commit()` has not been invoked.
+
+Fields:
+- `db: Database`
+- `isolation: int`
+- `committed: bool`
+- `rolledBack: bool`
+
+### `Transaction.init`
+
+```up
+func Transaction.init(db: Database, isolation: int = IsolationLevel.ReadCommitted) -> Transaction
+```
+
+Begin a database transaction on the owning Database's primary connection.
+
+Parameters:
+- `db`: Owning Database.
+- `isolation`: IsolationLevel variant.
+
+### `Transaction.commit`
+
+```up
+func Transaction.commit() -> nil
+```
+
+Commit this transaction permanently.
+
+### `Transaction.rollback`
+
+```up
+func Transaction.rollback() -> nil
+```
+
+Roll back all changes performed in this transaction.
+
+### `Transaction.close`
+
+```up
+func Transaction.close() -> nil
+```
+
+RAII cleanup invoked automatically at the end of a `with` block: rolls back if uncommitted.
+
+### `Transaction.savepoint`
+
+```up
+func Transaction.savepoint(name: str) -> nil
+```
+
+Create a named nested savepoint inside this transaction.
+
+Parameters:
+- `name`: Savepoint identifier.
+
+### `Transaction.releaseSavepoint`
+
+```up
+func Transaction.releaseSavepoint(name: str) -> nil
+```
+
+Release a named nested savepoint.
+
+Parameters:
+- `name`: Savepoint identifier.
+
+### `Transaction.rollbackTo`
+
+```up
+func Transaction.rollbackTo(name: str) -> nil
+```
+
+Roll back to a named nested savepoint without aborting the outer transaction.
+
+Parameters:
+- `name`: Savepoint identifier.
+
+### `Transaction.savepointScope`
+
+```up
+func Transaction.savepointScope(name: str) -> SavepointScope
+```
+
+Open a RAII savepoint guard compatible with `with tx.savepointScope("sp1") as sp { ...; sp.release() }`.
+
+Parameters:
+- `name`: Savepoint identifier.
+
+Returns: SavepointScope RAII guard.
+
+### `Transaction.query`
+
+```up
+func Transaction.query(table: str, alias: str = "") -> DbQuery
+```
+
+Start a fluent DbQuery inside this transaction (always routed to primary).
+
+Parameters:
+- `table`: Table name.
+- `alias`: Optional alias.
+
+Returns: DbQuery bound to the active transaction.
+
+### `Transaction.insert`
+
+```up
+func Transaction.insert(table: str, values: Map<str, SqlValue>, returningCols: List<str> = List<str>()) -> ExecResult
+```
+
+Insert a row inside this transaction.
+
+### `Transaction.update`
+
+```up
+func Transaction.update(table: str, pkVal: SqlValue, values: Map<str, SqlValue>, expectedVersion: int = -1) -> ExecResult
+```
+
+Update a row by primary key inside this transaction.
+
+### `Transaction.delete`
+
+```up
+func Transaction.delete(table: str, pkVal: SqlValue) -> ExecResult
+```
+
+Delete a row by primary key inside this transaction.
+
+### `Transaction.rawQuery`
+
+```up
+func Transaction.rawQuery(sql: str, params: List<SqlValue>) -> ResultSet
+```
+
+Execute parameterized raw SQL query inside this transaction.
+
+### `Transaction.rawExec`
+
+```up
+func Transaction.rawExec(sql: str, params: List<SqlValue>) -> ExecResult
+```
+
+Execute parameterized raw SQL DML inside this transaction.
+
+### `DbQuery`
+
+```up
+class DbQuery
+```
+
+Fluent executable query combining QueryBuilder left-to-right chaining with direct Database execution.
+
+Fields:
+- `db: Database`
+- `qb: QueryBuilder`
+
+### `DbQuery.init`
+
+```up
+func DbQuery.init(db: Database, table: str, alias: str = "") -> DbQuery
+```
+
+Create a DbQuery bound to a Database and primary table.
+
+Parameters:
+- `db`: Target Database.
+- `table`: Table name.
+- `alias`: Optional table alias.
+
+### `DbQuery.alias`
+
+```up
+func DbQuery.alias(a: str) -> DbQuery
+```
+
+Assign a primary table alias.
+
+### `DbQuery.select`
+
+```up
+func DbQuery.select(cols: List<str>) -> DbQuery
+```
+
+Project column names.
+
+### `DbQuery.selectExpr`
+
+```up
+func DbQuery.selectExpr(expr: Expr) -> DbQuery
+```
+
+Project an expression.
+
+### `DbQuery.selectSubquery`
+
+```up
+func DbQuery.selectSubquery(sub: QueryBuilder, aliasName: str) -> DbQuery
+```
+
+Project a scalar subquery.
+
+### `DbQuery.distinct`
+
+```up
+func DbQuery.distinct() -> DbQuery
+```
+
+Apply DISTINCT.
+
+### `DbQuery.distinctOn`
+
+```up
+func DbQuery.distinctOn(cols: List<Expr>) -> DbQuery
+```
+
+Apply DISTINCT ON.
+
+### `DbQuery.withCte`
+
+```up
+func DbQuery.withCte(name: str, sub: QueryBuilder, cols: List<str> = List<str>()) -> DbQuery
+```
+
+Attach a WITH CTE.
+
+### `DbQuery.withRecursive`
+
+```up
+func DbQuery.withRecursive(name: str, cols: List<str>, rawBody: str, params: List<SqlValue> = List<SqlValue>()) -> DbQuery
+```
+
+Attach a WITH RECURSIVE CTE.
+
+### `DbQuery.join`
+
+```up
+func DbQuery.join(table: str, onExpr: Expr, aliasName: str = "") -> DbQuery
+```
+
+Append an INNER JOIN.
+
+### `DbQuery.leftJoin`
+
+```up
+func DbQuery.leftJoin(table: str, onExpr: Expr, aliasName: str = "") -> DbQuery
+```
+
+Append a LEFT JOIN.
+
+### `DbQuery.rightJoin`
+
+```up
+func DbQuery.rightJoin(table: str, onExpr: Expr, aliasName: str = "") -> DbQuery
+```
+
+Append a RIGHT JOIN.
+
+### `DbQuery.fullJoin`
+
+```up
+func DbQuery.fullJoin(table: str, onExpr: Expr, aliasName: str = "") -> DbQuery
+```
+
+Append a FULL OUTER JOIN.
+
+### `DbQuery.crossJoin`
+
+```up
+func DbQuery.crossJoin(table: str, aliasName: str = "") -> DbQuery
+```
+
+Append a CROSS JOIN.
+
+### `DbQuery.lateralJoin`
+
+```up
+func DbQuery.lateralJoin(sub: QueryBuilder, aliasName: str) -> DbQuery
+```
+
+Append a LATERAL JOIN.
+
+### `DbQuery.filter`
+
+```up
+func DbQuery.filter(pred: Expr) -> DbQuery
+```
+
+Append a WHERE predicate.
+
+### `DbQuery.andWhere`
+
+```up
+func DbQuery.andWhere(pred: Expr) -> DbQuery
+```
+
+Append an AND WHERE predicate.
+
+### `DbQuery.orWhere`
+
+```up
+func DbQuery.orWhere(pred: Expr) -> DbQuery
+```
+
+Combine an OR WHERE predicate.
+
+### `DbQuery.whereInSubquery`
+
+```up
+func DbQuery.whereInSubquery(colName: str, sub: QueryBuilder) -> DbQuery
+```
+
+Filter by `col IN (subquery)`.
+
+### `DbQuery.whereNotInSubquery`
+
+```up
+func DbQuery.whereNotInSubquery(colName: str, sub: QueryBuilder) -> DbQuery
+```
+
+Filter by `col NOT IN (subquery)`.
+
+### `DbQuery.whereExists`
+
+```up
+func DbQuery.whereExists(sub: QueryBuilder) -> DbQuery
+```
+
+Filter by `EXISTS (subquery)`.
+
+### `DbQuery.whereNotExists`
+
+```up
+func DbQuery.whereNotExists(sub: QueryBuilder) -> DbQuery
+```
+
+Filter by `NOT EXISTS (subquery)`.
+
+### `DbQuery.groupBy`
+
+```up
+func DbQuery.groupBy(cols: List<str>) -> DbQuery
+```
+
+Add GROUP BY columns.
+
+### `DbQuery.groupByExpr`
+
+```up
+func DbQuery.groupByExpr(expr: Expr) -> DbQuery
+```
+
+Add a GROUP BY expression.
+
+### `DbQuery.having`
+
+```up
+func DbQuery.having(pred: Expr) -> DbQuery
+```
+
+Add a HAVING predicate.
+
+### `DbQuery.orderBy`
+
+```up
+func DbQuery.orderBy(colName: str) -> DbQuery
+```
+
+Add ascending ORDER BY column.
+
+### `DbQuery.orderByDesc`
+
+```up
+func DbQuery.orderByDesc(colName: str) -> DbQuery
+```
+
+Add descending ORDER BY column.
+
+### `DbQuery.orderByExpr`
+
+```up
+func DbQuery.orderByExpr(expr: Expr, dir: int = SortDir.Asc) -> DbQuery
+```
+
+Add ORDER BY expression.
+
+### `DbQuery.limit`
+
+```up
+func DbQuery.limit(n: int) -> DbQuery
+```
+
+Set LIMIT.
+
+### `DbQuery.take`
+
+```up
+func DbQuery.take(n: int) -> DbQuery
+```
+
+Set LIMIT (alias).
+
+### `DbQuery.offset`
+
+```up
+func DbQuery.offset(n: int) -> DbQuery
+```
+
+Set OFFSET.
+
+### `DbQuery.skip`
+
+```up
+func DbQuery.skip(n: int) -> DbQuery
+```
+
+Set OFFSET (alias).
+
+### `DbQuery.paginate`
+
+```up
+func DbQuery.paginate(page: int, pageSize: int) -> DbQuery
+```
+
+Apply offset pagination.
+
+### `DbQuery.afterCursor`
+
+```up
+func DbQuery.afterCursor(keyCol: str, cursorVal: SqlValue?, pageSize: int, desc: bool = false) -> DbQuery
+```
+
+Apply keyset (cursor) pagination.
+
+### `DbQuery.forUpdate`
+
+```up
+func DbQuery.forUpdate() -> DbQuery
+```
+
+Lock rows FOR UPDATE.
+
+### `DbQuery.forShare`
+
+```up
+func DbQuery.forShare() -> DbQuery
+```
+
+Lock rows FOR SHARE.
+
+### `DbQuery.skipLocked`
+
+```up
+func DbQuery.skipLocked() -> DbQuery
+```
+
+Add SKIP LOCKED.
+
+### `DbQuery.noWait`
+
+```up
+func DbQuery.noWait() -> DbQuery
+```
+
+Add NOWAIT.
+
+### `DbQuery.include`
+
+```up
+func DbQuery.include(relName: str, strategy: int = IncludeStrategy.BatchIn) -> DbQuery
+```
+
+Eagerly include a relation.
+
+### `DbQuery.preload`
+
+```up
+func DbQuery.preload(relName: str) -> DbQuery
+```
+
+Preload a relation using batched `IN`.
+
+### `DbQuery.withTrashed`
+
+```up
+func DbQuery.withTrashed() -> DbQuery
+```
+
+Include soft-deleted rows.
+
+### `DbQuery.toSql`
+
+```up
+func DbQuery.toSql() -> CompiledSql
+```
+
+Compile this query to SQL + bound parameters without executing.
+
+Returns: CompiledSql for the active Database dialect.
+
+### `DbQuery.all`
+
+```up
+func DbQuery.all() -> ResultSet
+```
+
+Execute the query and return the full ResultSet.
+
+Returns: ResultSet.
+
+### `DbQuery.allWithRelations`
+
+```up
+func DbQuery.allWithRelations() -> List<HydratedRow>
+```
+
+Execute the query and eagerly hydrate all requested `.include()`/`.preload()` relations.
+
+Returns: List of HydratedRow objects.
+
+### `DbQuery.first`
+
+```up
+func DbQuery.first() -> Row?
+```
+
+Execute the query with `LIMIT 1` and return the first Row or nil.
+
+Returns: First Row or nil.
+
+### `DbQuery.one`
+
+```up
+func DbQuery.one() -> Row
+```
+
+Execute the query with `LIMIT 1` and return the single Row or throw NotFoundError.
+
+Returns: First Row.
+
+### `DbQuery.count`
+
+```up
+func DbQuery.count() -> int
+```
+
+Execute a `SELECT COUNT(*)` aggregate using the current filters/joins and return the integer count.
+
+Returns: Matching row count.
+
+### `DbQuery.exists`
+
+```up
+func DbQuery.exists() -> bool
+```
+
+Return true when at least one row matches the query.
+
+Returns: True if matching rows exist.
+
+### `dbMemory`
+
+```up
+func dbMemory(config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database
+```
+
+Open a pure-`up` zero-dependency In-Memory Database.
+
+Parameters:
+- `config`: Optional PoolConfig.
+- `encryptionKey`: Optional key for `@encrypted` columns.
+
+Returns: Ready-to-use Database backed by MemoryDriver.
+
+### `dbSqlite`
+
+```up
+func dbSqlite(path: str = ":memory:", config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database
+```
+
+Open a native SQLite 3 Database (`:memory:` or file path).
+
+Parameters:
+- `path`: SQLite file path or ":memory:".
+- `config`: Optional PoolConfig.
+- `encryptionKey`: Optional key for `@encrypted` columns.
+
+Returns: Ready-to-use Database backed by SqliteDriver.
+
+### `dbPostgres`
+
+```up
+func dbPostgres(dsnUri: str, config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database
+```
+
+Open a native PostgreSQL Wire Protocol v3 Database.
+
+Parameters:
+- `dsnUri`: PostgreSQL URI (`postgres://user:pass@host:5432/db`).
+- `config`: Optional PoolConfig.
+- `encryptionKey`: Optional key for `@encrypted` columns.
+
+Returns: Connected Database backed by PostgresDriver.
+
+### `dbMysql`
+
+```up
+func dbMysql(dsnUri: str, config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database
+```
+
+Open a native MySQL 8 Wire Protocol Database.
+
+Parameters:
+- `dsnUri`: MySQL URI (`mysql://user:pass@host:3306/db`).
+- `config`: Optional PoolConfig.
+- `encryptionKey`: Optional key for `@encrypted` columns.
+
+Returns: Connected Database backed by MysqlDriver.
+
+### `dbMariaDb`
+
+```up
+func dbMariaDb(dsnUri: str, config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database
+```
+
+Open a native MariaDB Wire Protocol Database.
+
+Parameters:
+- `dsnUri`: MariaDB URI (`mysql://user:pass@host:3306/db`).
+- `config`: Optional PoolConfig.
+- `encryptionKey`: Optional key for `@encrypted` columns.
+
+Returns: Connected Database backed by MysqlDriver in MariaDB mode.
+
+### `dbMssql`
+
+```up
+func dbMssql(dsnUri: str, config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database
+```
+
+Open a Microsoft SQL Server Database via ODBC.
+
+Parameters:
+- `dsnUri`: MSSQL URI (`mssql://user:pass@host:1433/db`).
+- `config`: Optional PoolConfig.
+- `encryptionKey`: Optional key for `@encrypted` columns.
+
+Returns: Connected Database backed by MssqlDriver.
+
+### `dbOracle`
+
+```up
+func dbOracle(dsnUri: str, config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database
+```
+
+Open an Oracle Database via ODPI-C / OCI.
+
+Parameters:
+- `dsnUri`: Oracle URI (`oracle://user:pass@host:1521/ORCLPDB1`).
+- `config`: Optional PoolConfig.
+- `encryptionKey`: Optional key for `@encrypted` columns.
+
+Returns: Connected Database backed by OracleDriver.
+
+### `dbDuckDb`
+
+```up
+func dbDuckDb(path: str = ":memory:", config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database
+```
+
+Open a DuckDB OLAP Database.
+
+Parameters:
+- `path`: DuckDB file path or ":memory:".
+- `config`: Optional PoolConfig.
+- `encryptionKey`: Optional key for `@encrypted` columns.
+
+Returns: Connected Database backed by DuckDbDriver.
+
+### `dbCockroach`
+
+```up
+func dbCockroach(dsnUri: str, config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database
+```
+
+Open a CockroachDB Database over PostgreSQL wire v3 with automatic serializable retry.
+
+Parameters:
+- `dsnUri`: CockroachDB URI (`postgresql://root@host:26257/defaultdb`).
+- `config`: Optional PoolConfig.
+- `encryptionKey`: Optional key for `@encrypted` columns.
+
+Returns: Connected Database backed by CockroachDriver.
+
+### `dbLibSql`
+
+```up
+func dbLibSql(localPath: str = ":memory:", remoteUrl: str = "", authToken: str = "", config: PoolConfig = PoolConfig()) -> Database
+```
+
+Open a LibSQL / Turso Database.
+
+Parameters:
+- `localPath`: Local SQLite/LibSQL path or ":memory:".
+- `remoteUrl`: Optional Turso sync URL.
+- `authToken`: Optional Turso bearer token.
+- `config`: Optional PoolConfig.
+
+Returns: Connected Database backed by LibSqlDriver.
+
+### `dbFromDriver`
+
+```up
+func dbFromDriver(drv: DbDriver, config: PoolConfig = PoolConfig()) -> Database
+```
+
+Wrap any custom DbDriver implementation in a Database handle.
+
+Parameters:
+- `drv`: Custom DbDriver instance.
+- `config`: Optional PoolConfig.
+
+Returns: Database bound to `drv`.
+
+<a id="migrations-graph"></a>
+## Schema Snapshots, AST Diff & All-Dialect DDL
+
+Normalized SchemaGraph (JSON/TOML), structural AST Diff with destructive safety guards and Expand-Contract guidance, and multi-dialect UP/DOWN DDL compiler including SQLite table recreation.
+
+### `parseSqlTypeName`
+
+```up
+func parseSqlTypeName(name: str) -> int
+```
+
+Parse a canonical SqlType name back into a SqlType enum value.
+
+Parameters:
+- `name`: Canonical type name string (for example "int64", "str", "timestamptz").
+
+Returns: SqlType enum discriminant.
+
+### `SchemaGraph`
+
+```up
+class SchemaGraph
+```
+
+Normalized, deterministically ordered database schema snapshot supporting JSON/TOML serialization and diffing.
+
+Fields:
+- `version: str`
+- `dialect: int`
+- `tables: List<TableMeta>`
+
+### `SchemaGraph.init`
+
+```up
+func SchemaGraph.init(version: str = "0.1.0", dialect: int = DialectKind.Sqlite, tables: List<TableMeta> = List<TableMeta>()) -> SchemaGraph
+```
+
+Create a SchemaGraph snapshot.
+
+Parameters:
+- `version`: Snapshot semantic version or migration tag (for example "20260101_001").
+- `dialect`: Target DialectKind variant.
+- `tables`: List of TableMeta definitions (sorted deterministically by table name).
+
+### `SchemaGraph.findTable`
+
+```up
+func SchemaGraph.findTable(tableName: str) -> TableMeta?
+```
+
+Look up a TableMeta by physical SQL table name.
+
+Parameters:
+- `tableName`: Physical table name.
+
+Returns: Matching TableMeta or nil.
+
+### `SchemaGraph.tableNames`
+
+```up
+func SchemaGraph.tableNames() -> List<str>
+```
+
+Return sorted physical table names in this snapshot.
+
+Returns: List of table names.
+
+### `SchemaGraph.toJson`
+
+```up
+func SchemaGraph.toJson() -> str
+```
+
+Serialize this SchemaGraph into a canonical JSON snapshot string.
+
+Returns: Compact canonical JSON string.
+
+### `SchemaGraph.toToml`
+
+```up
+func SchemaGraph.toToml() -> str
+```
+
+Serialize this SchemaGraph into human-readable TOML format for version-controlled schema snapshots.
+
+Returns: TOML document string.
+
+### `sortTablesByName`
+
+```up
+func sortTablesByName(tables: List<TableMeta>) -> List<TableMeta>
+```
+
+Sort a list of TableMeta deterministically by tableName without mutating the caller's list.
+
+Parameters:
+- `tables`: Input list of TableMeta.
+
+Returns: Deterministically sorted copy.
+
+### `schemaGraphFromRegistry`
+
+```up
+func schemaGraphFromRegistry(reg: SchemaRegistry, version: str = "0.1.0", dialect: int = DialectKind.Sqlite) -> SchemaGraph
+```
+
+Build a SchemaGraph snapshot directly from a SchemaRegistry.
+
+Parameters:
+- `reg`: SchemaRegistry holding registered models.
+- `version`: Snapshot version label.
+- `dialect`: DialectKind enum value.
+
+Returns: Normalized SchemaGraph.
+
+### `parseDialectKindName`
+
+```up
+func parseDialectKindName(name: str) -> int
+```
+
+Parse a DialectKind from its lowercase string name.
+
+Parameters:
+- `name`: Dialect name (for example "postgres", "sqlite", "mysql").
+
+Returns: DialectKind enum value.
+
+### `schemaGraphFromJson`
+
+```up
+func schemaGraphFromJson(jsonText: str) -> SchemaGraph
+```
+
+Deserialize a SchemaGraph snapshot from canonical JSON generated by `SchemaGraph.toJson()`.
+
+Parameters:
+- `jsonText`: Canonical JSON snapshot string.
+
+Returns: Reconstructed SchemaGraph.
+
+### `effectiveColType`
+
+```up
+func effectiveColType(col: ColumnMeta) -> str
+```
+
+Effective normalized column type string for comparison and snapshot output.
+
+Parameters:
+- `col`: ColumnMeta to inspect.
+
+Returns: Length-qualified raw SQL type if specified, otherwise canonical sqlTypeName.
+
+### `isNarrowingTypeChange`
+
+```up
+func isNarrowingTypeChange(oldCol: ColumnMeta, newCol: ColumnMeta) -> bool
+```
+
+Determine whether changing a column's type from `oldCol` to `newCol` risks data loss (narrowing).
+
+Parameters:
+- `oldCol`: Previous ColumnMeta.
+- `newCol`: Target ColumnMeta.
+
+Returns: True when the type conversion is potentially narrowing or lossy.
+
+### `DiffOpKind`
+
+```up
+enum DiffOpKind
+```
+
+Schema diff operation kinds produced by the AST Diff engine.
+
+### `diffOpKindName`
+
+```up
+func diffOpKindName(kind: int) -> str
+```
+
+Return a canonical human-readable name for a DiffOpKind.
+
+Parameters:
+- `kind`: DiffOpKind enum value.
+
+Returns: Canonical operation name.
+
+### `SchemaDiffOp`
+
+```up
+class SchemaDiffOp
+```
+
+Single atomic schema diff operation with destructive-change classification and Expand-Contract guidance.
+
+Fields:
+- `kind: int`
+- `tableName: str`
+- `targetName: str`
+- `oldDetail: str`
+- `newDetail: str`
+- `destructive: bool`
+- `warning: str`
+- `expandContractGuide: str`
+- `kind: int,`
+- `tableName: str,`
+- `targetName: str,`
+
+### `SchemaDiffOp.init`
+
+```up
+func SchemaDiffOp.init(kind: int, tableName: str, targetName: str, oldDetail: str = "", newDetail: str = "", destructive: bool = false, warning: str = "", expandContractGuide: str = "") -> SchemaDiffOp
+```
+
+Create a SchemaDiffOp.
+
+Parameters:
+- `kind`: DiffOpKind variant.
+- `tableName`: Affected table name.
+- `targetName`: Column, index, constraint, or renamed-table target name.
+- `oldDetail`: Previous schema detail (for reporting/DOWN generation).
+- `newDetail`: New schema detail (for reporting/UP generation).
+- `destructive`: True when this change can drop data or fail on existing rows.
+- `warning`: Human-readable safety warning for destructive operations.
+- `expandContractGuide`: Actionable Expand-Contract zero-downtime migration guide.
+
+### `SchemaDiffOp.describe`
+
+```up
+func SchemaDiffOp.describe() -> str
+```
+
+Format this diff operation as a concise single-line summary.
+
+Returns: Summary string.
+
+### `SchemaDiff`
+
+```up
+class SchemaDiff
+```
+
+Complete structural diff between two SchemaGraphs with destructive safety enforcement.
+
+Fields:
+- `beforeGraph: SchemaGraph`
+- `afterGraph: SchemaGraph`
+- `ops: List<SchemaDiffOp>`
+
+### `SchemaDiff.init`
+
+```up
+func SchemaDiff.init(beforeGraph: SchemaGraph, afterGraph: SchemaGraph, ops: List<SchemaDiffOp>) -> SchemaDiff
+```
+
+Create a SchemaDiff between `beforeGraph` and `afterGraph`.
+
+Parameters:
+- `beforeGraph`: Baseline SchemaGraph.
+- `afterGraph`: Desired target SchemaGraph.
+- `ops`: Computed list of SchemaDiffOp items.
+
+### `SchemaDiff.isEmpty`
+
+```up
+func SchemaDiff.isEmpty() -> bool
+```
+
+Return true when both schemas are structurally identical.
+
+Returns: True if no operations are required.
+
+### `SchemaDiff.destructiveCount`
+
+```up
+func SchemaDiff.destructiveCount() -> int
+```
+
+Return the number of destructive operations in this diff.
+
+Returns: Count of destructive operations.
+
+### `SchemaDiff.hasDestructive`
+
+```up
+func SchemaDiff.hasDestructive() -> bool
+```
+
+Return true when at least one destructive operation is present.
+
+Returns: True if destructive changes exist.
+
+### `SchemaDiff.warnings`
+
+```up
+func SchemaDiff.warnings() -> List<str>
+```
+
+Collect all warning strings from destructive operations.
+
+Returns: List of warning messages including Expand-Contract guidance.
+
+### `SchemaDiff.summary`
+
+```up
+func SchemaDiff.summary() -> str
+```
+
+Render a multi-line human-readable summary of all diff operations.
+
+Returns: Formatted diff summary.
+
+### `SchemaDiff.assertSafe`
+
+```up
+func SchemaDiff.assertSafe(allowDestructive: bool = false) -> nil
+```
+
+Enforce the destructive-change safety guard, throwing MigrationError when destructive ops exist and `allowDestructive == false`.
+
+Parameters:
+- `allowDestructive`: Set true to explicitly acknowledge and permit destructive DDL.
+
+### `tableColumnSignature`
+
+```up
+func tableColumnSignature(t: TableMeta) -> str
+```
+
+Build a signature string for a TableMeta's column names/types to detect table renames.
+
+Parameters:
+- `t`: TableMeta to fingerprint.
+
+Returns: Canonical column-set signature string.
+
+### `indexSignature`
+
+```up
+func indexSignature(idx: IndexMeta) -> str
+```
+
+Build a canonical signature string for an IndexMeta.
+
+Parameters:
+- `idx`: IndexMeta to fingerprint.
+
+Returns: Canonical index signature string.
+
+### `fkSignature`
+
+```up
+func fkSignature(fk: ForeignKeyMeta) -> str
+```
+
+Build a canonical signature string for a ForeignKeyMeta.
+
+Parameters:
+- `fk`: ForeignKeyMeta to fingerprint.
+
+Returns: Canonical foreign-key signature string.
+
+### `diffSchemaGraphs`
+
+```up
+func diffSchemaGraphs(before: SchemaGraph, after: SchemaGraph) -> SchemaDiff
+```
+
+Compute a precise structural diff between two SchemaGraphs, classifying destructive changes and detecting table renames.
+
+Parameters:
+- `before`: Baseline SchemaGraph (current DB state).
+- `after`: Target SchemaGraph (desired model state).
+
+Returns: SchemaDiff containing ordered operations and safety metadata.
+
+### `DdlOptions`
+
+```up
+class DdlOptions
+```
+
+Options controlling dialect-specific DDL emission during schema diff compilation.
+
+Fields:
+- `allowDestructive: bool`
+- `concurrently: bool`
+- `indexMethod: str`
+
+### `DdlOptions.init`
+
+```up
+func DdlOptions.init(allowDestructive: bool = false, concurrently: bool = false, indexMethod: str = "") -> DdlOptions
+```
+
+Create DdlOptions.
+
+Parameters:
+- `allowDestructive`: Permit destructive operations (DROP TABLE/COLUMN, narrowing types, NOT NULL without DEFAULT).
+- `concurrently`: Emit `CREATE INDEX CONCURRENTLY` on PostgreSQL/CockroachDB when true.
+- `indexMethod`: Optional PostgreSQL index access method (`btree`, `gin`, `hash`).
+
+### `DdlPlan`
+
+```up
+class DdlPlan
+```
+
+Compiled UP and DOWN DDL migration plan produced for a specific SQL dialect.
+
+Fields:
+- `dialect: int`
+- `upSql: List<str>`
+- `downSql: List<str>`
+- `destructive: bool`
+- `warnings: List<str>`
+
+### `DdlPlan.init`
+
+```up
+func DdlPlan.init(dialect: int, upSql: List<str>, downSql: List<str>, destructive: bool, warnings: List<str>) -> DdlPlan
+```
+
+Create a DdlPlan.
+
+Parameters:
+- `dialect`: DialectKind enum value.
+- `upSql`: Ordered forward DDL statements.
+- `downSql`: Ordered rollback DDL statements.
+- `destructive`: True when any operation in the plan is destructive.
+- `warnings`: Human-readable warning messages.
+
+### `compileIndexDdl`
+
+```up
+func compileIndexDdl(d: SqlDialect, tableName: str, idx: IndexMeta, opts: DdlOptions) -> str
+```
+
+Compile a dialect-specific CREATE INDEX statement supporting PostgreSQL CONCURRENTLY and USING clauses.
+
+Parameters:
+- `d`: Target SqlDialect.
+- `tableName`: Table name.
+- `idx`: IndexMeta definition.
+- `opts`: DdlOptions controlling CONCURRENTLY / USING.
+
+Returns: Compiled CREATE INDEX SQL statement.
+
+### `compileDropIndexDdl`
+
+```up
+func compileDropIndexDdl(d: SqlDialect, tableName: str, idxName: str, concurrently: bool = false) -> str
+```
+
+Compile a dialect-specific DROP INDEX statement.
+
+Parameters:
+- `d`: Target SqlDialect.
+- `tableName`: Owning table name (required for MySQL/MariaDB/MSSQL).
+- `idxName`: Index name.
+- `concurrently`: Emit DROP INDEX CONCURRENTLY on PostgreSQL when true.
+
+Returns: Compiled DROP INDEX SQL statement.
+
+### `compileRenameTableDdl`
+
+```up
+func compileRenameTableDdl(d: SqlDialect, oldName: str, newName: str) -> str
+```
+
+Compile a dialect-specific RENAME TABLE statement.
+
+Parameters:
+- `d`: Target SqlDialect.
+- `oldName`: Existing table name.
+- `newName`: New table name.
+
+Returns: Compiled RENAME TABLE SQL statement.
+
+### `compileSqliteTableRecreation`
+
+```up
+func compileSqliteTableRecreation(d: SqlDialect, beforeTbl: TableMeta, afterTbl: TableMeta) -> List<str>
+```
+
+Compile a SQLite / LibSQL 12-step table-recreation sequence to work around ALTER TABLE limitations.
+
+Parameters:
+- `d`: SQLite/LibSQL SqlDialect.
+- `beforeTbl`: Original TableMeta.
+- `afterTbl`: Desired TableMeta.
+
+Returns: Ordered list of SQL statements recreating the table while preserving shared column data.
+
+### `compileDiffDdl`
+
+```up
+func compileDiffDdl(diff: SchemaDiff, dialectKind: int, opts: DdlOptions = DdlOptions()) -> DdlPlan
+```
+
+Compile a SchemaDiff into dialect-optimal UP and DOWN DDL statements, enforcing destructive safety guards.
+
+Parameters:
+- `diff`: SchemaDiff produced by `diffSchemaGraphs`.
+- `dialectKind`: Target DialectKind enum value.
+- `opts`: DdlOptions controlling safety guards and PostgreSQL index flags.
+
+Returns: Compiled DdlPlan with UP/DOWN SQL lists and warnings.
+
+<a id="migrations-migrator"></a>
+## Migrator, Locking, Introspection & ERD Export
+
+Versioned Migrator with SHA-256 checksum verification, distributed locking, rollback/squash, live DB introspection, .up model codegen, and Mermaid/DOT ERD exporters.
+
+### `MIGRATIONS_TABLE`
+
+```up
+const MIGRATIONS_TABLE: str = "_up_orm_migrations"
+```
+
+Internal migration history table name managed by Migrator.
+
+### `MIGRATION_LOCK_TABLE`
+
+```up
+const MIGRATION_LOCK_TABLE: str = "_up_orm_migration_lock"
+```
+
+Internal distributed migration lock lease table name managed by Migrator.
+
+### `PG_ADVISORY_LOCK_KEY`
+
+```up
+const PG_ADVISORY_LOCK_KEY: int = 738192641
+```
+
+Advisory lock key hash used on PostgreSQL and CockroachDB.
+
+### `Migration`
+
+```up
+class Migration
+```
+
+Declarative versioned database migration containing forward (`upSql`) and rollback (`downSql`) SQL statements.
+
+Fields:
+- `version: str`
+- `name: str`
+- `upSql: List<str>`
+- `downSql: List<str>`
+- `allowDestructive: bool`
+- `version: str,`
+- `name: str,`
+- `upSql: List<str>,`
+
+### `Migration.init`
+
+```up
+func Migration.init(version: str, name: str, upSql: List<str>, downSql: List<str> = List<str>(), allowDestructive: bool = false) -> Migration
+```
+
+Construct a versioned Migration.
+
+Parameters:
+- `version`: Monotonically sortable version identifier (for example "20260101_001").
+- `name`: Short descriptive migration slug (for example "create_users").
+- `upSql`: Ordered list of forward DDL/DML SQL statements.
+- `downSql`: Ordered list of rollback DDL/DML SQL statements.
+- `allowDestructive`: True when this migration explicitly permits destructive changes.
+
+### `Migration.checksum`
+
+```up
+func Migration.checksum() -> str
+```
+
+Compute the canonical SHA-256 hex checksum of this migration's version, name, and UP SQL statements.
+
+Returns: 64-character lowercase SHA-256 hex digest.
+
+### `migrationFromPlan`
+
+```up
+func migrationFromPlan(version: str, name: str, plan: DdlPlan) -> Migration
+```
+
+Build a Migration directly from a compiled DdlPlan.
+
+Parameters:
+- `version`: Monotonic version identifier.
+- `name`: Descriptive migration name.
+- `plan`: Compiled DdlPlan from `compileDiffDdl`.
+
+Returns: Ready-to-apply Migration.
+
+### `AppliedMigration`
+
+```up
+class AppliedMigration
+```
+
+Record of a migration persisted in `_up_orm_migrations`.
+
+Fields:
+- `version: str`
+- `name: str`
+- `checksum: str`
+- `appliedAt: int`
+- `executionMs: int`
+
+### `AppliedMigration.init`
+
+```up
+func AppliedMigration.init(version: str, name: str, checksum: str, appliedAt: int, executionMs: int) -> AppliedMigration
+```
+
+Create an AppliedMigration entry.
+
+Parameters:
+- `version`: Migration version identifier.
+- `name`: Migration descriptive name.
+- `checksum`: SHA-256 digest recorded at apply time.
+- `appliedAt`: Epoch millisecond timestamp when applied.
+- `executionMs`: Execution duration in milliseconds.
+
+### `MigrationStatus`
+
+```up
+class MigrationStatus
+```
+
+Summary of applied, pending, and checksum-drifted migrations returned by `Migrator.status()`.
+
+Fields:
+- `applied: List<AppliedMigration>`
+- `pending: List<Migration>`
+- `drifted: List<str>`
+
+### `MigrationStatus.init`
+
+```up
+func MigrationStatus.init(applied: List<AppliedMigration>, pending: List<Migration>, drifted: List<str>) -> MigrationStatus
+```
+
+Create a MigrationStatus snapshot.
+
+Parameters:
+- `applied`: Migrations currently recorded in `_up_orm_migrations`.
+- `pending`: Migrations registered in code but not yet applied.
+- `drifted`: Version IDs whose recorded checksum no longer matches current migration SQL.
+
+### `MigrationStatus.isUpToDate`
+
+```up
+func MigrationStatus.isUpToDate() -> bool
+```
+
+Return true when all registered migrations are applied and zero checksum drift exists.
+
+Returns: True when database schema is completely up to date and verified.
+
+### `migrationHistoryTableMeta`
+
+```up
+func migrationHistoryTableMeta() -> TableMeta
+```
+
+Build TableMeta for the internal `_up_orm_migrations` history table.
+
+Returns: TableMeta for `_up_orm_migrations`.
+
+### `migrationLockTableMeta`
+
+```up
+func migrationLockTableMeta() -> TableMeta
+```
+
+Build TableMeta for the internal `_up_orm_migration_lock` distributed lease table.
+
+Returns: TableMeta for `_up_orm_migration_lock`.
+
+### `MigrationLock`
+
+```up
+class MigrationLock
+```
+
+Distributed migration lock supporting PostgreSQL advisory locks, MySQL GET_LOCK, and lease-table eviction with stale-lock timeout.
+
+Fields:
+- `db: Database`
+- `ownerId: str`
+- `leaseMs: int`
+- `acquired: bool`
+
+### `MigrationLock.init`
+
+```up
+func MigrationLock.init(db: Database, ownerId: str = "uporm-runner", leaseMs: int = 30000) -> MigrationLock
+```
+
+Create a MigrationLock bound to a Database.
+
+Parameters:
+- `db`: Target Database.
+- `ownerId`: Unique process/runner owner identifier.
+- `leaseMs`: Lock lease TTL in milliseconds before considered stale (default 30000ms).
+
+### `MigrationLock.nativeAcquireSql`
+
+```up
+func MigrationLock.nativeAcquireSql(dialectKind: int) -> str
+```
+
+Compile the dialect-native advisory lock acquire statement, or empty string when using lease-table locking.
+
+Parameters:
+- `dialectKind`: DialectKind enum value.
+
+Returns: Advisory lock SQL statement or "".
+
+### `MigrationLock.nativeReleaseSql`
+
+```up
+func MigrationLock.nativeReleaseSql(dialectKind: int) -> str
+```
+
+Compile the dialect-native advisory lock release statement, or empty string when using lease-table locking.
+
+Parameters:
+- `dialectKind`: DialectKind enum value.
+
+Returns: Advisory unlock SQL statement or "".
+
+### `MigrationLock.acquire`
+
+```up
+func MigrationLock.acquire() -> nil
+```
+
+Acquire the migration lock, automatically evicting expired stale leases and throwing MigrationError if currently held.
+
+### `MigrationLock.release`
+
+```up
+func MigrationLock.release() -> nil
+```
+
+Release the migration lock if currently acquired.
+
+### `MigrationLock.close`
+
+```up
+func MigrationLock.close() -> nil
+```
+
+RAII cleanup invoked automatically by `with lock as lk { ... }`.
+
+### `sortMigrations`
+
+```up
+func sortMigrations(items: List<Migration>) -> List<Migration>
+```
+
+Sort migrations deterministically by version string ascending.
+
+Parameters:
+- `items`: Input migrations list.
+
+Returns: Sorted copy.
+
+### `Migrator`
+
+```up
+class Migrator
+```
+
+Versioned database migration runner with SHA-256 integrity checks, locking, rollback, squash, introspection, and ERD export.
+
+Fields:
+- `db: Database`
+- `migrations: List<Migration>`
+- `ownerId: str`
+- `leaseMs: int`
+- `db: Database,`
+
+### `Migrator.init`
+
+```up
+func Migrator.init(db: Database, migrations: List<Migration> = List<Migration>(), ownerId: str = "uporm-migrator", leaseMs: int = 30000) -> Migrator
+```
+
+Construct a Migrator bound to a Database and ordered list of Migrations.
+
+Parameters:
+- `db`: Target Database.
+- `migrations`: Registered Migration definitions (automatically sorted by version).
+- `ownerId`: Lock owner identifier for distributed locking.
+- `leaseMs`: Stale lock timeout in milliseconds (default 30000).
+
+### `Migrator.add`
+
+```up
+func Migrator.add(m: Migration) -> Migrator
+```
+
+Register an additional Migration and maintain deterministic version ordering.
+
+Parameters:
+- `m`: Migration to register.
+
+Returns: Self Migrator for chaining.
+
+### `Migrator.ensureTables`
+
+```up
+func Migrator.ensureTables() -> nil
+```
+
+Ensure internal `_up_orm_migrations` and `_up_orm_migration_lock` tables exist.
+
+### `Migrator.loadApplied`
+
+```up
+func Migrator.loadApplied() -> List<AppliedMigration>
+```
+
+Load all applied migration rows from `_up_orm_migrations` ordered by version ascending.
+
+Returns: List of AppliedMigration records.
+
+### `Migrator.status`
+
+```up
+func Migrator.status() -> MigrationStatus
+```
+
+Inspect applied, pending, and checksum-drifted migrations without mutating the database.
+
+Returns: MigrationStatus summary.
+
+### `Migrator.verify`
+
+```up
+func Migrator.verify() -> bool
+```
+
+Verify SHA-256 checksum integrity for all applied migrations, throwing MigrationError immediately on tampering.
+
+Returns: True when every applied migration matches its registered checksum.
+
+### `Migrator.plan`
+
+```up
+func Migrator.plan() -> List<str>
+```
+
+Preview all SQL statements that `migrateUp()` would execute without mutating the database.
+
+Returns: Flat list of pending UP SQL statements.
+
+### `Migrator.execStatement`
+
+```up
+func Migrator.execStatement(sql: str) -> nil
+```
+
+Execute a single DDL/DML migration statement against the underlying database.
+
+### `Migrator.migrateUp`
+
+```up
+func Migrator.migrateUp() -> List<AppliedMigration>
+```
+
+Apply all pending migrations under a distributed migration lock after verifying existing checksums.
+
+Returns: List of newly AppliedMigration records.
+
+### `Migrator.migrateDown`
+
+```up
+func Migrator.migrateDown(steps: int = 1) -> List<str>
+```
+
+Roll back the most recently applied `steps` migrations under a distributed migration lock.
+
+Parameters:
+- `steps`: Number of applied migrations to revert (default 1).
+
+Returns: List of reverted migration version strings in rollback order.
+
+### `Migrator.migrateTo`
+
+```up
+func Migrator.migrateTo(targetVersion: str) -> List<str>
+```
+
+Migrate forward or backward to an exact target migration version.
+
+Parameters:
+- `targetVersion`: Desired version string (use "" to roll back all migrations).
+
+Returns: List of applied or reverted version identifiers.
+
+### `Migrator.reset`
+
+```up
+func Migrator.reset() -> int
+```
+
+Roll back all applied migrations and return the count of reverted migrations.
+
+Returns: Number of migrations rolled back.
+
+### `Migrator.squash`
+
+```up
+func Migrator.squash(newVersion: str, newName: str) -> Migration
+```
+
+Squash all registered migrations into a single consolidated Migration with reversed DOWN statements.
+
+Parameters:
+- `newVersion`: Version identifier for the squashed migration.
+- `newName`: Descriptive name for the squashed migration.
+
+Returns: Single squashed Migration combining all UP statements in order and DOWN statements in reverse order.
+
+### `Migrator.diff`
+
+```up
+func Migrator.diff(target: SchemaGraph, opts: DdlOptions = DdlOptions()) -> DdlPlan
+```
+
+Compute a compiled DdlPlan comparing the live introspected database schema against a desired target SchemaGraph.
+
+Parameters:
+- `target`: Desired SchemaGraph.
+- `opts`: DdlOptions controlling destructive safety and dialect flags.
+
+Returns: Compiled DdlPlan for the active Database dialect.
+
+### `Migrator.introspect`
+
+```up
+func Migrator.introspect() -> SchemaGraph
+```
+
+Introspect the live database and return a normalized SchemaGraph.
+
+Returns: Introspected SchemaGraph.
+
+### `snakeToCamel`
+
+```up
+func snakeToCamel(snake: str, pascal: bool = false) -> str
+```
+
+Convert a snake_case table or column name into PascalCase (for model names) or camelCase (for field names).
+
+Parameters:
+- `snake`: Input snake_case string.
+- `pascal`: True for PascalCase, false for camelCase.
+
+Returns: Converted identifier string.
+
+### `sqlTypeToUpType`
+
+```up
+func sqlTypeToUpType(sqlType: int, nullable: bool = false) -> str
+```
+
+Map a canonical SqlType back into an idiomatic `up` field type string.
+
+Parameters:
+- `sqlType`: SqlType enum discriminant.
+- `nullable`: When true, appends "?" optional suffix.
+
+Returns: `up` type string (for example "int", "str?", "Bytes").
+
+### `introspectionTablesSql`
+
+```up
+func introspectionTablesSql(dialectKind: int) -> str
+```
+
+Return the dialect-specific SQL query used to list user tables via `information_schema` or system catalogs.
+
+Parameters:
+- `dialectKind`: DialectKind enum value.
+
+Returns: Catalog introspection SQL string.
+
+### `introspectDatabase`
+
+```up
+func introspectDatabase(db: Database, version: str = "introspected") -> SchemaGraph
+```
+
+Introspect a live Database (SQLite/LibSQL catalog PRAGMAs, MemoryDriver metadata, or SQL catalog queries) into a SchemaGraph.
+
+Parameters:
+- `db`: Live Database handle.
+- `version`: Optional version tag for the returned SchemaGraph.
+
+Returns: Normalized SchemaGraph representing the current database schema.
+
+### `generateUpModels`
+
+```up
+func generateUpModels(graph: SchemaGraph) -> str
+```
+
+Reverse-engineer idiomatic `up` model classes with `@table`/`@column`/`@id`/`@foreignKey`/`@index` annotations and docstrings from a SchemaGraph.
+
+Parameters:
+- `graph`: SchemaGraph to render as `up` source code.
+
+Returns: Valid `up` source code declaring all models in `graph`.
+
+### `exportErdMermaid`
+
+```up
+func exportErdMermaid(graph: SchemaGraph) -> str
+```
+
+Export a SchemaGraph as a Mermaid Entity-Relationship Diagram (`erDiagram`).
+
+Parameters:
+- `graph`: SchemaGraph to visualize.
+
+Returns: Mermaid `erDiagram` markup string.
+
+### `exportErdDot`
+
+```up
+func exportErdDot(graph: SchemaGraph) -> str
+```
+
+Export a SchemaGraph as a Graphviz DOT Entity-Relationship Diagram (`digraph`).
+
+Parameters:
+- `graph`: SchemaGraph to visualize.
+
+Returns: Graphviz DOT source string.
+
+<a id="testing-toolkit"></a>
+## Testing Toolkit (Sandbox, Factories, QuerySpy, Faults)
+
+Zero-setup inMemoryDb, IsolatedTx rollback sandbox, deterministic ModelFactory/Seeder/Fixtures, QuerySpy + N+1 detector, Fault Injection, and Migration Roundtrip tester.
+
+### `inMemoryDb`
+
+```up
+func inMemoryDb(useSqlite: bool = true, tables: List<TableMeta> = List<TableMeta>(), strictLazyMode: bool = true) -> Database
+```
+
+Open a fast zero-setup test Database (SQLite `:memory:` when available and requested, else pure-`up` MemoryDriver), automatically registering and syncing all supplied TableMeta schemas.
+
+Parameters:
+- `useSqlite`: Prefer native SQLite `:memory:` when available (default true).
+- `tables`: Optional list of TableMeta schemas to register and create immediately.
+- `strictLazyMode`: Enable Strict Mode N+1 lazy-load guard (default true).
+
+Returns: Ready-to-use test Database instance.
+
+### `memoryOnlyDb`
+
+```up
+func memoryOnlyDb(tables: List<TableMeta> = List<TableMeta>(), strictLazyMode: bool = true) -> Database
+```
+
+Open a pure-`up` zero-dependency In-Memory test Database and auto-sync all supplied tables.
+
+Parameters:
+- `tables`: Optional list of TableMeta schemas to register and create.
+- `strictLazyMode`: Enable Strict Mode N+1 guard (default true).
+
+Returns: Ready-to-use MemoryDriver Database instance.
+
+### `IsolatedTx`
+
+```up
+class IsolatedTx
+```
+
+Transaction-per-test RAII sandbox (`with isolatedTx(db) as tx { ... }`) that ALWAYS rolls back on scope exit or exception, guaranteeing 0% state pollution between tests.
+
+Fields:
+- `db: Database`
+- `useSavepoint: bool`
+- `spName: str`
+- `closed: bool`
+
+### `IsolatedTx.init`
+
+```up
+func IsolatedTx.init(db: Database, isolation: int = IsolationLevel.ReadCommitted) -> IsolatedTx
+```
+
+Begin an isolated rollback-only transaction or nested savepoint on `db`.
+
+Parameters:
+- `db`: Target Database.
+- `isolation`: IsolationLevel when starting a top-level transaction.
+
+### `IsolatedTx.rollback`
+
+```up
+func IsolatedTx.rollback() -> nil
+```
+
+Unconditionally roll back all mutations performed within the test sandbox.
+
+### `IsolatedTx.close`
+
+```up
+func IsolatedTx.close() -> nil
+```
+
+RAII cleanup invoked automatically on `with` exit or thrown exception.
+
+### `isolatedTx`
+
+```up
+func isolatedTx(db: Database, isolation: int = IsolationLevel.ReadCommitted) -> IsolatedTx
+```
+
+Create an IsolatedTx RAII sandbox for zero-contamination transaction-per-test execution.
+
+Parameters:
+- `db`: Target Database.
+- `isolation`: IsolationLevel (default ReadCommitted).
+
+Returns: Active IsolatedTx guard.
+
+### `DeterministicRng`
+
+```up
+class DeterministicRng
+```
+
+Deterministic linear-congruential PRNG for reproducible test factories and fuzzing.
+
+Fields:
+- `state: int`
+
+### `DeterministicRng.init`
+
+```up
+func DeterministicRng.init(seed: int = 42) -> DeterministicRng
+```
+
+Initialize a DeterministicRng with a fixed seed.
+
+Parameters:
+- `seed`: Non-zero integer seed (default 42).
+
+### `DeterministicRng.nextInt`
+
+```up
+func DeterministicRng.nextInt() -> int
+```
+
+Advance state and return a non-negative 31-bit pseudo-random integer.
+
+Returns: Deterministic pseudo-random integer in `[0, 2147483647)`.
+
+### `DeterministicRng.nextRange`
+
+```up
+func DeterministicRng.nextRange(minVal: int, maxVal: int) -> int
+```
+
+Return a deterministic integer in `[minVal, maxVal]` inclusive.
+
+Parameters:
+- `minVal`: Lower bound.
+- `maxVal`: Upper bound.
+
+Returns: Pseudo-random integer in range.
+
+### `DeterministicRng.nextFloat`
+
+```up
+func DeterministicRng.nextFloat() -> float
+```
+
+Return a deterministic floating-point number in `[0.0, 1.0)`.
+
+Returns: Pseudo-random float.
+
+### `DeterministicRng.pickStr`
+
+```up
+func DeterministicRng.pickStr(items: List<str>) -> str
+```
+
+Pick a deterministic element from a non-empty string list.
+
+Parameters:
+- `items`: Candidate string choices.
+
+Returns: Selected element (or "" if empty).
+
+### `DeterministicRng.nextEmail`
+
+```up
+func DeterministicRng.nextEmail(domain: str = "example.test") -> str
+```
+
+Generate a deterministic synthetic email address.
+
+Parameters:
+- `domain`: Email domain suffix (default "example.test").
+
+Returns: Email string.
+
+### `DeterministicRng.nextUuid`
+
+```up
+func DeterministicRng.nextUuid() -> str
+```
+
+Generate a deterministic canonical UUID v4-shaped string.
+
+Returns: UUID string (`xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx`).
+
+### `FactoryParentLink`
+
+```up
+class FactoryParentLink
+```
+
+Parent relation specification attached to a ModelFactory for automatic associated-record creation.
+
+Fields:
+- `fkCol: str`
+- `parentTable: str`
+- `defaults: Map<str, SqlValue>`
+- `sequences: Map<str, str>`
+- `seqCounter: int`
+
+### `FactoryParentLink.init`
+
+```up
+func FactoryParentLink.init(fkCol: str, parentTable: str, defaults: Map<str, SqlValue>, sequences: Map<str, str>) -> FactoryParentLink
+```
+
+Link a foreign key column to a parent table factory template.
+
+Parameters:
+- `fkCol`: Local foreign key column name (for example "user_id").
+- `parentTable`: Target parent SQL table name.
+- `defaults`: Default parent column values.
+- `sequences`: Parent sequence prefixes keyed by column name.
+
+### `FactoryParentLink.createParent`
+
+```up
+func FactoryParentLink.createParent(db: Database) -> int
+```
+
+Insert one parent row into `db` and return its generated primary key ID.
+
+Parameters:
+- `db`: Target Database.
+
+Returns: Inserted parent primary key ID.
+
+### `ModelFactory`
+
+```up
+class ModelFactory
+```
+
+Deterministic model factory supporting defaults, sequential values, overrides, parent auto-creation, and bulk `createMany(n)`.
+
+Fields:
+- `table: str`
+- `rng: DeterministicRng`
+- `seqCounter: int`
+- `defaults: Map<str, SqlValue>`
+- `sequences: Map<str, str>`
+- `overrides: Map<str, SqlValue>`
+- `parents: List<FactoryParentLink>`
+
+### `ModelFactory.init`
+
+```up
+func ModelFactory.init(table: str, seed: int = 42) -> ModelFactory
+```
+
+Create a ModelFactory targeting `table` with a deterministic RNG seed.
+
+Parameters:
+- `table`: Target SQL table name.
+- `seed`: Deterministic RNG seed (default 42).
+
+### `ModelFactory.withSeed`
+
+```up
+func ModelFactory.withSeed(seed: int) -> ModelFactory
+```
+
+Reset the deterministic seed and sequence counter and return self.
+
+Parameters:
+- `seed`: New integer seed.
+
+Returns: Self ModelFactory.
+
+### `ModelFactory.withDefault`
+
+```up
+func ModelFactory.withDefault(colName: str, val: SqlValue) -> ModelFactory
+```
+
+Define a static default column value and return self.
+
+Parameters:
+- `colName`: Column name.
+- `val`: Default SqlValue.
+
+Returns: Self ModelFactory.
+
+### `ModelFactory.withSequence`
+
+```up
+func ModelFactory.withSequence(colName: str, prefix: str) -> ModelFactory
+```
+
+Define a monotonically numbered string column (`prefix + sequenceNumber`) and return self.
+
+Parameters:
+- `colName`: Column name.
+- `prefix`: Value prefix (for example "user_").
+
+Returns: Self ModelFactory.
+
+### `ModelFactory.withParent`
+
+```up
+func ModelFactory.withParent(fkCol: str, parent: ModelFactory) -> ModelFactory
+```
+
+Attach a parent ModelFactory so creating this model automatically creates its parent record when `fkCol` is unset.
+
+Parameters:
+- `fkCol`: Foreign key column name on this table.
+- `parent`: Parent ModelFactory.
+
+Returns: Self ModelFactory.
+
+### `ModelFactory.withOverrides`
+
+```up
+func ModelFactory.withOverrides(extra: Map<str, SqlValue>) -> ModelFactory
+```
+
+Merge explicit column overrides for subsequent builds/creates and return self.
+
+Parameters:
+- `extra`: Map of override column values.
+
+Returns: Self ModelFactory.
+
+### `ModelFactory.clearOverrides`
+
+```up
+func ModelFactory.clearOverrides() -> ModelFactory
+```
+
+Clear all active column overrides and return self.
+
+Returns: Self ModelFactory.
+
+### `ModelFactory.build`
+
+```up
+func ModelFactory.build(extra: Map<str, SqlValue> = Map<str, SqlValue>()) -> Map<str,
+```
+
+Build an in-memory row value map without inserting into a database.
+
+Parameters:
+- `extra`: Optional per-call overrides.
+
+Returns: Populated Map<str, SqlValue>.
+
+### `ModelFactory.create`
+
+```up
+func ModelFactory.create(db: Database, extra: Map<str, SqlValue> = Map<str, SqlValue>()) -> int
+```
+
+Insert one generated row (auto-creating linked parent rows when needed) and return the generated primary key ID.
+
+Parameters:
+- `db`: Target Database.
+- `extra`: Optional per-call overrides.
+
+Returns: Inserted primary key ID (or 0 if non-auto-increment).
+
+### `ModelFactory.createMany`
+
+```up
+func ModelFactory.createMany(db: Database, count: int, extra: Map<str, SqlValue> = Map<str, SqlValue>()) -> List<int>
+```
+
+Insert `count` generated rows and return their inserted primary key IDs.
+
+Parameters:
+- `db`: Target Database.
+- `count`: Number of rows to create.
+- `extra`: Optional overrides applied to every row.
+
+Returns: List of inserted primary key IDs.
+
+### `SeedStep`
+
+```up
+class SeedStep
+```
+
+Single named seed step containing a target table and list of rows.
+
+Fields:
+- `name: str`
+- `table: str`
+- `rows: List<Map<str, SqlValue>>`
+
+### `SeedStep.init`
+
+```up
+func SeedStep.init(name: str, table: str, rows: List<Map<str, SqlValue>>) -> SeedStep
+```
+
+Create a SeedStep.
+
+Parameters:
+- `name`: Descriptive step label.
+- `table`: Target SQL table name.
+- `rows`: Rows to insert during seeding.
+
+### `jsonNodeToSqlValue`
+
+```up
+func jsonNodeToSqlValue(j: Json) -> SqlValue
+```
+
+Convert a parsed Json node into a typed SqlValue for fixture loading.
+
+Parameters:
+- `j`: Json node.
+
+Returns: Equivalent SqlValue.
+
+### `Seeder`
+
+```up
+class Seeder
+```
+
+Ordered database seeder and JSON fixture loader pipeline for deterministic test setup.
+
+Fields:
+- `steps: List<SeedStep>`
+
+### `Seeder.init`
+
+```up
+func Seeder.init() -> Seeder
+```
+
+Create an empty Seeder pipeline.
+
+### `Seeder.addStep`
+
+```up
+func Seeder.addStep(name: str, table: str, rows: List<Map<str, SqlValue>>) -> Seeder
+```
+
+Append an explicit seed step and return self for chaining.
+
+Parameters:
+- `name`: Step label.
+- `table`: Target SQL table name.
+- `rows`: List of row maps.
+
+Returns: Self Seeder.
+
+### `Seeder.loadJsonFixtures`
+
+```up
+func Seeder.loadJsonFixtures(fixtureJson: str) -> Seeder
+```
+
+Parse a JSON fixture document (`[{"table": "users", "rows": [{...}]}]`) and append its steps.
+
+Parameters:
+- `fixtureJson`: JSON string containing an array of `{table, rows}` objects.
+
+Returns: Self Seeder.
+
+### `Seeder.run`
+
+```up
+func Seeder.run(db: Database) -> int
+```
+
+Execute all seed steps sequentially against `db` and return total rows inserted.
+
+Parameters:
+- `db`: Target Database.
+
+Returns: Total inserted row count across all steps.
+
+### `normalizeSqlPattern`
+
+```up
+func normalizeSqlPattern(sql: str) -> str
+```
+
+Normalize a SQL statement into a structural fingerprint for N+1 query pattern detection.
+
+Parameters:
+- `sql`: Raw executed SQL statement.
+
+Returns: Normalized SQL pattern with collapsed whitespace and uniform placeholder markers.
+
+### `QuerySpy`
+
+```up
+class QuerySpy
+```
+
+Scoped query spy (`with spy(db) as s { ... }`) capturing SQL statements, bound parameters, latencies, and enforcing N+1 / parameterization assertions.
+
+Fields:
+- `db: Database`
+- `startIndex: int`
+- `prevEnabled: bool`
+- `closed: bool`
+
+### `QuerySpy.init`
+
+```up
+func QuerySpy.init(db: Database) -> QuerySpy
+```
+
+Attach a QuerySpy to a Database, recording all queries executed from this point onward.
+
+Parameters:
+- `db`: Target Database.
+
+### `QuerySpy.records`
+
+```up
+func QuerySpy.records() -> List<QueryLogEntry>
+```
+
+Return all QueryLogEntry items captured since this spy was created.
+
+Returns: List of captured QueryLogEntry records.
+
+### `QuerySpy.count`
+
+```up
+func QuerySpy.count() -> int
+```
+
+Return the number of captured SQL statements.
+
+Returns: Query count.
+
+### `QuerySpy.totalDurationUs`
+
+```up
+func QuerySpy.totalDurationUs() -> int
+```
+
+Return cumulative execution latency in microseconds across all captured statements.
+
+Returns: Total latency in microseconds.
+
+### `QuerySpy.expectQueryCount`
+
+```up
+func QuerySpy.expectQueryCount(expected: int) -> nil
+```
+
+Assert that exactly `expected` SQL statements were executed.
+
+Parameters:
+- `expected`: Exact expected query count.
+
+### `QuerySpy.expectMaxQueries`
+
+```up
+func QuerySpy.expectMaxQueries(maxAllowed: int) -> nil
+```
+
+Assert that at most `maxAllowed` SQL statements were executed.
+
+Parameters:
+- `maxAllowed`: Maximum allowed query count.
+
+### `QuerySpy.expectSqlContains`
+
+```up
+func QuerySpy.expectSqlContains(substr: str) -> nil
+```
+
+Assert that at least one captured SQL statement contains `substr`.
+
+Parameters:
+- `substr`: Expected SQL substring.
+
+### `QuerySpy.expectParameterized`
+
+```up
+func QuerySpy.expectParameterized() -> nil
+```
+
+Assert that all captured SELECT/UPDATE/DELETE statements with WHERE clauses use parameterized placeholders rather than inline string literals.
+
+### `QuerySpy.expectNoNPlusOne`
+
+```up
+func QuerySpy.expectNoNPlusOne(threshold: int = 3) -> nil
+```
+
+Assert that no N+1 query pattern occurred (no identical SELECT query shape repeated >= `threshold` times).
+
+Parameters:
+- `threshold`: Minimum repeat count considered an N+1 violation (default 3).
+
+### `QuerySpy.expectMaxLatencyMs`
+
+```up
+func QuerySpy.expectMaxLatencyMs(maxMs: int) -> nil
+```
+
+Assert that no single captured query exceeded `maxMs` milliseconds.
+
+Parameters:
+- `maxMs`: Maximum allowed per-query latency in milliseconds.
+
+### `QuerySpy.close`
+
+```up
+func QuerySpy.close() -> nil
+```
+
+Detach this spy and restore the previous logger enabled flag (called automatically by `with`).
+
+### `spy`
+
+```up
+func spy(db: Database) -> QuerySpy
+```
+
+Attach a RAII QuerySpy to `db` (`with spy(db) as s { ... }`).
+
+Parameters:
+- `db`: Target Database.
+
+Returns: Active QuerySpy instance.
+
+### `DbErrorKind`
+
+```up
+enum DbErrorKind
+```
+
+Synthetic database error categories supported by `injectError`.
+
+### `injectError`
+
+```up
+func injectError(db: Database, kind: int, times: int = 1) -> nil
+```
+
+Inject a synthetic transient database fault into `db` for the next `times` operations, automatically recovering afterward.
+
+Parameters:
+- `db`: Target Database.
+- `kind`: DbErrorKind enum variant.
+- `times`: Number of consecutive operations that should fail (default 1).
+
+### `assertMigrationRoundtrip`
+
+```up
+func assertMigrationRoundtrip(db: Database, migrations: List<Migration>) -> int
+```
+
+Assert a complete migration roundtrip (`migrateUp -> verify -> migrateDown(all) -> migrateUp -> verify`) succeeds cleanly on `db`.
+
+Parameters:
+- `db`: Target Database.
+- `migrations`: Ordered list of Migration definitions to verify.
+
+Returns: Number of migrations verified in the roundtrip.

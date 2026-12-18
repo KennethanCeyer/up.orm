@@ -1,0 +1,744 @@
+# up.orm: Developer-friendly testing toolkit (Zero-Setup Test DB, IsolatedTx sandbox, deterministic Factory/Seeder/Fixtures, QuerySpy + N+1 detector, Fault Injection, and Migration Roundtrip Tester)
+
+import json
+import {
+    IsolationLevel,
+    OrmErrorKind,
+    SqlValue,
+    ormErr,
+    sqlBool,
+    sqlFloat,
+    sqlInt,
+    sqlNull,
+    sqlStr
+} from types
+import { TableMeta } from schema
+import { QueryLogEntry } from hooks
+import { PoolConfig } from pool
+import { Database, dbMemory, dbSqlite } from database
+import { sqliteIsAvailable } from drivers.sqlite
+import { Migration, Migrator } from migrations.migrator
+
+## Open a fast zero-setup test Database (SQLite `:memory:` when available and requested, else pure-`up` MemoryDriver), automatically registering and syncing all supplied TableMeta schemas.
+##
+## @param useSqlite Prefer native SQLite `:memory:` when available (default true).
+## @param tables Optional list of TableMeta schemas to register and create immediately.
+## @param strictLazyMode Enable Strict Mode N+1 lazy-load guard (default true).
+## @return Ready-to-use test Database instance.
+func inMemoryDb(
+    useSqlite: bool = true,
+    tables: List<TableMeta> = List<TableMeta>(),
+    strictLazyMode: bool = true
+) -> Database {
+    cfg = PoolConfig(1, 4, 2000, 60000, true, 64, 30000, strictLazyMode)
+    db = dbMemory(cfg)
+    if useSqlite && sqliteIsAvailable() {
+        db = dbSqlite(":memory:", cfg)
+    }
+    for i in range(len(tables)) {
+        db.registerTable(tables[i], true)
+    }
+    db.syncSchema()
+    return db
+}
+
+## Open a pure-`up` zero-dependency In-Memory test Database and auto-sync all supplied tables.
+##
+## @param tables Optional list of TableMeta schemas to register and create.
+## @param strictLazyMode Enable Strict Mode N+1 guard (default true).
+## @return Ready-to-use MemoryDriver Database instance.
+func memoryOnlyDb(tables: List<TableMeta> = List<TableMeta>(), strictLazyMode: bool = true) -> Database {
+    return inMemoryDb(false, tables, strictLazyMode)
+}
+
+## Transaction-per-test RAII sandbox (`with isolatedTx(db) as tx { ... }`) that ALWAYS rolls back on scope exit or exception, guaranteeing 0% state pollution between tests.
+class IsolatedTx {
+    db: Database
+    useSavepoint: bool
+    spName: str
+    closed: bool
+
+    ## Begin an isolated rollback-only transaction or nested savepoint on `db`.
+    ##
+    ## @param db Target Database.
+    ## @param isolation IsolationLevel when starting a top-level transaction.
+    func init(db: Database, isolation: int = IsolationLevel.ReadCommitted) {
+        this.db = db
+        this.closed = false
+        this.spName = "uporm_isolated_tx"
+        if this.db.inTx {
+            this.useSavepoint = true
+            this.db.router.primary.savepoint(this.spName)
+        } else {
+            this.useSavepoint = false
+            this.db.router.primary.begin(isolation)
+            this.db.inTx = true
+        }
+    }
+
+    ## Unconditionally roll back all mutations performed within the test sandbox.
+    func rollback() {
+        if this.closed { return }
+        this.closed = true
+        if this.useSavepoint {
+            this.db.router.primary.rollbackToSavepoint(this.spName)
+        } else {
+            this.db.router.primary.rollback()
+            this.db.inTx = false
+        }
+    }
+
+    ## RAII cleanup invoked automatically on `with` exit or thrown exception.
+    func close() {
+        this.rollback()
+    }
+}
+
+## Create an IsolatedTx RAII sandbox for zero-contamination transaction-per-test execution.
+##
+## @param db Target Database.
+## @param isolation IsolationLevel (default ReadCommitted).
+## @return Active IsolatedTx guard.
+func isolatedTx(db: Database, isolation: int = IsolationLevel.ReadCommitted) -> IsolatedTx {
+    return IsolatedTx(db, isolation)
+}
+
+## Deterministic linear-congruential PRNG for reproducible test factories and fuzzing.
+class DeterministicRng {
+    state: int
+
+    ## Initialize a DeterministicRng with a fixed seed.
+    ##
+    ## @param seed Non-zero integer seed (default 42).
+    func init(seed: int = 42) {
+        s = seed
+        if s < 0 { s = -s }
+        if s == 0 { s = 1 }
+        this.state = s
+    }
+
+    ## Advance state and return a non-negative 31-bit pseudo-random integer.
+    ##
+    ## @return Deterministic pseudo-random integer in `[0, 2147483647)`.
+    func nextInt() -> int {
+        # Park-Miller / LCG in safe 64-bit arithmetic
+        this.state = (this.state * 1103515245 + 12345) % 2147483647
+        if this.state < 0 { this.state = -this.state }
+        return this.state
+    }
+
+    ## Return a deterministic integer in `[minVal, maxVal]` inclusive.
+    ##
+    ## @param minVal Lower bound.
+    ## @param maxVal Upper bound.
+    ## @return Pseudo-random integer in range.
+    func nextRange(minVal: int, maxVal: int) -> int {
+        if maxVal <= minVal { return minVal }
+        span = maxVal - minVal + 1
+        return minVal + (this.nextInt() % span)
+    }
+
+    ## Return a deterministic floating-point number in `[0.0, 1.0)`.
+    ##
+    ## @return Pseudo-random float.
+    func nextFloat() -> float {
+        return float(this.nextInt() % 1000000) / 1000000.0
+    }
+
+    ## Pick a deterministic element from a non-empty string list.
+    ##
+    ## @param items Candidate string choices.
+    ## @return Selected element (or "" if empty).
+    func pickStr(items: List<str>) -> str {
+        if len(items) == 0 { return "" }
+        return items[this.nextInt() % len(items)]
+    }
+
+    ## Generate a deterministic synthetic email address.
+    ##
+    ## @param domain Email domain suffix (default "example.test").
+    ## @return Email string.
+    func nextEmail(domain: str = "example.test") -> str {
+        n = this.nextRange(1000, 999999)
+        return "user" + str(n) + "@" + domain
+    }
+
+    ## Generate a deterministic canonical UUID v4-shaped string.
+    ##
+    ## @return UUID string (`xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx`).
+    func nextUuid() -> str {
+        hexChars = "0123456789abcdef"
+        sb = StrBuf()
+        for i in range(32) {
+            if i == 8 || i == 12 || i == 16 || i == 20 { sb.append("-") }
+            if i == 12 {
+                sb.append("4")
+            } else if i == 16 {
+                sb.append("8")
+            } else {
+                idx = this.nextInt() % 16
+                sb.append(chr(hexChars.byteAt(idx)))
+            }
+        }
+        return sb.str()
+    }
+}
+
+## Parent relation specification attached to a ModelFactory for automatic associated-record creation.
+class FactoryParentLink {
+    fkCol: str
+    parentTable: str
+    defaults: Map<str, SqlValue>
+    sequences: Map<str, str>
+    seqCounter: int
+
+    ## Link a foreign key column to a parent table factory template.
+    ##
+    ## @param fkCol Local foreign key column name (for example "user_id").
+    ## @param parentTable Target parent SQL table name.
+    ## @param defaults Default parent column values.
+    ## @param sequences Parent sequence prefixes keyed by column name.
+    func init(fkCol: str, parentTable: str, defaults: Map<str, SqlValue>, sequences: Map<str, str>) {
+        this.fkCol = fkCol
+        this.parentTable = parentTable
+        this.defaults = defaults
+        this.sequences = sequences
+        this.seqCounter = 0
+    }
+
+    ## Insert one parent row into `db` and return its generated primary key ID.
+    ##
+    ## @param db Target Database.
+    ## @return Inserted parent primary key ID.
+    func createParent(db: Database) -> int {
+        this.seqCounter += 1
+        row = Map<str, SqlValue>()
+        dKs = this.defaults.keys()
+        for i in range(len(dKs)) { row[dKs[i]] = this.defaults[dKs[i]] }
+        sKs = this.sequences.keys()
+        for i in range(len(sKs)) {
+            sk = sKs[i]
+            row[sk] = sqlStr(this.sequences[sk] + str(this.seqCounter))
+        }
+        er = db.insert(this.parentTable, row)
+        return er.lastInsertId
+    }
+}
+
+## Deterministic model factory supporting defaults, sequential values, overrides, parent auto-creation, and bulk `createMany(n)`.
+class ModelFactory {
+    table: str
+    rng: DeterministicRng
+    seqCounter: int
+    defaults: Map<str, SqlValue>
+    sequences: Map<str, str>
+    overrides: Map<str, SqlValue>
+    parents: List<FactoryParentLink>
+
+    ## Create a ModelFactory targeting `table` with a deterministic RNG seed.
+    ##
+    ## @param table Target SQL table name.
+    ## @param seed Deterministic RNG seed (default 42).
+    func init(table: str, seed: int = 42) {
+        this.table = table
+        this.rng = DeterministicRng(seed)
+        this.seqCounter = 0
+        this.defaults = Map<str, SqlValue>()
+        this.sequences = Map<str, str>()
+        this.overrides = Map<str, SqlValue>()
+        this.parents = List<FactoryParentLink>()
+    }
+
+    ## Reset the deterministic seed and sequence counter and return self.
+    ##
+    ## @param seed New integer seed.
+    ## @return Self ModelFactory.
+    func withSeed(seed: int) -> ModelFactory {
+        this.rng = DeterministicRng(seed)
+        this.seqCounter = 0
+        return this
+    }
+
+    ## Define a static default column value and return self.
+    ##
+    ## @param colName Column name.
+    ## @param val Default SqlValue.
+    ## @return Self ModelFactory.
+    func withDefault(colName: str, val: SqlValue) -> ModelFactory {
+        this.defaults[colName] = val
+        return this
+    }
+
+    ## Define a monotonically numbered string column (`prefix + sequenceNumber`) and return self.
+    ##
+    ## @param colName Column name.
+    ## @param prefix Value prefix (for example "user_").
+    ## @return Self ModelFactory.
+    func withSequence(colName: str, prefix: str) -> ModelFactory {
+        this.sequences[colName] = prefix
+        return this
+    }
+
+    ## Attach a parent ModelFactory so creating this model automatically creates its parent record when `fkCol` is unset.
+    ##
+    ## @param fkCol Foreign key column name on this table.
+    ## @param parent Parent ModelFactory.
+    ## @return Self ModelFactory.
+    func withParent(fkCol: str, parent: ModelFactory) -> ModelFactory {
+        dCopy = Map<str, SqlValue>()
+        dKs = parent.defaults.keys()
+        for i in range(len(dKs)) { dCopy[dKs[i]] = parent.defaults[dKs[i]] }
+        oKs = parent.overrides.keys()
+        for i in range(len(oKs)) { dCopy[oKs[i]] = parent.overrides[oKs[i]] }
+        sCopy = Map<str, str>()
+        sKs = parent.sequences.keys()
+        for i in range(len(sKs)) { sCopy[sKs[i]] = parent.sequences[sKs[i]] }
+        this.parents.push(FactoryParentLink(fkCol, parent.table, dCopy, sCopy))
+        return this
+    }
+
+    ## Merge explicit column overrides for subsequent builds/creates and return self.
+    ##
+    ## @param extra Map of override column values.
+    ## @return Self ModelFactory.
+    func withOverrides(extra: Map<str, SqlValue>) -> ModelFactory {
+        ks = extra.keys()
+        for i in range(len(ks)) {
+            this.overrides[ks[i]] = extra[ks[i]]
+        }
+        return this
+    }
+
+    ## Clear all active column overrides and return self.
+    ##
+    ## @return Self ModelFactory.
+    func clearOverrides() -> ModelFactory {
+        this.overrides = Map<str, SqlValue>()
+        return this
+    }
+
+    ## Build an in-memory row value map without inserting into a database.
+    ##
+    ## @param extra Optional per-call overrides.
+    ## @return Populated Map<str, SqlValue>.
+    func build(extra: Map<str, SqlValue> = Map<str, SqlValue>()) -> Map<str, SqlValue> {
+        this.seqCounter += 1
+        row = Map<str, SqlValue>()
+        dKs = this.defaults.keys()
+        for i in range(len(dKs)) { row[dKs[i]] = this.defaults[dKs[i]] }
+        sKs = this.sequences.keys()
+        for i in range(len(sKs)) {
+            sk = sKs[i]
+            row[sk] = sqlStr(this.sequences[sk] + str(this.seqCounter))
+        }
+        oKs = this.overrides.keys()
+        for i in range(len(oKs)) { row[oKs[i]] = this.overrides[oKs[i]] }
+        eKs = extra.keys()
+        for i in range(len(eKs)) { row[eKs[i]] = extra[eKs[i]] }
+        return row
+    }
+
+    ## Insert one generated row (auto-creating linked parent rows when needed) and return the generated primary key ID.
+    ##
+    ## @param db Target Database.
+    ## @param extra Optional per-call overrides.
+    ## @return Inserted primary key ID (or 0 if non-auto-increment).
+    func create(db: Database, extra: Map<str, SqlValue> = Map<str, SqlValue>()) -> int {
+        row = this.build(extra)
+        for i in range(len(this.parents)) {
+            p = this.parents[i]
+            if !row.has(p.fkCol) || row[p.fkCol].isNull() {
+                parentId = p.createParent(db)
+                row[p.fkCol] = sqlInt(parentId)
+            }
+        }
+        er = db.insert(this.table, row)
+        return er.lastInsertId
+    }
+
+    ## Insert `count` generated rows and return their inserted primary key IDs.
+    ##
+    ## @param db Target Database.
+    ## @param count Number of rows to create.
+    ## @param extra Optional overrides applied to every row.
+    ## @return List of inserted primary key IDs.
+    func createMany(db: Database, count: int, extra: Map<str, SqlValue> = Map<str, SqlValue>()) -> List<int> {
+        ids = List<int>()
+        for _ in range(count) {
+            ids.push(this.create(db, extra))
+        }
+        return ids
+    }
+}
+
+## Single named seed step containing a target table and list of rows.
+class SeedStep {
+    name: str
+    table: str
+    rows: List<Map<str, SqlValue>>
+
+    ## Create a SeedStep.
+    ##
+    ## @param name Descriptive step label.
+    ## @param table Target SQL table name.
+    ## @param rows Rows to insert during seeding.
+    func init(name: str, table: str, rows: List<Map<str, SqlValue>>) {
+        this.name = name
+        this.table = table
+        this.rows = rows
+    }
+}
+
+## Convert a parsed Json node into a typed SqlValue for fixture loading.
+##
+## @param j Json node.
+## @return Equivalent SqlValue.
+func jsonNodeToSqlValue(j: Json) -> SqlValue {
+    if j.isNull() { return sqlNull() }
+    k = j.kind()
+    if k == "bool" { return sqlBool(j.asBool()) }
+    if k == "string" { return sqlStr(j.asStr()) }
+    if k == "number" {
+        s = j.stringify()
+        if s.contains(".") || s.contains("e") || s.contains("E") {
+            return sqlFloat(j.asFloat())
+        }
+        return sqlInt(j.asInt())
+    }
+    return sqlStr(j.stringify())
+}
+
+## Ordered database seeder and JSON fixture loader pipeline for deterministic test setup.
+class Seeder {
+    steps: List<SeedStep>
+
+    ## Create an empty Seeder pipeline.
+    func init() {
+        this.steps = List<SeedStep>()
+    }
+
+    ## Append an explicit seed step and return self for chaining.
+    ##
+    ## @param name Step label.
+    ## @param table Target SQL table name.
+    ## @param rows List of row maps.
+    ## @return Self Seeder.
+    func addStep(name: str, table: str, rows: List<Map<str, SqlValue>>) -> Seeder {
+        this.steps.push(SeedStep(name, table, rows))
+        return this
+    }
+
+    ## Parse a JSON fixture document (`[{"table": "users", "rows": [{...}]}]`) and append its steps.
+    ##
+    ## @param fixtureJson JSON string containing an array of `{table, rows}` objects.
+    ## @return Self Seeder.
+    func loadJsonFixtures(fixtureJson: str) -> Seeder {
+        arr = json.parse(fixtureJson)
+        for i in range(arr.len()) {
+            entry = arr.at(i)
+            tbl = entry.get("table").asStr()
+            rArr = entry.get("rows")
+            rows = List<Map<str, SqlValue>>()
+            for ri in range(rArr.len()) {
+                rObj = rArr.at(ri)
+                ks = rObj.keys()
+                rm = Map<str, SqlValue>()
+                for ki in range(len(ks)) {
+                    rm[ks[ki]] = jsonNodeToSqlValue(rObj.get(ks[ki]))
+                }
+                rows.push(rm)
+            }
+            this.steps.push(SeedStep("fixture_" + tbl, tbl, rows))
+        }
+        return this
+    }
+
+    ## Execute all seed steps sequentially against `db` and return total rows inserted.
+    ##
+    ## @param db Target Database.
+    ## @return Total inserted row count across all steps.
+    func run(db: Database) -> int {
+        total = 0
+        for i in range(len(this.steps)) {
+            st = this.steps[i]
+            if len(st.rows) > 0 {
+                total += db.insertMany(st.table, st.rows)
+            }
+        }
+        return total
+    }
+}
+
+## Normalize a SQL statement into a structural fingerprint for N+1 query pattern detection.
+##
+## @param sql Raw executed SQL statement.
+## @return Normalized SQL pattern with collapsed whitespace and uniform placeholder markers.
+func normalizeSqlPattern(sql: str) -> str {
+    t = sql.trim()
+    sb = StrBuf()
+    inQuote = false
+    prevSpace = false
+    n = len(t)
+    i = 0
+    while i < n {
+        b = t.byteAt(i)
+        if b == 39 {
+            if !inQuote {
+                inQuote = true
+                sb.append("?")
+            } else {
+                inQuote = false
+            }
+            prevSpace = false
+            i += 1
+            continue
+        }
+        if inQuote {
+            i += 1
+            continue
+        }
+        if b == 32 || b == 9 || b == 10 || b == 13 {
+            if !prevSpace {
+                sb.append(" ")
+                prevSpace = true
+            }
+            i += 1
+            continue
+        }
+        prevSpace = false
+        # Collapse positional placeholders ($1, @p1, :1) into ?
+        if b == 36 || b == 58 {
+            j = i + 1
+            hasDig = false
+            while j < n && t.byteAt(j) >= 48 && t.byteAt(j) <= 57 {
+                hasDig = true
+                j += 1
+            }
+            if hasDig {
+                sb.append("?")
+                i = j
+                continue
+            }
+        }
+        if b == 64 && i + 1 < n && (t.byteAt(i + 1) == 112 || t.byteAt(i + 1) == 80) {
+            j = i + 2
+            hasDig = false
+            while j < n && t.byteAt(j) >= 48 && t.byteAt(j) <= 57 {
+                hasDig = true
+                j += 1
+            }
+            if hasDig {
+                sb.append("?")
+                i = j
+                continue
+            }
+        }
+        sb.append(chr(b))
+        i += 1
+    }
+    return sb.str()
+}
+
+## Scoped query spy (`with spy(db) as s { ... }`) capturing SQL statements, bound parameters, latencies, and enforcing N+1 / parameterization assertions.
+class QuerySpy {
+    db: Database
+    startIndex: int
+    prevEnabled: bool
+    closed: bool
+
+    ## Attach a QuerySpy to a Database, recording all queries executed from this point onward.
+    ##
+    ## @param db Target Database.
+    func init(db: Database) {
+        this.db = db
+        this.prevEnabled = db.logger.enabled
+        db.logger.enabled = true
+        this.startIndex = len(db.logger.entries)
+        this.closed = false
+    }
+
+    ## Return all QueryLogEntry items captured since this spy was created.
+    ##
+    ## @return List of captured QueryLogEntry records.
+    func records() -> List<QueryLogEntry> {
+        out = List<QueryLogEntry>()
+        total = len(this.db.logger.entries)
+        for i in range(this.startIndex, total) {
+            out.push(this.db.logger.entries[i])
+        }
+        return out
+    }
+
+    ## Return the number of captured SQL statements.
+    ##
+    ## @return Query count.
+    func count() -> int {
+        return len(this.records())
+    }
+
+    ## Return cumulative execution latency in microseconds across all captured statements.
+    ##
+    ## @return Total latency in microseconds.
+    func totalDurationUs() -> int {
+        recs = this.records()
+        sum = 0
+        for i in range(len(recs)) { sum += recs[i].durationUs }
+        return sum
+    }
+
+    ## Assert that exactly `expected` SQL statements were executed.
+    ##
+    ## @param expected Exact expected query count.
+    func expectQueryCount(expected: int) {
+        actual = this.count()
+        if actual != expected {
+            throw ormErr(OrmErrorKind.Query, "QuerySpy.expectQueryCount failed: expected " + str(expected) + ", got " + str(actual))
+        }
+    }
+
+    ## Assert that at most `maxAllowed` SQL statements were executed.
+    ##
+    ## @param maxAllowed Maximum allowed query count.
+    func expectMaxQueries(maxAllowed: int) {
+        actual = this.count()
+        if actual > maxAllowed {
+            throw ormErr(OrmErrorKind.Query, "QuerySpy.expectMaxQueries failed: max " + str(maxAllowed) + ", got " + str(actual))
+        }
+    }
+
+    ## Assert that at least one captured SQL statement contains `substr`.
+    ##
+    ## @param substr Expected SQL substring.
+    func expectSqlContains(substr: str) {
+        recs = this.records()
+        for i in range(len(recs)) {
+            if recs[i].sql.contains(substr) { return }
+        }
+        throw ormErr(OrmErrorKind.Query, "QuerySpy.expectSqlContains failed: no captured SQL contained '" + substr + "'")
+    }
+
+    ## Assert that all captured SELECT/UPDATE/DELETE statements with WHERE clauses use parameterized placeholders rather than inline string literals.
+    func expectParameterized() {
+        recs = this.records()
+        for i in range(len(recs)) {
+            r = recs[i]
+            upperSql = r.sql.toUpper()
+            wPos = upperSql.indexOf("WHERE ")
+            if wPos < 0 { continue }
+            wherePart = r.sql.readN(wPos, len(r.sql) - wPos).toStr()
+            if wherePart.contains("'") {
+                throw ormErr(OrmErrorKind.Query, "QuerySpy.expectParameterized failed: unparameterized string literal in WHERE clause: " + r.sql)
+            }
+        }
+    }
+
+    ## Assert that no N+1 query pattern occurred (no identical SELECT query shape repeated >= `threshold` times).
+    ##
+    ## @param threshold Minimum repeat count considered an N+1 violation (default 3).
+    func expectNoNPlusOne(threshold: int = 3) {
+        recs = this.records()
+        counts = Map<str, int>()
+        for i in range(len(recs)) {
+            sql = recs[i].sql.trim()
+            if !sql.toUpper().startsWith("SELECT") { continue }
+            pat = normalizeSqlPattern(sql)
+            c = 1
+            if counts.has(pat) { c = counts[pat] + 1 }
+            counts[pat] = c
+            if c >= threshold {
+                throw ormErr(
+                    OrmErrorKind.Query,
+                    "QuerySpy.expectNoNPlusOne failed: detected N+1 pattern executed " + str(c) + " times: " + pat
+                )
+            }
+        }
+    }
+
+    ## Assert that no single captured query exceeded `maxMs` milliseconds.
+    ##
+    ## @param maxMs Maximum allowed per-query latency in milliseconds.
+    func expectMaxLatencyMs(maxMs: int) {
+        limitUs = maxMs * 1000
+        recs = this.records()
+        for i in range(len(recs)) {
+            if recs[i].durationUs > limitUs {
+                throw ormErr(
+                    OrmErrorKind.Query,
+                    "QuerySpy.expectMaxLatencyMs failed: query took " + str(recs[i].durationUs) + "us (> " + str(limitUs) + "us): " + recs[i].sql
+                )
+            }
+        }
+    }
+
+    ## Detach this spy and restore the previous logger enabled flag (called automatically by `with`).
+    func close() {
+        if this.closed { return }
+        this.closed = true
+        this.db.logger.enabled = this.prevEnabled
+    }
+}
+
+## Attach a RAII QuerySpy to `db` (`with spy(db) as s { ... }`).
+##
+## @param db Target Database.
+## @return Active QuerySpy instance.
+func spy(db: Database) -> QuerySpy {
+    return QuerySpy(db)
+}
+
+## Synthetic database error categories supported by `injectError`.
+enum DbErrorKind {
+    Deadlock,
+    ConnectionReset,
+    Timeout,
+    SerializationFailure,
+    ConstraintViolation
+}
+
+## Inject a synthetic transient database fault into `db` for the next `times` operations, automatically recovering afterward.
+##
+## @param db Target Database.
+## @param kind DbErrorKind enum variant.
+## @param times Number of consecutive operations that should fail (default 1).
+func injectError(db: Database, kind: int, times: int = 1) {
+    match kind {
+        DbErrorKind.Deadlock => db.queueFault(OrmErrorKind.Transaction, "injected deadlock detected", "40P01", times)
+        DbErrorKind.ConnectionReset => db.queueFault(OrmErrorKind.Connection, "injected connection reset by peer", "08006", times)
+        DbErrorKind.Timeout => db.queueFault(OrmErrorKind.Cancelled, "injected statement timeout", "57014", times)
+        DbErrorKind.SerializationFailure => db.queueFault(OrmErrorKind.Transaction, "injected serialization failure (retryable)", "40001", times)
+        DbErrorKind.ConstraintViolation => db.queueFault(OrmErrorKind.Constraint, "injected unique constraint violation", "23505", times)
+        _ => db.queueFault(OrmErrorKind.Query, "injected database fault", "XX000", times)
+    }
+}
+
+## Assert a complete migration roundtrip (`migrateUp -> verify -> migrateDown(all) -> migrateUp -> verify`) succeeds cleanly on `db`.
+##
+## @param db Target Database.
+## @param migrations Ordered list of Migration definitions to verify.
+## @return Number of migrations verified in the roundtrip.
+func assertMigrationRoundtrip(db: Database, migrations: List<Migration>) -> int {
+    mig = Migrator(db, migrations)
+    applied1 = mig.migrateUp()
+    if len(applied1) != len(migrations) {
+        throw ormErr(OrmErrorKind.Migration, "roundtrip first migrateUp applied " + str(len(applied1)) + " of " + str(len(migrations)))
+    }
+    _ = mig.verify()
+    st1 = mig.status()
+    if !st1.isUpToDate() {
+        throw ormErr(OrmErrorKind.Migration, "roundtrip status not up to date after first migrateUp")
+    }
+    reverted = mig.migrateDown(len(migrations))
+    if len(reverted) != len(migrations) {
+        throw ormErr(OrmErrorKind.Migration, "roundtrip migrateDown reverted " + str(len(reverted)) + " of " + str(len(migrations)))
+    }
+    stMid = mig.status()
+    if len(stMid.applied) != 0 {
+        throw ormErr(OrmErrorKind.Migration, "roundtrip expected 0 applied migrations after full migrateDown")
+    }
+    applied2 = mig.migrateUp()
+    if len(applied2) != len(migrations) {
+        throw ormErr(OrmErrorKind.Migration, "roundtrip second migrateUp applied " + str(len(applied2)) + " of " + str(len(migrations)))
+    }
+    _ = mig.verify()
+    return len(migrations)
+}

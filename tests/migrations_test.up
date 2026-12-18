@@ -1,0 +1,470 @@
+# up.orm: Comprehensive schema management, AST Diff, destructive guards, all-dialect DDL, Migrator, SHA-256 checksum, locking, introspection, model codegen, and ERD tests
+
+import time
+import {
+    DialectKind,
+    OrmErrorKind,
+    SqlType,
+    SqlValue,
+    sqlFloat,
+    sqlInt,
+    sqlStr
+} from mod
+import { ColumnMeta, IndexMeta, SchemaRegistry, TableMeta } from mod
+import { col } from mod
+import { Database, dbMemory, dbSqlite } from mod
+import { sqliteIsAvailable } from mod
+import {
+    DdlOptions,
+    DiffOpKind,
+    SchemaGraph,
+    compileDiffDdl,
+    diffOpKindName,
+    diffSchemaGraphs,
+    isNarrowingTypeChange,
+    parseDialectKindName,
+    parseSqlTypeName,
+    schemaGraphFromJson,
+    schemaGraphFromRegistry
+} from mod
+import {
+    MIGRATIONS_TABLE,
+    MIGRATION_LOCK_TABLE,
+    Migration,
+    MigrationLock,
+    Migrator,
+    exportErdDot,
+    exportErdMermaid,
+    generateUpModels,
+    introspectDatabase,
+    introspectionTablesSql,
+    migrationFromPlan,
+    snakeToCamel,
+    sqlTypeToUpType
+} from mod
+
+func buildV1Graph() -> SchemaGraph {
+    reg = SchemaRegistry()
+    users = TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("email", "email", SqlType.Str, false).unique())
+        .addColumn(ColumnMeta("bio", "bio", SqlType.Str, true).withDefault("''"))
+        .addColumn(ColumnMeta("score", "score", SqlType.Float64, true))
+        .addColumn(ColumnMeta("legacyCode", "legacy_code", SqlType.Str, true))
+        .addIndex(IndexMeta("idx_users_email", ["email"], true))
+        .addCheck("chk_score_pos", "score >= 0")
+
+    orders = TableMeta("Order", "orders")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64, false).references("users", "id", "CASCADE", "RESTRICT"))
+        .addColumn(ColumnMeta("total", "total", SqlType.Float64, false))
+        .addIndex(IndexMeta("idx_orders_user", ["user_id"], false))
+
+    legacy = TableMeta("LegacyLog", "legacy_logs")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("msg", "msg", SqlType.Str, false))
+
+    renameSrc = TableMeta("AuditOld", "audit_old")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("action", "action", SqlType.Str, false))
+
+    reg.register(users, true)
+    reg.register(orders, true)
+    reg.register(legacy, true)
+    reg.register(renameSrc, true)
+    return schemaGraphFromRegistry(reg, "1.0.0", DialectKind.Postgres)
+}
+
+func buildV2Graph() -> SchemaGraph {
+    reg = SchemaRegistry()
+    users = TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("email", "email", SqlType.Str, false).unique())
+        .addColumn(ColumnMeta("bio", "bio", SqlType.Str, false).withDefault("'n/a'"))
+        .addColumn(ColumnMeta("score", "score", SqlType.Int64, true))
+        .addColumn(ColumnMeta("nickname", "nickname", SqlType.Str, true))
+        .addColumn(ColumnMeta("tenantId", "tenant_id", SqlType.Int64, false))
+        .addIndex(IndexMeta("idx_users_email", ["email", "nickname"], true, "nickname IS NOT NULL"))
+        .addCheck("chk_score_pos", "score >= 1")
+        .addCheck("chk_tenant_pos", "tenant_id > 0")
+
+    orders = TableMeta("Order", "orders")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64, false).references("users", "id", "SET NULL", "CASCADE"))
+        .addColumn(ColumnMeta("total", "total", SqlType.Float64, false))
+
+    payments = TableMeta("Payment", "payments")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("orderId", "order_id", SqlType.Int64, false).references("orders", "id", "CASCADE"))
+        .addColumn(ColumnMeta("amount", "amount", SqlType.Decimal, false).withRawType("DECIMAL(12,2)"))
+        .addIndex(IndexMeta("idx_payments_order", ["order_id"], false))
+
+    renameDst = TableMeta("AuditEvents", "audit_events")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("action", "action", SqlType.Str, false))
+
+    reg.register(users, true)
+    reg.register(orders, true)
+    reg.register(payments, true)
+    reg.register(renameDst, true)
+    return schemaGraphFromRegistry(reg, "2.0.0", DialectKind.Postgres)
+}
+
+test "migrations: SchemaGraph JSON/TOML roundtrip, type parsers, and narrowing classifier" {
+    g1 = buildV1Graph()
+    names = g1.tableNames()
+    assertEq(len(names), 4)
+    assertEq(names[0], "audit_old")
+    assertEq(names[3], "users")
+
+    jsonSnap = g1.toJson()
+    restored = schemaGraphFromJson(jsonSnap)
+    assertEq(restored.version, "1.0.0")
+    assertEq(restored.dialect, DialectKind.Postgres)
+    assertEq(len(restored.tables), 4)
+    assertEq(diffSchemaGraphs(g1, restored).isEmpty(), true)
+    assertEq(diffSchemaGraphs(g1, restored).summary(), "No schema changes detected.")
+
+    tomlSnap = g1.toToml()
+    assertEq(tomlSnap.contains("version = \"1.0.0\""), true)
+    assertEq(tomlSnap.contains("dialect = \"postgres\""), true)
+    assertEq(tomlSnap.contains("[[tables]]"), true)
+    assertEq(tomlSnap.contains("[[tables.columns]]"), true)
+    assertEq(tomlSnap.contains("[[tables.indexes]]"), true)
+
+    # Parse helpers
+    assertEq(parseSqlTypeName("boolean"), SqlType.Bool)
+    assertEq(parseSqlTypeName("BIGINT"), SqlType.Int64)
+    assertEq(parseSqlTypeName("DOUBLE PRECISION"), SqlType.Float64)
+    assertEq(parseSqlTypeName("DECIMAL(10,2)"), SqlType.Decimal)
+    assertEq(parseSqlTypeName("BYTEA"), SqlType.Bytes)
+    assertEq(parseSqlTypeName("DATE"), SqlType.Date)
+    assertEq(parseSqlTypeName("TIME"), SqlType.Time)
+    assertEq(parseSqlTypeName("TIMESTAMPTZ"), SqlType.TimestampTz)
+    assertEq(parseSqlTypeName("UUID"), SqlType.Uuid)
+    assertEq(parseSqlTypeName("JSONB"), SqlType.Json)
+    assertEq(parseSqlTypeName("VARCHAR(64)"), SqlType.Str)
+
+    assertEq(parseDialectKindName("postgres"), DialectKind.Postgres)
+    assertEq(parseDialectKindName("mysql"), DialectKind.Mysql)
+    assertEq(parseDialectKindName("mariadb"), DialectKind.MariaDb)
+    assertEq(parseDialectKindName("mssql"), DialectKind.Mssql)
+    assertEq(parseDialectKindName("oracle"), DialectKind.Oracle)
+    assertEq(parseDialectKindName("duckdb"), DialectKind.DuckDb)
+    assertEq(parseDialectKindName("cockroachdb"), DialectKind.CockroachDb)
+    assertEq(parseDialectKindName("libsql"), DialectKind.LibSql)
+    assertEq(parseDialectKindName("memory"), DialectKind.Memory)
+    assertEq(parseDialectKindName("sqlite"), DialectKind.Sqlite)
+
+    # Narrowing classification
+    cText = ColumnMeta("a", "a", SqlType.Str, true)
+    cVar = ColumnMeta("a", "a", SqlType.Str, true).withRawType("varchar(20)")
+    cFloat = ColumnMeta("a", "a", SqlType.Float64, true)
+    cInt = ColumnMeta("a", "a", SqlType.Int64, true)
+    cBool = ColumnMeta("a", "a", SqlType.Bool, true)
+    cBytes = ColumnMeta("a", "a", SqlType.Bytes, true)
+    cJson = ColumnMeta("a", "a", SqlType.Json, true)
+    assertEq(isNarrowingTypeChange(cText, cVar), true)
+    assertEq(isNarrowingTypeChange(cFloat, cInt), true)
+    assertEq(isNarrowingTypeChange(cText, cInt), true)
+    assertEq(isNarrowingTypeChange(cInt, cBool), true)
+    assertEq(isNarrowingTypeChange(cBytes, cText), true)
+    assertEq(isNarrowingTypeChange(cJson, cInt), true)
+    assertEq(isNarrowingTypeChange(cInt, cFloat), false)
+    assertEq(isNarrowingTypeChange(cVar, cVar), false)
+
+    # Op kind names
+    assertEq(diffOpKindName(DiffOpKind.CreateTable), "CREATE_TABLE")
+    assertEq(diffOpKindName(DiffOpKind.DropTable), "DROP_TABLE")
+    assertEq(diffOpKindName(DiffOpKind.RenameTable), "RENAME_TABLE")
+    assertEq(diffOpKindName(DiffOpKind.AddColumn), "ADD_COLUMN")
+    assertEq(diffOpKindName(DiffOpKind.DropColumn), "DROP_COLUMN")
+    assertEq(diffOpKindName(DiffOpKind.AlterColumnType), "ALTER_COLUMN_TYPE")
+    assertEq(diffOpKindName(DiffOpKind.AlterColumnNullable), "ALTER_COLUMN_NULLABLE")
+    assertEq(diffOpKindName(DiffOpKind.AlterColumnDefault), "ALTER_COLUMN_DEFAULT")
+    assertEq(diffOpKindName(DiffOpKind.AddIndex), "ADD_INDEX")
+    assertEq(diffOpKindName(DiffOpKind.DropIndex), "DROP_INDEX")
+    assertEq(diffOpKindName(DiffOpKind.AddForeignKey), "ADD_FOREIGN_KEY")
+    assertEq(diffOpKindName(DiffOpKind.DropForeignKey), "DROP_FOREIGN_KEY")
+    assertEq(diffOpKindName(DiffOpKind.AddCheck), "ADD_CHECK")
+    assertEq(diffOpKindName(DiffOpKind.DropCheck), "DROP_CHECK")
+    assertEq(diffOpKindName(999), "UNKNOWN")
+}
+
+test "migrations: AST Diff destructive guards, Expand-Contract warnings, and all-dialect UP/DOWN DDL" {
+    g1 = buildV1Graph()
+    g2 = buildV2Graph()
+    sd = diffSchemaGraphs(g1, g2)
+    assertEq(sd.isEmpty(), false)
+    assertEq(sd.hasDestructive(), true)
+    assertEq(sd.destructiveCount() >= 4, true)
+    sumTxt = sd.summary()
+    assertEq(sumTxt.contains("RENAME_TABLE audit_old.audit_events"), true)
+    assertEq(sumTxt.contains("CREATE_TABLE payments"), true)
+    assertEq(sumTxt.contains("DROP_TABLE legacy_logs"), true)
+    assertEq(sumTxt.contains("DROP_COLUMN users.legacy_code"), true)
+    assertEq(sumTxt.contains("ALTER_COLUMN_TYPE users.score"), true)
+
+    # Guard must block without allowDestructive
+    blocked = false
+    try {
+        _ = compileDiffDdl(sd, DialectKind.Postgres, DdlOptions(false))
+    } catch e {
+        blocked = e.message().contains("--allow-destructive") && e.message().contains("Expand-Contract")
+    }
+    assertEq(blocked, true)
+
+    # Compile across all dialects with allowDestructive = true
+    pgPlan = compileDiffDdl(sd, DialectKind.Postgres, DdlOptions(true, true, "btree"))
+    pgJoined = pgPlan.upSql.join("\n")
+    pgDown = pgPlan.downSql.join("\n")
+    assertEq(pgJoined.contains("CONCURRENTLY"), true)
+    assertEq(pgJoined.contains("USING btree"), true)
+    assertEq(pgJoined.contains("ALTER TABLE \"audit_old\" RENAME TO \"audit_events\""), true)
+    assertEq(pgJoined.contains("ALTER COLUMN \"score\" TYPE BIGINT"), true)
+    assertEq(pgJoined.contains("SET NOT NULL"), true)
+    assertEq(pgDown.contains("DROP NOT NULL"), true)
+    assertEq(pgDown.contains("DROP INDEX CONCURRENTLY"), true)
+
+    # PostgreSQL non-concurrent + DROP NOT NULL + DROP DEFAULT direction
+    revDiff = diffSchemaGraphs(g2, g1)
+    revPg = compileDiffDdl(revDiff, DialectKind.Postgres, DdlOptions(true, false, ""))
+    assertEq(revPg.upSql.join("\n").contains("DROP NOT NULL"), true)
+    assertEq(revPg.upSql.join("\n").contains("SET DEFAULT"), true)
+
+    # Explicit DROP DEFAULT case
+    dTblA = TableMeta("Cfg", "cfg")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("flag", "flag", SqlType.Str, true).withDefault("'on'"))
+    dTblB = TableMeta("Cfg", "cfg")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("flag", "flag", SqlType.Str, true))
+    ddPlan = compileDiffDdl(diffSchemaGraphs(SchemaGraph("1", DialectKind.Postgres, [dTblA]), SchemaGraph("2", DialectKind.Postgres, [dTblB])), DialectKind.Postgres, DdlOptions(false))
+    assertEq(ddPlan.upSql.join("\n").contains("DROP DEFAULT"), true)
+    assertEq(ddPlan.downSql.join("\n").contains("SET DEFAULT 'on'"), true)
+
+    # SQLite 12-step table recreation
+    sqPlan = compileDiffDdl(sd, DialectKind.Sqlite, DdlOptions(true))
+    sqUp = sqPlan.upSql.join("\n")
+    assertEq(sqUp.contains("PRAGMA foreign_keys = OFF"), true)
+    assertEq(sqUp.contains("__uporm_new_users"), true)
+    assertEq(sqUp.contains("INSERT INTO \"__uporm_new_users\""), true)
+    assertEq(sqUp.contains("PRAGMA foreign_keys = ON"), true)
+
+    # MySQL / MariaDB
+    myPlan = compileDiffDdl(sd, DialectKind.Mysql, DdlOptions(true))
+    myUp = myPlan.upSql.join("\n")
+    myDn = myPlan.downSql.join("\n")
+    assertEq(myUp.contains("RENAME TABLE `audit_old` TO `audit_events`"), true)
+    assertEq(myUp.contains("MODIFY COLUMN"), true)
+    assertEq(myUp.contains("DROP INDEX `idx_orders_user` ON `orders`"), true)
+    assertEq(myUp.contains("DROP FOREIGN KEY"), true)
+    assertEq(myUp.contains("DROP CHECK"), true)
+    assertEq(myDn.contains("DROP FOREIGN KEY"), true)
+
+    # MSSQL
+    msPlan = compileDiffDdl(sd, DialectKind.Mssql, DdlOptions(true))
+    msUp = msPlan.upSql.join("\n")
+    assertEq(msUp.contains("EXEC sp_rename 'audit_old', 'audit_events'"), true)
+    assertEq(msUp.contains("ALTER TABLE [users] ADD "), true)
+    assertEq(msUp.contains("ALTER TABLE [users] ALTER COLUMN"), true)
+    assertEq(msUp.contains("DROP INDEX [idx_orders_user] ON [orders]"), true)
+
+    # Oracle
+    oraPlan = compileDiffDdl(sd, DialectKind.Oracle, DdlOptions(true))
+    oraUp = oraPlan.upSql.join("\n")
+    assertEq(oraUp.contains("MODIFY ("), true)
+    assertEq(oraUp.contains("DROP INDEX \"idx_orders_user\""), true)
+
+    # DuckDB, CockroachDB, LibSQL, Memory
+    dkPlan = compileDiffDdl(sd, DialectKind.DuckDb, DdlOptions(true))
+    crPlan = compileDiffDdl(sd, DialectKind.CockroachDb, DdlOptions(true))
+    lsPlan = compileDiffDdl(sd, DialectKind.LibSql, DdlOptions(true))
+    memPlan = compileDiffDdl(sd, DialectKind.Memory, DdlOptions(true))
+    assertEq(len(dkPlan.upSql) > 0, true)
+    assertEq(len(crPlan.upSql) > 0, true)
+    assertEq(len(lsPlan.upSql) > 0, true)
+    assertEq(len(memPlan.upSql) > 0, true)
+}
+
+test "migrations: LIVE SQLite Migrator lifecycle, SHA-256 tamper guard, lock lease, table recreation, introspect, codegen & ERD" {
+    if !sqliteIsAvailable() { return }
+    with dbSqlite(":memory:") as db {
+        m1 = Migration(
+            "20260101_001",
+            "create_accounts",
+            [
+                "CREATE TABLE \"accounts\" (\"id\" INTEGER PRIMARY KEY AUTOINCREMENT, \"email\" TEXT NOT NULL UNIQUE, \"legacy\" TEXT)",
+                "CREATE INDEX \"idx_accounts_email\" ON \"accounts\" (\"email\")"
+            ],
+            [
+                "DROP INDEX IF EXISTS \"idx_accounts_email\"",
+                "DROP TABLE IF EXISTS \"accounts\""
+            ]
+        )
+        m2 = Migration(
+            "20260102_002",
+            "create_invoices",
+            [
+                "CREATE TABLE \"invoices\" (\"id\" INTEGER PRIMARY KEY AUTOINCREMENT, \"account_id\" INTEGER NOT NULL REFERENCES \"accounts\" (\"id\") ON DELETE CASCADE, \"amount\" REAL NOT NULL)"
+            ],
+            [
+                "DROP TABLE IF EXISTS \"invoices\""
+            ]
+        )
+
+        mig = Migrator(db, [m2])
+        _ = mig.add(m1)
+        planned = mig.plan()
+        assertEq(len(planned), 3)
+
+        # Apply forward to m1 only via migrateTo
+        step1 = mig.migrateTo("20260101_001")
+        assertEq(len(step1), 1)
+        assertEq(step1[0], "20260101_001")
+        assertEq(mig.status().isUpToDate(), false)
+        assertEq(len(mig.status().pending), 1)
+        # migrateTo same version is a no-op
+        assertEq(len(mig.migrateTo("20260101_001")), 0)
+
+        # Apply remaining via migrateUp
+        applied2 = mig.migrateUp()
+        assertEq(len(applied2), 1)
+        assertEq(applied2[0].version, "20260102_002")
+        assertEq(mig.verify(), true)
+        assertEq(mig.status().isUpToDate(), true)
+
+        # Insert data into accounts before live SQLite table-recreation migration
+        _ = db.rawExec("INSERT INTO \"accounts\" (\"email\", \"legacy\") VALUES (?, ?)", [sqlStr("alice@up.dev"), sqlStr("old")])
+        _ = db.rawExec("INSERT INTO \"accounts\" (\"email\", \"legacy\") VALUES (?, ?)", [sqlStr("bob@up.dev"), sqlStr("old2")])
+
+        # Introspect live SQLite database
+        intro = mig.introspect()
+        assertEq(len(intro.tables), 2)
+        accTbl = intro.findTable("accounts") as TableMeta
+        assertEq(len(accTbl.columns), 3)
+        invTbl = intro.findTable("invoices") as TableMeta
+        assertEq(len(invTbl.foreignKeys), 1)
+        assertEq(invTbl.foreignKeys[0].refTable, "accounts")
+
+        # Execute live SQLite table recreation dropping 'legacy' column while preserving all rows
+        accV2 = TableMeta("Account", "accounts")
+            .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+            .addColumn(ColumnMeta("email", "email", SqlType.Str, false).unique())
+            .addColumn(ColumnMeta("tier", "tier", SqlType.Str, true))
+            .addIndex(IndexMeta("idx_accounts_email", ["email"], false))
+        targetGraph = SchemaGraph("20260103_003", DialectKind.Sqlite, [accV2, invTbl])
+        rebuildPlan = mig.diff(targetGraph, DdlOptions(true))
+        m3 = migrationFromPlan("20260103_003", "rebuild_accounts", rebuildPlan)
+        _ = mig.add(m3)
+        _ = mig.migrateUp()
+
+        # Verify rows survived SQLite table recreation and 'legacy' column is gone
+        rowsAfter = db.rawQuery("SELECT id, email, tier FROM accounts ORDER BY id", List<SqlValue>())
+        assertEq(rowsAfter.rowCount(), 2)
+        assertEq(rowsAfter.rows[0].getStr("email"), "alice@up.dev")
+        assertEq(rowsAfter.rows[1].getStr("email"), "bob@up.dev")
+
+        # Reverse-engineered .up model codegen & Mermaid/DOT ERD exports
+        intro2 = introspectDatabase(db)
+        genCode = generateUpModels(intro2)
+        assertEq(genCode.contains("@table(\"accounts\")"), true)
+        assertEq(genCode.contains("@foreignKey(ref = \"accounts.id\""), true)
+        assertEq(genCode.contains("@index(name = \"idx_accounts_email\""), true)
+
+        mermaid = exportErdMermaid(intro2)
+        assertEq(mermaid.contains("erDiagram"), true)
+        assertEq(mermaid.contains("accounts ||--o{ invoices : \"account_id\""), true)
+
+        dot = exportErdDot(intro2)
+        assertEq(dot.contains("digraph up_orm_erd"), true)
+        assertEq(dot.contains("\"invoices\" -> \"accounts\""), true)
+
+        # SHA-256 checksum tampering detection
+        tamperedM1 = Migration("20260101_001", "create_accounts", ["CREATE TABLE hacked (id INT)"], [])
+        tamperMig = Migrator(db, [tamperedM1, m2, m3])
+        tamperCaught = false
+        try {
+            _ = tamperMig.verify()
+        } catch e {
+            tamperCaught = e.message().contains("checksum mismatch")
+        }
+        assertEq(tamperCaught, true)
+
+        # Squash all 3 migrations
+        squashed = mig.squash("20260103_squashed", "squashed_v1")
+        assertEq(len(squashed.upSql) >= 5, true)
+        assertEq(len(squashed.downSql) >= 3, true)
+
+        # Rollback via migrateTo backward, migrateDown, and reset
+        rolledBack = mig.migrateTo("20260101_001")
+        assertEq(len(rolledBack), 2)
+        assertEq(len(mig.loadApplied()), 1)
+        assertEq(mig.reset(), 1)
+        assertEq(len(mig.loadApplied()), 0)
+
+        # Empty targetVersion migrateTo resets cleanly & unknown target throws
+        _ = mig.migrateUp()
+        assertEq(len(mig.migrateTo("")), 3)
+        unknownErr = false
+        try {
+            _ = mig.migrateTo("99999999_missing")
+        } catch e {
+            unknownErr = e.message().contains("not found")
+        }
+        assertEq(unknownErr, true)
+
+        # Distributed MigrationLock contention & stale lease eviction
+        lk1 = MigrationLock(db, "worker-A", 60000)
+        assertEq(lk1.nativeAcquireSql(DialectKind.Postgres).contains("pg_advisory_lock"), true)
+        assertEq(lk1.nativeReleaseSql(DialectKind.Postgres).contains("pg_advisory_unlock"), true)
+        assertEq(lk1.nativeAcquireSql(DialectKind.Mysql).contains("GET_LOCK"), true)
+        assertEq(lk1.nativeReleaseSql(DialectKind.Mysql).contains("RELEASE_LOCK"), true)
+        lk1.acquire()
+
+        lk2 = MigrationLock(db, "worker-B", 60000)
+        lockBlocked = false
+        try {
+            lk2.acquire()
+        } catch e {
+            lockBlocked = e.message().contains("currently held by 'worker-A'")
+        }
+        assertEq(lockBlocked, true)
+        lk1.release()
+
+        # Simulate expired stale lock row and confirm worker-B evicts it
+        stale = Map<str, SqlValue>()
+        stale["id"] = sqlInt(1)
+        stale["owner"] = sqlStr("crashed-worker")
+        stale["acquired_at"] = sqlInt(1000)
+        stale["expires_at"] = sqlInt(2000)
+        _ = db.insert(MIGRATION_LOCK_TABLE, stale)
+        with MigrationLock(db, "worker-B", 60000) as lkFresh {
+            lkFresh.acquire()
+            assertEq(lkFresh.acquired, true)
+        }
+    }
+
+    # Helper functions across all dialects
+    assertEq(snakeToCamel("user_profile_id", false), "userProfileId")
+    assertEq(snakeToCamel("user_profile", true), "UserProfile")
+    assertEq(sqlTypeToUpType(SqlType.Bool, false), "bool")
+    assertEq(sqlTypeToUpType(SqlType.Int64, true), "int?")
+    assertEq(sqlTypeToUpType(SqlType.Float64, false), "float")
+    assertEq(sqlTypeToUpType(SqlType.Bytes, false), "Bytes")
+    assertEq(sqlTypeToUpType(SqlType.Json, true), "str?")
+    assertEq(introspectionTablesSql(DialectKind.Sqlite).contains("sqlite_master"), true)
+    assertEq(introspectionTablesSql(DialectKind.Postgres).contains("information_schema"), true)
+    assertEq(introspectionTablesSql(DialectKind.Mysql).contains("DATABASE()"), true)
+    assertEq(introspectionTablesSql(DialectKind.Mssql).contains("INFORMATION_SCHEMA"), true)
+    assertEq(introspectionTablesSql(DialectKind.Oracle).contains("USER_TABLES"), true)
+
+    # MemoryDriver introspection path
+    with dbMemory() as mdb {
+        t = TableMeta("Item", "items").addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        mdb.createTable(t)
+        mg = introspectDatabase(mdb)
+        assertEq(len(mg.tables), 1)
+        assertEq(mg.tables[0].tableName, "items")
+    }
+}

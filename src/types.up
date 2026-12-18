@@ -55,7 +55,8 @@ enum OrmErrorKind {
     Unsupported,
     SchemaValidation,
     DriverMissing,
-    Cancelled
+    Cancelled,
+    Migration
 }
 
 ## Return the numeric exit/error code for an OrmErrorKind variant.
@@ -85,6 +86,7 @@ func ormErrorKindName(kind: int) -> str {
         OrmErrorKind.SchemaValidation => return "SchemaValidationError"
         OrmErrorKind.DriverMissing => return "DriverMissingError"
         OrmErrorKind.Cancelled => return "CancelledError"
+        OrmErrorKind.Migration => return "MigrationError"
         _ => return "OrmError"
     }
 }

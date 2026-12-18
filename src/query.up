@@ -108,6 +108,30 @@ class Expr {
         this.subqueryIdx = -1
     }
 
+    ## Deep-clone this Expr node so cloned queries own independent expression subtrees.
+    ##
+    ## @return Independent deep copy of this Expr.
+    func clone() -> Expr {
+        e = Expr(this.kind)
+        e.tableName = this.tableName
+        e.colName = this.colName
+        e.op = this.op
+        e.alias = this.alias
+        e.rawSql = this.rawSql
+        e.castType = this.castType
+        e.val = this.val
+        if this.left != nil { e.left = (this.left as Expr).clone() }
+        if this.right != nil { e.right = (this.right as Expr).clone() }
+        if this.extra != nil { e.extra = (this.extra as Expr).clone() }
+        for i in range(len(this.args)) { e.args.push(this.args[i].clone()) }
+        for i in range(len(this.params)) { e.params.push(this.params[i]) }
+        for i in range(len(this.partBy)) { e.partBy.push(this.partBy[i].clone()) }
+        for i in range(len(this.winOrderCols)) { e.winOrderCols.push(this.winOrderCols[i].clone()) }
+        for i in range(len(this.winOrderDirs)) { e.winOrderDirs.push(this.winOrderDirs[i]) }
+        e.subqueryIdx = this.subqueryIdx
+        return e
+    }
+
     ## Attach an output column alias (`AS alias`) and return self.
     ##
     ## @param name Alias identifier.
@@ -739,26 +763,40 @@ class QuerySpec {
         return idx
     }
 
-    ## Return a shallow copy of this QuerySpec safe for branching fluent chains.
+    ## Return a deep copy of this QuerySpec safe for branching fluent chains and temporary subqueries.
     ##
     ## @return Cloned QuerySpec.
     func clone() -> QuerySpec {
         q = QuerySpec(this.table, this.tableAlias)
         q.distinct = this.distinct
-        for i in range(len(this.distinctOn)) { q.distinctOn.push(this.distinctOn[i]) }
-        for i in range(len(this.selects)) { q.selects.push(this.selects[i]) }
-        for i in range(len(this.ctes)) { q.ctes.push(this.ctes[i]) }
-        for i in range(len(this.joins)) { q.joins.push(this.joins[i]) }
-        for i in range(len(this.wheres)) { q.wheres.push(this.wheres[i]) }
-        for i in range(len(this.groupBy)) { q.groupBy.push(this.groupBy[i]) }
-        for i in range(len(this.havings)) { q.havings.push(this.havings[i]) }
-        for i in range(len(this.orderBy)) { q.orderBy.push(this.orderBy[i]) }
+        for i in range(len(this.distinctOn)) { q.distinctOn.push(this.distinctOn[i].clone()) }
+        for i in range(len(this.selects)) { q.selects.push(this.selects[i].clone()) }
+        for i in range(len(this.ctes)) {
+            c = this.ctes[i]
+            q.ctes.push(CteSpec(c.name, c.recursive, c.columns, c.subqueryIdx, c.rawSql, c.rawParams))
+        }
+        for i in range(len(this.joins)) {
+            j = this.joins[i]
+            jOn: Expr? = nil
+            if j.onExpr != nil { jOn = (j.onExpr as Expr).clone() }
+            q.joins.push(JoinSpec(j.kind, j.table, j.alias, jOn, j.subqueryIdx))
+        }
+        for i in range(len(this.wheres)) { q.wheres.push(this.wheres[i].clone()) }
+        for i in range(len(this.groupBy)) { q.groupBy.push(this.groupBy[i].clone()) }
+        for i in range(len(this.havings)) { q.havings.push(this.havings[i].clone()) }
+        for i in range(len(this.orderBy)) {
+            o = this.orderBy[i]
+            q.orderBy.push(OrderSpec(o.expr.clone(), o.dir, o.hasNullsOrder, o.nullsFirst))
+        }
         q.limitVal = this.limitVal
         q.offsetVal = this.offsetVal
         q.lockMode = this.lockMode
-        for i in range(len(this.includes)) { q.includes.push(this.includes[i]) }
+        for i in range(len(this.includes)) {
+            inc = this.includes[i]
+            q.includes.push(IncludeSpec(inc.relationName, inc.strategy))
+        }
         q.includeSoftDeleted = this.includeSoftDeleted
-        for i in range(len(this.subqueries)) { q.subqueries.push(this.subqueries[i]) }
+        for i in range(len(this.subqueries)) { q.subqueries.push(this.subqueries[i].clone()) }
         return q
     }
 }
@@ -810,7 +848,7 @@ class QueryBuilder {
     ## @param alias Output column alias.
     ## @return Self QueryBuilder.
     func selectSubquery(sub: QueryBuilder, alias: str) -> QueryBuilder {
-        idx = this.spec.addSubquery(sub.spec)
+        idx = this.spec.addSubquery(sub.spec.clone())
         e = Expr(ExprKind.ScalarSubquery)
         e.subqueryIdx = idx
         e.alias = alias
@@ -845,7 +883,7 @@ class QueryBuilder {
     ## @param cols Optional explicit CTE column names.
     ## @return Self QueryBuilder.
     func withCte(name: str, sub: QueryBuilder, cols: List<str> = List<str>()) -> QueryBuilder {
-        idx = this.spec.addSubquery(sub.spec)
+        idx = this.spec.addSubquery(sub.spec.clone())
         this.spec.ctes.push(CteSpec(name, false, cols, idx))
         return this
     }
@@ -922,7 +960,7 @@ class QueryBuilder {
     ## @param alias Alias for lateral subquery.
     ## @return Self QueryBuilder.
     func lateralJoin(sub: QueryBuilder, alias: str) -> QueryBuilder {
-        idx = this.spec.addSubquery(sub.spec)
+        idx = this.spec.addSubquery(sub.spec.clone())
         this.spec.joins.push(JoinSpec(JoinKind.Lateral, "", alias, nil, idx))
         return this
     }
@@ -951,14 +989,16 @@ class QueryBuilder {
     ## @return Self QueryBuilder.
     func orWhere(pred: Expr) -> QueryBuilder {
         if len(this.spec.wheres) == 0 {
-            this.spec.wheres.push(pred)
+            this.spec.wheres.push(pred.clone())
             return this
         }
-        cur = this.spec.wheres[0]
+        cur = this.spec.wheres[0].clone()
         for i in range(1, len(this.spec.wheres)) {
-            cur = cur.andExpr(this.spec.wheres[i])
+            nxt = binExpr("AND", cur.clone(), this.spec.wheres[i].clone())
+            cur = nxt
         }
-        this.spec.wheres = [cur.orExpr(pred)]
+        combined = binExpr("OR", cur.clone(), pred.clone())
+        this.spec.wheres = [combined]
         return this
     }
 
@@ -968,7 +1008,7 @@ class QueryBuilder {
     ## @param sub Subquery builder returning a single column.
     ## @return Self QueryBuilder.
     func whereInSubquery(colName: str, sub: QueryBuilder) -> QueryBuilder {
-        idx = this.spec.addSubquery(sub.spec)
+        idx = this.spec.addSubquery(sub.spec.clone())
         e = Expr(ExprKind.InSubquery)
         e.left = col(colName)
         e.subqueryIdx = idx
@@ -982,7 +1022,7 @@ class QueryBuilder {
     ## @param sub Subquery builder returning a single column.
     ## @return Self QueryBuilder.
     func whereNotInSubquery(colName: str, sub: QueryBuilder) -> QueryBuilder {
-        idx = this.spec.addSubquery(sub.spec)
+        idx = this.spec.addSubquery(sub.spec.clone())
         e = Expr(ExprKind.NotInSubquery)
         e.left = col(colName)
         e.subqueryIdx = idx
@@ -995,7 +1035,7 @@ class QueryBuilder {
     ## @param sub Subquery builder.
     ## @return Self QueryBuilder.
     func whereExists(sub: QueryBuilder) -> QueryBuilder {
-        idx = this.spec.addSubquery(sub.spec)
+        idx = this.spec.addSubquery(sub.spec.clone())
         e = Expr(ExprKind.ExistsSubquery)
         e.subqueryIdx = idx
         this.spec.wheres.push(e)
@@ -1007,7 +1047,7 @@ class QueryBuilder {
     ## @param sub Subquery builder.
     ## @return Self QueryBuilder.
     func whereNotExists(sub: QueryBuilder) -> QueryBuilder {
-        idx = this.spec.addSubquery(sub.spec)
+        idx = this.spec.addSubquery(sub.spec.clone())
         e = Expr(ExprKind.NotExistsSubquery)
         e.subqueryIdx = idx
         this.spec.wheres.push(e)
@@ -1520,6 +1560,9 @@ func evalExprOnRow(expr: Expr, row: Map<str, SqlValue>) -> SqlValue {
             if lv.isNull() || rv.isNull() { return sqlBool(false) }
             return sqlBool(lv.compare(rv) >= 0)
         }
+        if expr.op == "+" || expr.op == "-" || expr.op == "*" || expr.op == "/" {
+            if lv.isNull() || rv.isNull() { return sqlNull() }
+        }
         if expr.op == "+" {
             if lv.kind == SqlType.Float64 || rv.kind == SqlType.Float64 { return sqlFloat(lv.asFloat() + rv.asFloat()) }
             return sqlInt(lv.asInt() + rv.asInt())
@@ -1537,6 +1580,9 @@ func evalExprOnRow(expr: Expr, row: Map<str, SqlValue>) -> SqlValue {
             if denom == 0.0 { return sqlNull() }
             return sqlFloat(lv.asFloat() / denom)
         }
+    }
+    if expr.kind == ExprKind.Cast {
+        return evalExprOnRow(expr.left as Expr, row)
     }
     if expr.kind == ExprKind.CaseWhen {
         cv = evalExprOnRow(expr.left as Expr, row)

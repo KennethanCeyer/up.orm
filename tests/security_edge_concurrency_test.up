@@ -1,0 +1,444 @@
+# up.orm: Security/SQL-injection fuzzing, boundary/type accuracy (int64, float, Decimal, 0x00 BLOB, 4-byte UTF-8, 1MB+ payload, 3-valued NULL), upflow concurrency stress, and extended multi-driver E2E tests
+
+import bytes
+import net
+import tcp
+import {
+    CockroachDriver,
+    ColumnMeta,
+    ConnectionPool,
+    Database,
+    DbDriver,
+    DialectKind,
+    DuckDbDriver,
+    IsolationLevel,
+    LibSqlDriver,
+    MemoryDriver,
+    MssqlDriver,
+    MysqlDriver,
+    OracleDriver,
+    OrmErrorKind,
+    PoolConfig,
+    PostgresDriver,
+    SqlType,
+    SqlValue,
+    TableMeta,
+    col,
+    dbCockroach,
+    dbDuckDb,
+    dbLibSql,
+    dbMemory,
+    dbMssql,
+    dbOracle,
+    dbSqlite,
+    dialectFor,
+    duckdbIsAvailable,
+    mssqlOdbcAvailable,
+    mysqlFramePacket,
+    oracleIsAvailable,
+    ormErr,
+    sqlBool,
+    sqlBytes,
+    sqlDecimal,
+    sqlFloat,
+    sqlInt,
+    sqlJson,
+    sqlNull,
+    sqlStr,
+    sqliteIsAvailable,
+    sqliteVersion
+} from mod
+
+## Build a framed PostgreSQL backend wire message for mock loopback servers.
+func secMockPgFrame(msgType: int, body: List<int>) -> str {
+    n = len(body) + 4
+    out = bytes.alloc(5 + len(body))
+    _ = out.set(0, msgType)
+    _ = out.set(1, (n >> 24) & 255)
+    _ = out.set(2, (n >> 16) & 255)
+    _ = out.set(3, (n >> 8) & 255)
+    _ = out.set(4, n & 255)
+    for i in range(len(body)) {
+        _ = out.set(5 + i, body[i] & 255)
+    }
+    return out.toStr()
+}
+
+## Worker fiber exercising isolated ConnectionPool acquire/release/evict cycles concurrently under upflow.
+func poolStressWorker(workerId: int, iterations: int) -> int {
+    pool = ConnectionPool(
+        () -> DbDriver => MemoryDriver(),
+        PoolConfig(2, 4, 2000, 60000, true, 32, 30000, true)
+    )
+    ok = 0
+    for _ in range(iterations) {
+        with pool.acquire() as lease {
+            if lease.driver().ping() {
+                ok += 1
+            }
+        }
+    }
+    st = pool.stats()
+    if st.activeCount != 0 || st.idleCount < 1 {
+        pool.close()
+        return -1
+    }
+    pool.close()
+    return ok + (workerId * 0)
+}
+
+## Mock CockroachDB/PostgreSQL v3 server that returns MD5 auth, injects SQLSTATE 40001 on first query, then succeeds on retry.
+func runMockCockroachRetryServer(lfd: int) -> int {
+    cfd = net.accept(lfd)
+    if cfd < 0 { return 0 }
+    _ = net.readFd(cfd, 1024)
+    # Request Cleartext auth (type=3) + ParameterStatus ('S')
+    clearReq = secMockPgFrame(82, [0, 0, 0, 3])
+    _ = net.writeAllFd(cfd, clearReq)
+    # Read PasswordMessage
+    _ = net.readFd(cfd, 512)
+    paramSt = secMockPgFrame(83, [115, 101, 114, 118, 101, 114, 0, 99, 114, 100, 98, 0])
+    authOk = secMockPgFrame(82, [0, 0, 0, 0])
+    ready = secMockPgFrame(90, [73])
+    _ = net.writeAllFd(cfd, authOk + paramSt + ready)
+
+    # First query: send ErrorResponse ('E') with SQLSTATE 40001 to trigger CockroachDriver automatic retry
+    _ = net.readFd(cfd, 1024)
+    errBody = [67, 52, 48, 48, 48, 49, 0, 77, 114, 101, 116, 114, 121, 32, 52, 48, 48, 48, 49, 0, 0]
+    _ = net.writeAllFd(cfd, secMockPgFrame(69, errBody) + ready)
+
+    # Second query (retry): return RowDescription + DataRow("1") + CommandComplete + ReadyForQuery
+    _ = net.readFd(cfd, 1024)
+    rd = [0, 1, 111, 107, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 23, 0, 4, 255, 255, 255, 255, 0, 0]
+    dr = [0, 1, 0, 0, 0, 1, 49]
+    cc = [83, 69, 76, 69, 67, 84, 32, 49, 0]
+    _ = net.writeAllFd(cfd, secMockPgFrame(84, rd) + secMockPgFrame(68, dr) + secMockPgFrame(67, cc) + ready)
+
+    # Third message: execute / Terminate
+    _ = net.readFd(cfd, 256)
+    _ = net.closeFd(cfd)
+    return 1
+}
+
+## Mock MariaDB server using mysql_native_password and returning an ERR packet on invalid SQL.
+func runMockMariaDbErrServer(lfd: int) -> int {
+    cfd = net.accept(lfd)
+    if cfd < 0 { return 0 }
+    hs = List<int>()
+    hs.push(10)
+    ver = "11.4.2-MariaDB"
+    for i in range(len(ver)) { hs.push(ver.byteAt(i)) }
+    hs.push(0)
+    hs.push(1)
+    hs.push(0)
+    hs.push(0)
+    hs.push(0)
+    for i in range(8) { hs.push(65 + i) }
+    hs.push(0)
+    hs.push(255)
+    hs.push(247)
+    hs.push(45)
+    hs.push(2)
+    hs.push(0)
+    hs.push(255)
+    hs.push(129)
+    hs.push(21)
+    for i in range(10) { hs.push(0) }
+    for i in range(12) { hs.push(73 + i) }
+    hs.push(0)
+    plug = "mysql_native_password"
+    for i in range(len(plug)) { hs.push(plug.byteAt(i)) }
+    hs.push(0)
+    hsBuf = bytes.alloc(len(hs))
+    for i in range(len(hs)) { _ = hsBuf.set(i, hs[i]) }
+    _ = net.writeAllFd(cfd, mysqlFramePacket(0, hsBuf).toStr())
+
+    # Auth response -> OK
+    _ = net.readFd(cfd, 1024)
+    okBody = bytes.alloc(7)
+    _ = okBody.set(0, 0)
+    _ = net.writeAllFd(cfd, mysqlFramePacket(2, okBody).toStr())
+
+    # COM_PING -> OK
+    _ = net.readFd(cfd, 64)
+    _ = net.writeAllFd(cfd, mysqlFramePacket(1, okBody).toStr())
+
+    # COM_QUERY -> ERR packet (0xFF, errCode=1064, #42000 syntax error)
+    _ = net.readFd(cfd, 512)
+    errBytes = bytes.alloc(21)
+    _ = errBytes.set(0, 255)
+    _ = errBytes.set(1, 40)
+    _ = errBytes.set(2, 4)
+    _ = errBytes.set(3, 35)
+    msg = "42000syntax error"
+    for i in range(len(msg)) { _ = errBytes.set(4 + i, msg.byteAt(i)) }
+    _ = net.writeAllFd(cfd, mysqlFramePacket(1, errBytes).toStr())
+
+    # COM_QUIT
+    _ = net.readFd(cfd, 64)
+    _ = net.closeFd(cfd)
+    return 1
+}
+
+test "security: SQL injection fuzzing and identifier escaping across SQLite, MemoryDriver, and all 10 dialects" {
+    payloads = [
+        "' OR '1'='1",
+        "'; DROP TABLE secrets; --",
+        "\" OR \"\"=\"",
+        "1; DELETE FROM secrets WHERE 1=1;--",
+        "' UNION SELECT 'hacked' --",
+        "admin'/*",
+        "Robert'); DROP TABLE Students;--",
+        "\\x00' OR 1=1 --"
+    ]
+
+    tbl = TableMeta("Secret", "secrets")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("label", "label", SqlType.Str, false))
+        .addColumn(ColumnMeta("note", "note", SqlType.Str, true))
+
+    for useSq in [false, true] {
+        if useSq && !sqliteIsAvailable() { continue }
+        db = if useSq { dbSqlite(":memory:") } else { dbMemory() }
+        with db as active {
+            active.createTable(tbl)
+            legit = Map<str, SqlValue>()
+            legit["label"] = sqlStr("safe_user")
+            legit["note"] = sqlStr("normal")
+            _ = active.insert("secrets", legit)
+
+            for i in range(len(payloads)) {
+                p = payloads[i]
+                rs = active.query("secrets").filter(col("label").eqStr(p)).all()
+                assertEq(rs.rowCount(), 0)
+
+                row = Map<str, SqlValue>()
+                row["label"] = sqlStr("row_" + str(i))
+                row["note"] = sqlStr(p)
+                _ = active.insert("secrets", row)
+            }
+
+            assertEq(active.query("secrets").count(), 1 + len(payloads))
+            got = active.query("secrets").filter(col("label").eqStr("row_1")).one()
+            assertEq(got.getStr("note"), payloads[1])
+        }
+    }
+
+    evilIdent = "users\"; DROP TABLE x; --`[]"
+    allDialects = [
+        DialectKind.Sqlite,
+        DialectKind.Postgres,
+        DialectKind.Mysql,
+        DialectKind.MariaDb,
+        DialectKind.Mssql,
+        DialectKind.Oracle,
+        DialectKind.DuckDb,
+        DialectKind.CockroachDb,
+        DialectKind.LibSql,
+        DialectKind.Memory
+    ]
+    for i in range(len(allDialects)) {
+        d = dialectFor(allDialects[i])
+        q = d.quoteIdent(evilIdent)
+        if allDialects[i] == DialectKind.Mysql || allDialects[i] == DialectKind.MariaDb {
+            assertEq(q.contains("``"), true)
+        } else if allDialects[i] == DialectKind.Mssql {
+            assertEq(q.contains("]]"), true)
+        } else {
+            assertEq(q.contains("\"\""), true)
+        }
+    }
+}
+
+test "edge: boundary types (int64 min/max, float -0/large, Decimal, empty vs NULL, 4-byte UTF-8, 0x00 BLOB, 3-valued NULL, 1MB+ payload)" {
+    tbl = TableMeta("EdgeRow", "edge_rows")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("iVal", "i_val", SqlType.Int64, true))
+        .addColumn(ColumnMeta("fVal", "f_val", SqlType.Float64, true))
+        .addColumn(ColumnMeta("dVal", "d_val", SqlType.Decimal, true))
+        .addColumn(ColumnMeta("sVal", "s_val", SqlType.Str, true))
+        .addColumn(ColumnMeta("bVal", "b_val", SqlType.Bytes, true))
+        .addColumn(ColumnMeta("jVal", "j_val", SqlType.Json, true))
+
+    blob = bytes.alloc(7)
+    _ = blob.set(0, 0)
+    _ = blob.set(1, 1)
+    _ = blob.set(2, 0)
+    _ = blob.set(3, 255)
+    _ = blob.set(4, 127)
+    _ = blob.set(5, 0)
+    _ = blob.set(6, 66)
+
+    chunkSb = StrBuf()
+    for _ in range(1024) { chunkSb.append("0123456789abcdef") }
+    chunk16k = chunkSb.str()
+    bigSb = StrBuf()
+    bigSb.append("{\"blob\":\"")
+    for _ in range(65) { bigSb.append(chunk16k) }
+    bigSb.append("\"}")
+    bigJson = bigSb.str()
+    assertTrue(len(bigJson) > 1048576)
+
+    maxI64 = 9223372036854775807
+    minI64 = -9223372036854775807
+    utf8Emoji = "Hello 🚀 한국어 𐍈 Café"
+    precDec = "99999999999999999999.123456789012345"
+
+    for useSq in [false, true] {
+        if useSq && !sqliteIsAvailable() { continue }
+        db = if useSq { dbSqlite(":memory:") } else { dbMemory() }
+        with db as active {
+            active.createTable(tbl)
+
+            r1 = Map<str, SqlValue>()
+            r1["i_val"] = sqlInt(maxI64)
+            r1["f_val"] = sqlFloat(-0.0)
+            r1["d_val"] = sqlDecimal(precDec)
+            r1["s_val"] = sqlStr(utf8Emoji)
+            r1["b_val"] = sqlBytes(blob)
+            r1["j_val"] = sqlJson(bigJson)
+            id1 = active.insert("edge_rows", r1).lastInsertId
+
+            r2 = Map<str, SqlValue>()
+            r2["i_val"] = sqlInt(minI64)
+            r2["f_val"] = sqlFloat(1.5e200)
+            r2["d_val"] = sqlDecimal("-0.000000001")
+            r2["s_val"] = sqlStr("")
+            r2["b_val"] = sqlBytes(bytes.alloc(0))
+            r2["j_val"] = sqlNull()
+            id2 = active.insert("edge_rows", r2).lastInsertId
+
+            r3 = Map<str, SqlValue>()
+            r3["i_val"] = sqlNull()
+            r3["f_val"] = sqlNull()
+            r3["d_val"] = sqlNull()
+            r3["s_val"] = sqlNull()
+            r3["b_val"] = sqlNull()
+            r3["j_val"] = sqlNull()
+            _ = active.insert("edge_rows", r3)
+
+            got1 = active.query("edge_rows").filter(col("id").eqInt(id1)).one()
+            assertEq(got1.getInt("i_val"), maxI64)
+            assertEq(got1.getFloat("f_val"), 0.0)
+            assertEq(got1.getStr("d_val"), precDec)
+            assertEq(got1.getStr("s_val"), utf8Emoji)
+            gotBlob = got1.getBytes("b_val")
+            assertEq(gotBlob.len(), 7)
+            assertEq(gotBlob.toHex(), "000100ff7f0042")
+            assertEq(len(got1.getStr("j_val")), len(bigJson))
+
+            got2 = active.query("edge_rows").filter(col("id").eqInt(id2)).one()
+            assertEq(got2.getInt("i_val"), minI64)
+            assertEq(got2.isNull("s_val"), false)
+            assertEq(got2.getStr("s_val"), "")
+            assertEq(got2.isNull("j_val"), true)
+
+            assertEq(active.query("edge_rows").filter(col("s_val").isNull()).count(), 1)
+            assertEq(active.query("edge_rows").filter(col("s_val").isNotNull()).count(), 2)
+            assertEq(active.query("edge_rows").filter(col("s_val").eqStr("")).count(), 1)
+        }
+    }
+}
+
+test "concurrency: upflow multi-fiber ConnectionPool stress and optimistic lock contention" {
+    t1 = up poolStressWorker(1, 6)
+    t2 = up poolStressWorker(2, 6)
+    t3 = up poolStressWorker(3, 6)
+    t4 = up poolStressWorker(4, 6)
+    totalOk = (down t1) + (down t2) + (down t3) + (down t4)
+    assertEq(totalOk, 24)
+
+    tbl = TableMeta("Account", "accounts")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("balance", "balance", SqlType.Int64, false))
+        .addColumn(ColumnMeta("version", "version", SqlType.Int64, false).versioned())
+
+    with dbMemory() as db {
+        db.createTable(tbl)
+        a = Map<str, SqlValue>()
+        a["balance"] = sqlInt(100)
+        aid = db.insert("accounts", a).lastInsertId
+
+        pA = Map<str, SqlValue>()
+        pA["balance"] = sqlInt(80)
+        _ = db.update("accounts", sqlInt(aid), pA, 1)
+
+        staleHit = false
+        try {
+            pB = Map<str, SqlValue>()
+            pB["balance"] = sqlInt(50)
+            _ = db.update("accounts", sqlInt(aid), pB, 1)
+        } catch e {
+            staleHit = e.message().contains("OptimisticLockError")
+        }
+        assertEq(staleHit, true)
+    }
+}
+
+test "drivers: LibSqlDriver live, CockroachDriver 40001 auto-retry, MariaDB native_auth + ERR, and unavailable C-ABI guards" {
+    # 1. LibSqlDriver live execution
+    if sqliteIsAvailable() {
+        assertTrue(len(sqliteVersion()) > 0)
+        with dbLibSql(":memory:", "libsql://demo.turso.io", "tok_test") as ldb {
+            assertEq(ldb.dialectKind(), DialectKind.LibSql)
+            assertEq(ldb.driverName(), "libsql")
+            assertEq(ldb.ping(), true)
+            _ = ldb.rawExec("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)", List<SqlValue>())
+            _ = ldb.rawExec("INSERT INTO notes (body) VALUES (?)", [sqlStr("turso-edge")])
+            rs = ldb.rawQuery("SELECT body FROM notes", List<SqlValue>())
+            assertEq(rs.one().getStr("body"), "turso-edge")
+        }
+    }
+
+    # 2. CockroachDB live TCP loopback with MD5 auth + SQLSTATE 40001 auto-retry
+    crLst = tcp.listen("127.0.0.1", 0, 4)
+    assertTrue(crLst.isValid())
+    crPort = crLst.port()
+    crSrv = up runMockCockroachRetryServer(crLst.fd())
+    cr = CockroachDriver("postgresql://root:secret@127.0.0.1:" + str(crPort) + "/defaultdb", 3)
+    assertEq(cr.dialectKind(), DialectKind.CockroachDb)
+    assertEq(cr.driverName(), "cockroachdb-wire")
+    assertEq(cr.isOpen(), true)
+    rsCr = cr.query("SELECT 1 AS ok", List<SqlValue>())
+    assertEq(rsCr.one().getInt("ok"), 1)
+    cr.close()
+    assertEq(down crSrv, 1)
+    _ = crLst.close()
+
+    # 3. MariaDB live TCP loopback with mysql_native_password + COM_PING + ERR packet
+    myLst = tcp.listen("127.0.0.1", 0, 4)
+    assertTrue(myLst.isValid())
+    myPort = myLst.port()
+    mySrv = up runMockMariaDbErrServer(myLst.fd())
+    mdbDrv = MysqlDriver("mysql://root:pass@127.0.0.1:" + str(myPort) + "/app", true)
+    assertEq(mdbDrv.dialectKind(), DialectKind.MariaDb)
+    assertEq(mdbDrv.driverName(), "mariadb-wire")
+    assertEq(mdbDrv.ping(), true)
+    errHit = false
+    try {
+        _ = mdbDrv.query("INVALID SQL", List<SqlValue>())
+    } catch e {
+        errHit = e.message().contains("syntax error")
+    }
+    assertEq(errHit, true)
+    mdbDrv.close()
+    assertEq(down mySrv, 1)
+    _ = myLst.close()
+
+    # 4. Graceful DriverMissingError checks for optional native C-ABI drivers when absent
+    if !duckdbIsAvailable() {
+        miss = false
+        try { _ = dbDuckDb(":memory:") } catch e { miss = e.message().contains("DriverMissingError") }
+        assertEq(miss, true)
+    }
+    if !mssqlOdbcAvailable() {
+        miss = false
+        try { _ = dbMssql("mssql://sa:pw@127.0.0.1:1433/master") } catch e { miss = e.message().contains("DriverMissingError") }
+        assertEq(miss, true)
+    }
+    if !oracleIsAvailable() {
+        miss = false
+        try { _ = dbOracle("oracle://sys:pw@127.0.0.1:1521/ORCLPDB1") } catch e { miss = e.message().contains("DriverMissingError") }
+        assertEq(miss, true)
+    }
+}

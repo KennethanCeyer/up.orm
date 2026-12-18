@@ -21,6 +21,9 @@ import drivers.duckdb
 import hooks
 import pool
 import database
+import migrations.graph
+import migrations.migrator
+import testing.toolkit
 
 ## Return the current semantic version string of the up.orm package.
 ##

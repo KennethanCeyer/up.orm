@@ -1,0 +1,277 @@
+# up.orm: Testing toolkit suite (inMemoryDb, IsolatedTx sandbox, deterministic ModelFactory/Seeder/Fixtures, QuerySpy + N+1 detector, Fault Injection, Migration Roundtrip)
+
+import { SqlType, SqlValue, sqlBool, sqlFloat, sqlInt, sqlStr } from mod
+import { ColumnMeta, RelationKind, RelationMeta, TableMeta } from mod
+import { col } from mod
+import { Migration } from mod
+import {
+    DbErrorKind,
+    DeterministicRng,
+    ModelFactory,
+    Seeder,
+    assertMigrationRoundtrip,
+    inMemoryDb,
+    injectError,
+    isolatedTx,
+    memoryOnlyDb,
+    normalizeSqlPattern,
+    spy
+} from mod
+
+func testTables() -> List<TableMeta> {
+    users = TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("name", "name", SqlType.Str, false))
+        .addColumn(ColumnMeta("email", "email", SqlType.Str, false).unique())
+        .addColumn(ColumnMeta("active", "active", SqlType.Bool, false))
+        .addRelation(RelationMeta("orders", RelationKind.HasMany, "Order", "orders", "id", "user_id"))
+
+    orders = TableMeta("Order", "orders")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64, false).references("users", "id", "CASCADE"))
+        .addColumn(ColumnMeta("total", "total", SqlType.Float64, false))
+        .addColumn(ColumnMeta("note", "note", SqlType.Str, true))
+    return [users, orders]
+}
+
+test "toolkit: inMemoryDb, memoryOnlyDb, and IsolatedTx transaction-per-test rollback sandbox" {
+    with inMemoryDb(true, testTables()) as db {
+        base = Map<str, SqlValue>()
+        base["name"] = sqlStr("Baseline")
+        base["email"] = sqlStr("base@up.dev")
+        base["active"] = sqlBool(true)
+        _ = db.insert("users", base)
+        assertEq(db.query("users").count(), 1)
+
+        # Normal scope exit rolls back unconditionally
+        with isolatedTx(db) as _ {
+            u = Map<str, SqlValue>()
+            u["name"] = sqlStr("Temp")
+            u["email"] = sqlStr("temp@up.dev")
+            u["active"] = sqlBool(true)
+            _ = db.insert("users", u)
+            assertEq(db.query("users").count(), 2)
+        }
+        assertEq(db.query("users").count(), 1)
+
+        # Thrown exception inside isolatedTx also rolls back cleanly
+        caught = false
+        try {
+            with isolatedTx(db) as _ {
+                u = Map<str, SqlValue>()
+                u["name"] = sqlStr("Boom")
+                u["email"] = sqlStr("boom@up.dev")
+                u["active"] = sqlBool(false)
+                _ = db.insert("users", u)
+                throw Error(1, "intentional test error")
+            }
+        } catch e {
+            caught = e.message().contains("intentional")
+        }
+        assertEq(caught, true)
+        assertEq(db.query("users").count(), 1)
+
+        # Nested isolatedTx inside an existing transaction uses savepoint rollback
+        with db.tx() as outer {
+            uOuter = Map<str, SqlValue>()
+            uOuter["name"] = sqlStr("Outer")
+            uOuter["email"] = sqlStr("outer@up.dev")
+            uOuter["active"] = sqlBool(true)
+            _ = outer.insert("users", uOuter)
+            with isolatedTx(db) as _ {
+                uInner = Map<str, SqlValue>()
+                uInner["name"] = sqlStr("Inner")
+                uInner["email"] = sqlStr("inner@up.dev")
+                uInner["active"] = sqlBool(true)
+                _ = db.insert("users", uInner)
+                assertEq(db.query("users").count(), 3)
+            }
+            assertEq(db.query("users").count(), 2)
+            outer.commit()
+        }
+        assertEq(db.query("users").count(), 2)
+    }
+
+    with memoryOnlyDb(testTables()) as mdb {
+        assertEq(mdb.driverName(), "memory")
+        assertEq(mdb.query("users").count(), 0)
+    }
+}
+
+test "toolkit: DeterministicRng, ModelFactory (parent auto-creation + createMany), and Seeder + JSON fixtures" {
+    r1 = DeterministicRng(12345)
+    r2 = DeterministicRng(12345)
+    assertEq(r1.nextInt(), r2.nextInt())
+    assertEq(r1.nextRange(10, 20), r2.nextRange(10, 20))
+    assertEq(r1.nextRange(5, 5), 5)
+    f1 = r1.nextFloat()
+    f2 = r2.nextFloat()
+    assertEq(f1 >= 0.0 && f1 < 1.0, true)
+    assertEq(f1 == f2, true)
+    assertEq(r1.pickStr(["a", "b", "c"]) == r2.pickStr(["a", "b", "c"]), true)
+    assertEq(r1.pickStr(List<str>()), "")
+    email = r1.nextEmail("uplang.dev")
+    assertEq(email.endsWith("@uplang.dev"), true)
+    uuid = r1.nextUuid()
+    assertEq(len(uuid), 36)
+    assertEq(uuid.byteAt(8), 45)
+
+    with inMemoryDb(true, testTables()) as db {
+        userFactory = ModelFactory("users", 77)
+            .withDefault("active", sqlBool(true))
+            .withSequence("name", "User_")
+            .withSequence("email", "user_seq_")
+
+        ov = Map<str, SqlValue>()
+        ov["active"] = sqlBool(false)
+        _ = userFactory.withOverrides(ov)
+        built = userFactory.build()
+        assertEq(built["active"].asBool(), false)
+        _ = userFactory.clearOverrides().withSeed(77)
+
+        orderFactory = ModelFactory("orders", 88)
+            .withDefault("total", sqlFloat(99.5))
+            .withSequence("note", "Order_")
+            .withParent("user_id", userFactory)
+
+        # Creating 3 orders automatically creates 3 parent users
+        orderIds = orderFactory.createMany(db, 3)
+        assertEq(len(orderIds), 3)
+        assertEq(db.query("users").count(), 3)
+        assertEq(db.query("orders").count(), 3)
+
+        # Seeder with explicit step + JSON fixtures
+        fixtureJson = "[{\"table\":\"users\",\"rows\":[{\"name\":\"FixtureA\",\"email\":\"fa@up.dev\",\"active\":true},{\"name\":\"FixtureB\",\"email\":\"fb@up.dev\",\"active\":false}]}]"
+        extraRow = Map<str, SqlValue>()
+        extraRow["name"] = sqlStr("SeedC")
+        extraRow["email"] = sqlStr("sc@up.dev")
+        extraRow["active"] = sqlBool(true)
+        seeded = Seeder()
+            .addStep("manual_user", "users", [extraRow])
+            .loadJsonFixtures(fixtureJson)
+            .run(db)
+        assertEq(seeded, 3)
+        assertEq(db.query("users").count(), 6)
+    }
+}
+
+test "toolkit: QuerySpy, N+1 detector, parameterization verifier, Fault Injection, and Migration Roundtrip" {
+    # Normalize patterns across Postgres/MSSQL/Oracle/SQLite placeholders and string literals
+    pPg = normalizeSqlPattern("SELECT * FROM orders WHERE user_id = $1 AND status = 'paid'")
+    pMs = normalizeSqlPattern("SELECT * FROM orders WHERE user_id = @p1 AND status = 'open'")
+    pOr = normalizeSqlPattern("SELECT * FROM orders WHERE user_id = :1 AND status = 'new'")
+    assertEq(pPg, pMs)
+    assertEq(pPg, pOr)
+
+    with inMemoryDb(true, testTables(), false) as db {
+        # Seed 4 users with 1 order each
+        for i in range(4) {
+            u = Map<str, SqlValue>()
+            u["name"] = sqlStr("U" + str(i))
+            u["email"] = sqlStr("u" + str(i) + "@up.dev")
+            u["active"] = sqlBool(true)
+            uid = db.insert("users", u).lastInsertId
+            o = Map<str, SqlValue>()
+            o["user_id"] = sqlInt(uid)
+            o["total"] = sqlFloat(10.0 * float(i + 1))
+            _ = db.insert("orders", o)
+        }
+
+        # Good path: preload executes only 2 queries -> passes all QuerySpy assertions
+        with spy(db) as s {
+            hydrated = db.query("users").preload("orders").allWithRelations()
+            assertEq(len(hydrated), 4)
+            s.expectQueryCount(2)
+            s.expectMaxQueries(2)
+            s.expectSqlContains("SELECT")
+            s.expectParameterized()
+            s.expectNoNPlusOne(3)
+            s.expectMaxLatencyMs(5000)
+            assertEq(s.totalDurationUs() >= 0, true)
+        }
+
+        # Bad path: deliberate N+1 loop triggers expectNoNPlusOne failure
+        nPlusOneCaught = false
+        with spy(db) as s2 {
+            usersRs = db.query("users").all()
+            for i in range(usersRs.rowCount()) {
+                uid = usersRs.rows[i].getInt("id")
+                _ = db.query("orders").filter(col("user_id").eqInt(uid)).all()
+            }
+            try {
+                s2.expectNoNPlusOne(3)
+            } catch e {
+                nPlusOneCaught = e.message().contains("N+1")
+            }
+        }
+        assertEq(nPlusOneCaught, true)
+
+        # Unparameterized WHERE literal check catches inline string literal
+        unparamCaught = false
+        with spy(db) as s3 {
+            _ = db.rawQuery("SELECT * FROM users WHERE name = 'U0'", List<SqlValue>())
+            try {
+                s3.expectParameterized()
+            } catch e {
+                unparamCaught = e.message().contains("unparameterized")
+            }
+            # expectQueryCount / expectMaxQueries / expectSqlContains / expectMaxLatencyMs failure checks
+            qcFail = false
+            try { s3.expectQueryCount(99) } catch e { qcFail = true }
+            assertEq(qcFail, true)
+            mqFail = false
+            try { s3.expectMaxQueries(0) } catch e { mqFail = true }
+            assertEq(mqFail, true)
+            scFail = false
+            try { s3.expectSqlContains("NON_EXISTENT_CLAUSE") } catch e { scFail = true }
+            assertEq(scFail, true)
+            latFail = false
+            try { s3.expectMaxLatencyMs(-1) } catch e { latFail = true }
+            assertEq(latFail, true)
+        }
+        assertEq(unparamCaught, true)
+
+        # Fault Injection across all 5 DbErrorKind variants + automatic recovery
+        kinds = [
+            DbErrorKind.Deadlock,
+            DbErrorKind.ConnectionReset,
+            DbErrorKind.Timeout,
+            DbErrorKind.SerializationFailure,
+            DbErrorKind.ConstraintViolation
+        ]
+        codes = ["40P01", "08006", "57014", "40001", "23505"]
+        for i in range(len(kinds)) {
+            injectError(db, kinds[i], 1)
+            hit = false
+            try {
+                _ = db.query("users").all()
+            } catch e {
+                hit = e.message().contains(codes[i])
+            }
+            assertEq(hit, true)
+            # Immediate next query succeeds after fault count expires
+            assertEq(db.query("users").count(), 4)
+        }
+        injectError(db, DbErrorKind.Deadlock, 2)
+        db.clearFaults()
+        assertEq(db.query("users").count(), 4)
+    }
+
+    # Migration roundtrip tester (up -> verify -> down -> up -> verify)
+    with inMemoryDb(true) as rdb {
+        m1 = Migration(
+            "20260101_001",
+            "create_widgets",
+            ["CREATE TABLE \"widgets\" (\"id\" INTEGER PRIMARY KEY, \"label\" TEXT NOT NULL)"],
+            ["DROP TABLE IF EXISTS \"widgets\""]
+        )
+        m2 = Migration(
+            "20260102_002",
+            "add_widget_index",
+            ["CREATE INDEX \"idx_widgets_label\" ON \"widgets\" (\"label\")"],
+            ["DROP INDEX IF EXISTS \"idx_widgets_label\""]
+        )
+        verifiedCount = assertMigrationRoundtrip(rdb, [m1, m2])
+        assertEq(verifiedCount, 2)
+    }
+}

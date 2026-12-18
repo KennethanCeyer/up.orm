@@ -104,6 +104,9 @@ class Database {
     strictLazyMode: bool
     inTx: bool
     cancelHandle: int
+    faultKinds: List<int>
+    faultMessages: List<str>
+    faultStates: List<str>
 
     ## Construct a Database wrapping a primary DbDriver and optional configuration.
     ##
@@ -119,6 +122,9 @@ class Database {
         this.strictLazyMode = config.strictLazyMode
         this.inTx = false
         this.cancelHandle = 0
+        this.faultKinds = List<int>()
+        this.faultMessages = List<str>()
+        this.faultStates = List<str>()
     }
 
     ## Return the primary SqlDialect instance.
@@ -156,8 +162,48 @@ class Database {
         this.cancelHandle = token
     }
 
-    ## Check whether the attached cancellation token has fired and throw CancelledError if so.
+    ## Queue one or more synthetic faults to fire on the next Database operations (used by testing fault injection).
+    ##
+    ## @param kind OrmErrorKind to throw.
+    ## @param message Synthetic error message.
+    ## @param sqlState Optional ANSI SQLSTATE code.
+    ## @param times Number of consecutive operations that should fail.
+    func queueFault(kind: int, message: str, sqlState: str = "", times: int = 1) {
+        n = times
+        if n < 1 { n = 1 }
+        for _ in range(n) {
+            this.faultKinds.push(kind)
+            this.faultMessages.push(message)
+            this.faultStates.push(sqlState)
+        }
+    }
+
+    ## Clear any pending synthetic faults queued on this Database.
+    func clearFaults() {
+        this.faultKinds = List<int>()
+        this.faultMessages = List<str>()
+        this.faultStates = List<str>()
+    }
+
+    ## Check whether the attached cancellation token or a queued synthetic fault has fired.
     func checkCancelled() {
+        if len(this.faultKinds) > 0 {
+            fk = this.faultKinds[0]
+            fm = this.faultMessages[0]
+            fs = this.faultStates[0]
+            nk = List<int>()
+            nm = List<str>()
+            ns = List<str>()
+            for i in range(1, len(this.faultKinds)) {
+                nk.push(this.faultKinds[i])
+                nm.push(this.faultMessages[i])
+                ns.push(this.faultStates[i])
+            }
+            this.faultKinds = nk
+            this.faultMessages = nm
+            this.faultStates = ns
+            throw ormErr(fk, fm, fs)
+        }
         if this.cancelHandle != 0 && cancel.isCancelled(this.cancelHandle) {
             reason = cancel.reason(this.cancelHandle)
             if len(reason) == 0 { reason = "query cancelled or timed out" }

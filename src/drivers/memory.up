@@ -230,6 +230,22 @@ class MemoryDriver : DbDriver {
     ## MemoryDriver natively evaluates structured QuerySpec IR.
     override func supportsStructuredExec() -> bool { return true }
 
+    ## Return all user-table TableMeta definitions stored inside this MemoryDriver.
+    override func introspectTables() -> List<TableMeta> {
+        out = List<TableMeta>()
+        ks = this.tables.keys()
+        ks.sort()
+        for i in range(len(ks)) {
+            name = ks[i]
+            if name.startsWith("_up_orm_") { continue }
+            mt = this.tables[name]
+            if mt.meta != nil {
+                out.push(mt.meta as TableMeta)
+            }
+        }
+        return out
+    }
+
     ## Begin a snapshot-backed transaction.
     override func begin(isolation: int = IsolationLevel.ReadCommitted) {
         this.ensureOpen()
@@ -442,10 +458,12 @@ class MemoryDriver : DbDriver {
             }
             this.checkConstraints(tbl, rowMap, -1)
             tbl.rows.push(rowMap)
-            inserted.push(rowMap)
+            if len(returningCols) > 0 {
+                inserted.push(memCloneRowMap(rowMap))
+            }
         }
         ret = this.buildReturning(tbl, inserted, returningCols)
-        return ExecResult(len(inserted), lastId, ret)
+        return ExecResult(len(rows), lastId, ret)
     }
 
     ## Execute an UPSERT (insert or update on conflict columns) against an in-memory table.
@@ -494,7 +512,10 @@ class MemoryDriver : DbDriver {
         }
         this.checkConstraints(tbl, updated, matchIdx)
         tbl.rows[matchIdx] = updated
-        ret = this.buildReturning(tbl, [updated], returningCols)
+        ret = emptyResultSet()
+        if len(returningCols) > 0 {
+            ret = this.buildReturning(tbl, [memCloneRowMap(updated)], returningCols)
+        }
         return ExecResult(1, 0, ret)
     }
 
@@ -526,7 +547,11 @@ class MemoryDriver : DbDriver {
             }
             this.checkConstraints(tbl, nr, ri)
             tbl.rows[ri] = nr
-            updatedRows.push(nr)
+            if len(returningCols) > 0 {
+                updatedRows.push(memCloneRowMap(nr))
+            } else {
+                updatedRows.push(Map<str, SqlValue>())
+            }
         }
         ret = this.buildReturning(tbl, updatedRows, returningCols)
         return ExecResult(len(updatedRows), 0, ret)
@@ -548,8 +573,8 @@ class MemoryDriver : DbDriver {
                     break
                 }
             }
-            if ok { deleted.push(r) }
-            else { kept.push(r) }
+            if ok { deleted.push(memCloneRowMap(r)) }
+            else { kept.push(memCloneRowMap(r)) }
         }
         tbl.rows = kept
         ret = this.buildReturning(tbl, deleted, returningCols)
@@ -766,17 +791,19 @@ class MemoryDriver : DbDriver {
                 if keep { keptGroups.push(gRows) }
             }
 
-            # Sort groups if ORDER BY present
-            if len(spec.orderBy) > 0 && len(keptGroups) > 1 {
-                for i in range(1, len(keptGroups)) {
-                    curG = keptGroups[i]
+            # Sort groups by integer index permutation (avoids aliasing owned List handles during insertion shift)
+            gIdxs = List<int>()
+            for gi in range(len(keptGroups)) { gIdxs.push(gi) }
+            if len(spec.orderBy) > 0 && len(gIdxs) > 1 {
+                for i in range(1, len(gIdxs)) {
+                    curIdx = gIdxs[i]
                     j = i - 1
                     while j >= 0 {
                         cmp = 0
                         for oi in range(len(spec.orderBy)) {
                             ord = spec.orderBy[oi]
-                            a = evalAggOnGroup(ord.expr, keptGroups[j])
-                            b = evalAggOnGroup(ord.expr, curG)
+                            a = evalAggOnGroup(ord.expr, keptGroups[gIdxs[j]])
+                            b = evalAggOnGroup(ord.expr, keptGroups[curIdx])
                             c = a.compare(b)
                             if ord.dir == SortDir.Desc { c = -c }
                             if c != 0 {
@@ -785,21 +812,21 @@ class MemoryDriver : DbDriver {
                             }
                         }
                         if cmp > 0 {
-                            keptGroups[j + 1] = keptGroups[j]
+                            gIdxs[j + 1] = gIdxs[j]
                             j -= 1
                         } else {
                             break
                         }
                     }
-                    keptGroups[j + 1] = curG
+                    gIdxs[j + 1] = curIdx
                 }
             }
 
             for si in range(len(spec.selects)) {
                 outCols.push(memOutputColName(spec.selects[si], si))
             }
-            for gi in range(len(keptGroups)) {
-                gRows = keptGroups[gi]
+            for gi in range(len(gIdxs)) {
+                gRows = keptGroups[gIdxs[gi]]
                 pm = Map<str, SqlValue>()
                 for si in range(len(spec.selects)) {
                     pm[outCols[si]] = evalAggOnGroup(spec.selects[si], gRows)
