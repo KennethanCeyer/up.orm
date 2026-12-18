@@ -1,0 +1,30 @@
+# up.orm: Official zero-GC, type-safe database ORM, query engine, upquery SQL pushdown, and multi-DB driver suite for up
+
+import types
+import schema
+import query
+import dialect
+import dialects.sqlite
+import dialects.postgres
+import dialects.mysql
+import dialects.mssql
+import dialects.oracle
+import dialects.extras
+import driver
+import drivers.memory
+import drivers.sqlite
+import drivers.postgres
+import drivers.mysql
+import drivers.mssql
+import drivers.oracle
+import drivers.duckdb
+import hooks
+import pool
+import database
+
+## Return the current semantic version string of the up.orm package.
+##
+## @return Package version string (for example "0.1.0").
+func upOrmVersion() -> str {
+    return "0.1.0"
+}

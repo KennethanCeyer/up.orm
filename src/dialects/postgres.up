@@ -1,0 +1,56 @@
+# up.orm: PostgreSQL SQL Dialect ($1..$n, RETURNING, JSONB, DISTINCT ON, ILIKE, ON CONFLICT, SKIP LOCKED)
+
+import { DialectKind, SqlType } from types
+import { ColumnMeta } from schema
+import { SqlDialect, quoteDoubleIdent } from dialect
+
+## PostgreSQL 14+ dialect supporting `$1..$n` placeholders, JSONB, DISTINCT ON, ILIKE, RETURNING, and SKIP LOCKED.
+class PostgresDialect : SqlDialect {
+    ## Create a PostgresDialect instance.
+    func init() {
+        _ = 0
+    }
+
+    ## Return DialectKind.Postgres.
+    override func kind() -> int { return DialectKind.Postgres }
+
+    ## Quote an identifier with ANSI double quotes.
+    override func quoteIdent(ident: str) -> str { return quoteDoubleIdent(ident) }
+
+    ## Return PostgreSQL numbered placeholder `$index`.
+    override func placeholder(index: int) -> str { return "$" + str(index) }
+
+    ## Map SqlType to native PostgreSQL DDL types (`BIGSERIAL`, `JSONB`, `TIMESTAMPTZ`, `UUID`, `BYTEA`).
+    override func columnTypeSql(col: ColumnMeta) -> str {
+        if len(col.rawSqlType) > 0 { return col.rawSqlType }
+        if col.isPrimaryKey && col.autoIncrement && col.sqlType == SqlType.Int64 {
+            return "BIGSERIAL"
+        }
+        match col.sqlType {
+            SqlType.Bool => return "BOOLEAN"
+            SqlType.Int64 => return "BIGINT"
+            SqlType.Float64 => return "DOUBLE PRECISION"
+            SqlType.Decimal => return "NUMERIC(18, 4)"
+            SqlType.Str => return "TEXT"
+            SqlType.Bytes => return "BYTEA"
+            SqlType.Date => return "DATE"
+            SqlType.Time => return "TIME"
+            SqlType.TimestampTz => return "TIMESTAMPTZ"
+            SqlType.Uuid => return "UUID"
+            SqlType.Json => return "JSONB"
+            _ => return "TEXT"
+        }
+    }
+
+    ## PostgreSQL supports RETURNING.
+    override func supportsReturning() -> bool { return true }
+
+    ## PostgreSQL supports DISTINCT ON (...).
+    override func supportsDistinctOn() -> bool { return true }
+
+    ## PostgreSQL supports native ILIKE.
+    override func supportsILike() -> bool { return true }
+
+    ## PostgreSQL supports ON CONFLICT DO UPDATE.
+    override func supportsOnConflict() -> bool { return true }
+}

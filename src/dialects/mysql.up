@@ -1,0 +1,107 @@
+# up.orm: MySQL 8 and MariaDB SQL Dialects (backtick quoting, ?, ON DUPLICATE KEY UPDATE, GROUP_CONCAT)
+
+import { DialectKind, IsolationLevel, SqlType, isolationLevelSql } from types
+import { ColumnMeta } from schema
+import { SqlDialect, quoteBacktickIdent } from dialect
+
+## MySQL 8+ dialect supporting backtick quoting, `?` placeholders, AUTO_INCREMENT, and ON DUPLICATE KEY UPDATE.
+class MysqlDialect : SqlDialect {
+    ## Create a MysqlDialect instance.
+    func init() {
+        _ = 0
+    }
+
+    ## Return DialectKind.Mysql.
+    override func kind() -> int { return DialectKind.Mysql }
+
+    ## Quote an identifier with MySQL backticks.
+    override func quoteIdent(ident: str) -> str { return quoteBacktickIdent(ident) }
+
+    ## Return MySQL `?` placeholder.
+    override func placeholder(index: int) -> str { return "?" }
+
+    ## Map SqlType to native MySQL 8 DDL column types.
+    override func columnTypeSql(col: ColumnMeta) -> str {
+        if len(col.rawSqlType) > 0 { return col.rawSqlType }
+        match col.sqlType {
+            SqlType.Bool => return "TINYINT(1)"
+            SqlType.Int64 => return "BIGINT"
+            SqlType.Float64 => return "DOUBLE"
+            SqlType.Decimal => return "DECIMAL(18, 4)"
+            SqlType.Str => return "VARCHAR(255)"
+            SqlType.Bytes => return "LONGBLOB"
+            SqlType.Date => return "DATE"
+            SqlType.Time => return "TIME"
+            SqlType.TimestampTz => return "DATETIME(6)"
+            SqlType.Uuid => return "CHAR(36)"
+            SqlType.Json => return "JSON"
+            _ => return "TEXT"
+        }
+    }
+
+    ## Emit MySQL column definition including `AUTO_INCREMENT`.
+    override func columnDefSql(col: ColumnMeta) -> str {
+        sb = StrBuf()
+        sb.append(this.quoteIdent(col.columnName))
+        sb.append(" ")
+        sb.append(this.columnTypeSql(col))
+        if !col.nullable || col.isPrimaryKey {
+            sb.append(" NOT NULL")
+        }
+        if col.isPrimaryKey && col.autoIncrement && col.sqlType == SqlType.Int64 {
+            sb.append(" AUTO_INCREMENT")
+        }
+        if col.isPrimaryKey {
+            sb.append(" PRIMARY KEY")
+        }
+        if col.isUnique && !col.isPrimaryKey {
+            sb.append(" UNIQUE")
+        }
+        if len(col.defaultExpr) > 0 {
+            sb.append(" DEFAULT ")
+            sb.append(col.defaultExpr)
+        }
+        if len(col.checkExpr) > 0 {
+            sb.append(" CHECK (")
+            sb.append(col.checkExpr)
+            sb.append(")")
+        }
+        return sb.str()
+    }
+
+    ## MySQL 8 uses LAST_INSERT_ID() instead of RETURNING.
+    override func supportsReturning() -> bool { return false }
+
+    ## MySQL uses ON DUPLICATE KEY UPDATE instead of ON CONFLICT.
+    override func supportsOnConflict() -> bool { return false }
+
+    ## Enable ON DUPLICATE KEY UPDATE compilation.
+    override func supportsOnDuplicateKey() -> bool { return true }
+
+    ## MySQL uses `GROUP_CONCAT(expr SEPARATOR sep)`.
+    override func stringAggSql(exprSql: str, sepSql: str) -> str {
+        return "GROUP_CONCAT(" + exprSql + " SEPARATOR " + sepSql + ")"
+    }
+
+    ## MySQL requires SET TRANSACTION ISOLATION LEVEL prior to START TRANSACTION.
+    override func compileBeginTx(isolation: int) -> List<str> {
+        return [
+            "SET TRANSACTION ISOLATION LEVEL " + isolationLevelSql(isolation),
+            "START TRANSACTION"
+        ]
+    }
+}
+
+## MariaDB 10.5+ dialect extending MySQL with native `RETURNING` support.
+class MariaDbDialect : MysqlDialect {
+    ## Create a MariaDbDialect instance.
+    func init() {
+        _ = 0
+    }
+
+    ## Return DialectKind.MariaDb.
+    override func kind() -> int { return DialectKind.MariaDb }
+
+    ## MariaDB 10.5+ natively supports RETURNING on INSERT/DELETE.
+    override func supportsReturning() -> bool { return true }
+}

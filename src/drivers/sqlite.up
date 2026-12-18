@@ -1,0 +1,351 @@
+# up.orm: SQLite 3 native C-ABI driver using lazy @c.extern dynamic loading (WAL, busy_timeout, foreign_keys, RETURNING, ON CONFLICT, JSON1)
+
+import bytes
+import c
+import {
+    DialectKind,
+    ExecResult,
+    OrmErrorKind,
+    ResultSet,
+    SqlType,
+    SqlValue,
+    emptyResultSet,
+    ormErr,
+    sqlBytes,
+    sqlFloat,
+    sqlInt,
+    sqlNull,
+    sqlStr
+} from types
+import { DbDriver, driverMissingErr } from driver
+
+## Pipe-separated native library candidates for SQLite 3 across Linux, macOS, and Windows.
+const SQLITE_LIBS: str = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll"
+
+## SQLite result code constants.
+const SQLITE_OK: int = 0
+## SQLite step code indicating another row is ready.
+const SQLITE_ROW: int = 100
+## SQLite step code indicating statement execution has completed.
+const SQLITE_DONE: int = 101
+## SQLite open flag: read-write mode.
+const SQLITE_OPEN_READWRITE: int = 2
+## SQLite open flag: create file if missing.
+const SQLITE_OPEN_CREATE: int = 4
+## SQLite open flag: URI filename interpretation.
+const SQLITE_OPEN_URI: int = 64
+## SQLite open flag: full mutex / serialized threading mode.
+const SQLITE_OPEN_FULLMUTEX: int = 65536
+
+## SQLite column type codes.
+const SQLITE_INTEGER: int = 1
+## SQLite floating-point column type code.
+const SQLITE_FLOAT: int = 2
+## SQLite UTF-8 text column type code.
+const SQLITE_TEXT: int = 3
+## SQLite binary BLOB column type code.
+const SQLITE_BLOB: int = 4
+## SQLite NULL column type code.
+const SQLITE_NULL: int = 5
+
+## C-ABI binding to `sqlite3_open_v2`.
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_open_v2")
+func sqliteOpenV2(filename: str, ppDb: Ptr, flags: int32, zVfs: Ptr) -> int32
+
+## C-ABI binding to `sqlite3_close_v2`.
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_close_v2")
+func sqliteCloseV2(db: Ptr) -> int32
+
+## C-ABI binding to `sqlite3_busy_timeout`.
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_busy_timeout")
+func sqliteBusyTimeout(db: Ptr, ms: int32) -> int32
+
+## C-ABI binding to `sqlite3_prepare_v2`.
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_prepare_v2")
+func sqlitePrepareV2(db: Ptr, sql: str, nByte: int32, ppStmt: Ptr, pzTail: Ptr) -> int32
+
+## C-ABI binding to `sqlite3_step`.
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_step")
+func sqliteStep(stmt: Ptr) -> int32
+
+## C-ABI binding to `sqlite3_finalize`.
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_finalize")
+func sqliteFinalize(stmt: Ptr) -> int32
+
+## C-ABI binding to `sqlite3_bind_null`.
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_bind_null")
+func sqliteBindNull(stmt: Ptr, idx: int32) -> int32
+
+## C-ABI binding to `sqlite3_bind_int64`.
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_bind_int64")
+func sqliteBindInt64(stmt: Ptr, idx: int32, val: int) -> int32
+
+## C-ABI binding to `sqlite3_bind_double`.
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_bind_double")
+func sqliteBindDouble(stmt: Ptr, idx: int32, val: float64) -> int32
+
+## C-ABI binding to `sqlite3_bind_text`.
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_bind_text")
+func sqliteBindText(stmt: Ptr, idx: int32, val: str, nBytes: int32, destructor: Ptr) -> int32
+
+## C-ABI binding to `sqlite3_bind_blob`.
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_bind_blob")
+func sqliteBindBlob(stmt: Ptr, idx: int32, val: Ptr, nBytes: int32, destructor: Ptr) -> int32
+
+## C-ABI binding to `sqlite3_column_count`.
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_column_count")
+func sqliteColumnCount(stmt: Ptr) -> int32
+
+## C-ABI binding to `sqlite3_column_name`.
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_column_name")
+func sqliteColumnName(stmt: Ptr, iCol: int32) -> Ptr
+
+## C-ABI binding to `sqlite3_column_type`.
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_column_type")
+func sqliteColumnType(stmt: Ptr, iCol: int32) -> int32
+
+## C-ABI binding to `sqlite3_column_int64`.
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_column_int64")
+func sqliteColumnInt64(stmt: Ptr, iCol: int32) -> int
+
+## C-ABI binding to `sqlite3_column_double`.
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_column_double")
+func sqliteColumnDouble(stmt: Ptr, iCol: int32) -> float64
+
+## C-ABI binding to `sqlite3_column_text`.
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_column_text")
+func sqliteColumnText(stmt: Ptr, iCol: int32) -> Ptr
+
+## C-ABI binding to `sqlite3_column_blob`.
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_column_blob")
+func sqliteColumnBlob(stmt: Ptr, iCol: int32) -> Ptr
+
+## C-ABI binding to `sqlite3_column_bytes`.
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_column_bytes")
+func sqliteColumnBytes(stmt: Ptr, iCol: int32) -> int32
+
+## C-ABI binding to `sqlite3_changes`.
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_changes")
+func sqliteChanges(db: Ptr) -> int32
+
+## C-ABI binding to `sqlite3_last_insert_rowid`.
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_last_insert_rowid")
+func sqliteLastInsertRowid(db: Ptr) -> int
+
+## C-ABI binding to `sqlite3_errmsg`.
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_errmsg")
+func sqliteErrmsg(db: Ptr) -> Ptr
+
+## Check whether a native SQLite 3 shared library is available on the current host.
+##
+## @return True when libsqlite3 can be loaded dynamically.
+func sqliteIsAvailable() -> bool {
+    return c.hasLib("libsqlite3.so.0") || c.hasLib("libsqlite3.so") || c.hasLib("libsqlite3.dylib") || c.hasLib("sqlite3.dll")
+}
+
+## Native SQLite 3 driver using lazy dynamic loading with WAL, busy_timeout, foreign_keys, and full prepared-statement binding.
+class SqliteDriver : DbDriver {
+    path: str
+    handle: Ptr
+    opened: bool
+    busyTimeoutMs: int
+    enableWal: bool
+    enableForeignKeys: bool
+
+    ## Open a SQLite 3 database connection (use ":memory:" for an in-memory SQLite database).
+    ##
+    ## @param path File path or ":memory:".
+    ## @param busyTimeoutMs Busy lock timeout in milliseconds (default 5000).
+    ## @param enableWal Enable WAL journal mode on file-backed databases (default true).
+    ## @param enableForeignKeys Enforce PRAGMA foreign_keys = ON (default true).
+    func init(path: str = ":memory:", busyTimeoutMs: int = 5000, enableWal: bool = true, enableForeignKeys: bool = true) {
+        this.path = path
+        this.handle = c.null()
+        this.opened = false
+        this.busyTimeoutMs = busyTimeoutMs
+        this.enableWal = enableWal
+        this.enableForeignKeys = enableForeignKeys
+
+        if !sqliteIsAvailable() {
+            throw driverMissingErr("SQLite 3", SQLITE_LIBS)
+        }
+        ppMem = c.alloc(8)
+        ppMem.ptr().writeU64(0, 0)
+        flags = SQLITE_OPEN_READWRITE + SQLITE_OPEN_CREATE + SQLITE_OPEN_URI + SQLITE_OPEN_FULLMUTEX
+        rc = int(sqliteOpenV2(path, ppMem.ptr(), flags as int32, c.null()))
+        dbPtr = ppMem.ptr().readPtr(0)
+        if rc != SQLITE_OK || dbPtr.isNull() {
+            errText = "sqlite3_open_v2 failed with code " + str(rc)
+            if !dbPtr.isNull() {
+                ep = sqliteErrmsg(dbPtr)
+                if !ep.isNull() { errText = ep.readStr() }
+                _ = sqliteCloseV2(dbPtr)
+            }
+            throw ormErr(OrmErrorKind.Connection, errText)
+        }
+        this.handle = dbPtr
+        this.opened = true
+        _ = sqliteBusyTimeout(this.handle, busyTimeoutMs as int32)
+        if enableForeignKeys {
+            _ = this.execute("PRAGMA foreign_keys = ON", List<SqlValue>())
+        }
+        if enableWal && path != ":memory:" && !path.contains("mode=memory") {
+            _ = this.query("PRAGMA journal_mode = WAL", List<SqlValue>())
+            _ = this.execute("PRAGMA synchronous = NORMAL", List<SqlValue>())
+        }
+    }
+
+    ## Return DialectKind.Sqlite.
+    override func dialectKind() -> int { return DialectKind.Sqlite }
+
+    ## Return "sqlite3".
+    override func driverName() -> str { return "sqlite3" }
+
+    ## Return true while the SQLite handle is open.
+    override func isOpen() -> bool { return this.opened && !this.handle.isNull() }
+
+    ## Verify the SQLite connection with `SELECT 1`.
+    override func ping() -> bool {
+        if !this.isOpen() { return false }
+        try {
+            rs = this.query("SELECT 1", List<SqlValue>())
+            return rs.rowCount() == 1
+        } catch e {
+            return false
+        }
+    }
+
+    ## Close the SQLite 3 database handle cleanly.
+    override func close() {
+        if this.opened && !this.handle.isNull() {
+            _ = sqliteCloseV2(this.handle)
+            this.handle = c.null()
+            this.opened = false
+        }
+    }
+
+    ## Read the latest SQLite error message from this connection handle.
+    func lastErrMsg() -> str {
+        if this.handle.isNull() { return "sqlite handle closed" }
+        ep = sqliteErrmsg(this.handle)
+        if ep.isNull() { return "unknown sqlite error" }
+        return ep.readStr()
+    }
+
+    ## Bind all SqlValue parameters onto a prepared sqlite3_stmt pointer (1-based).
+    func bindParams(stmt: Ptr, params: List<SqlValue>) {
+        transient = (-1) as Ptr
+        for i in range(len(params)) {
+            idx = (i + 1) as int32
+            v = params[i]
+            rc = SQLITE_OK
+            if v.kind == SqlType.Null {
+                rc = int(sqliteBindNull(stmt, idx))
+            } else if v.kind == SqlType.Bool {
+                bv = 0
+                if v.boolVal { bv = 1 }
+                rc = int(sqliteBindInt64(stmt, idx, bv))
+            } else if v.kind == SqlType.Int64 {
+                rc = int(sqliteBindInt64(stmt, idx, v.intVal))
+            } else if v.kind == SqlType.Float64 {
+                rc = int(sqliteBindDouble(stmt, idx, v.floatVal))
+            } else if v.kind == SqlType.Bytes {
+                nBytes = v.blobVal.len()
+                rc = int(sqliteBindBlob(stmt, idx, v.blobVal.ptr(), nBytes as int32, transient))
+            } else {
+                s = v.asStr()
+                rc = int(sqliteBindText(stmt, idx, s, len(s) as int32, transient))
+            }
+            if rc != SQLITE_OK {
+                throw ormErr(OrmErrorKind.Query, "sqlite bind error at param " + str(i + 1) + ": " + this.lastErrMsg())
+            }
+        }
+    }
+
+    ## Prepare a SQLite statement and return its native `sqlite3_stmt*` pointer.
+    func prepareStmt(sql: str) -> Ptr {
+        if !this.isOpen() {
+            throw ormErr(OrmErrorKind.Connection, "SQLite connection is closed")
+        }
+        ppStmt = c.alloc(8)
+        ppStmt.ptr().writeU64(0, 0)
+        rc = int(sqlitePrepareV2(this.handle, sql, len(sql) as int32, ppStmt.ptr(), c.null()))
+        stmt = ppStmt.ptr().readPtr(0)
+        if rc != SQLITE_OK || stmt.isNull() {
+            errText = this.lastErrMsg()
+            kind = OrmErrorKind.Query
+            if errText.contains("syntax error") { kind = OrmErrorKind.Syntax }
+            throw ormErr(kind, errText, "", sql)
+        }
+        return stmt
+    }
+
+    ## Execute a parameterized query returning a populated ResultSet.
+    override func query(sql: str, params: List<SqlValue>) -> ResultSet {
+        stmt = this.prepareStmt(sql)
+        cols = List<str>()
+        rawRows = List<List<SqlValue>>()
+        try {
+            this.bindParams(stmt, params)
+            colCount = int(sqliteColumnCount(stmt))
+            for ci in range(colCount) {
+                np = sqliteColumnName(stmt, ci as int32)
+                if np.isNull() { cols.push("col_" + str(ci)) }
+                else { cols.push(np.readStr()) }
+            }
+            while true {
+                stepRc = int(sqliteStep(stmt))
+                if stepRc == SQLITE_ROW {
+                    rowVals = List<SqlValue>()
+                    for ci in range(colCount) {
+                        ct = int(sqliteColumnType(stmt, ci as int32))
+                        if ct == SQLITE_NULL {
+                            rowVals.push(sqlNull())
+                        } else if ct == SQLITE_INTEGER {
+                            rowVals.push(sqlInt(sqliteColumnInt64(stmt, ci as int32)))
+                        } else if ct == SQLITE_FLOAT {
+                            rowVals.push(sqlFloat(sqliteColumnDouble(stmt, ci as int32)))
+                        } else if ct == SQLITE_BLOB {
+                            bp = sqliteColumnBlob(stmt, ci as int32)
+                            blen = int(sqliteColumnBytes(stmt, ci as int32))
+                            buf = bytes.alloc(blen)
+                            if blen > 0 && !bp.isNull() {
+                                buf.ptr().copyFrom(bp, blen)
+                            }
+                            rowVals.push(sqlBytes(buf))
+                        } else {
+                            tp = sqliteColumnText(stmt, ci as int32)
+                            tlen = int(sqliteColumnBytes(stmt, ci as int32))
+                            if tp.isNull() || tlen <= 0 {
+                                rowVals.push(sqlStr(""))
+                            } else {
+                                rowVals.push(sqlStr(tp.readStrN(tlen)))
+                            }
+                        }
+                    }
+                    rawRows.push(rowVals)
+                } else if stepRc == SQLITE_DONE {
+                    break
+                } else {
+                    errText = this.lastErrMsg()
+                    kind = OrmErrorKind.Query
+                    if errText.contains("CONSTRAINT") || errText.contains("UNIQUE") || errText.contains("FOREIGN KEY") || errText.contains("NOT NULL") {
+                        kind = OrmErrorKind.Constraint
+                    }
+                    throw ormErr(kind, errText, "", sql)
+                }
+            }
+        } finally {
+            _ = sqliteFinalize(stmt)
+        }
+        changes = int(sqliteChanges(this.handle))
+        lastId = sqliteLastInsertRowid(this.handle)
+        return ResultSet(cols, rawRows, changes, lastId)
+    }
+
+    ## Execute a parameterized DML or DDL statement returning affected rows and lastInsertId.
+    override func execute(sql: str, params: List<SqlValue>) -> ExecResult {
+        rs = this.query(sql, params)
+        return ExecResult(rs.affectedRows, rs.lastInsertId, rs)
+    }
+}

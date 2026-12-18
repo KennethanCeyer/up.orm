@@ -1,0 +1,138 @@
+# up.orm: Additional SQL Dialects (DuckDB OLAP, CockroachDB, LibSQL/Turso, In-Memory) and Dialect Factory
+
+import { DialectKind, SqlType } from types
+import { ColumnMeta } from schema
+import { SqlDialect, quoteDoubleIdent } from dialect
+import { SqliteDialect } from dialects.sqlite
+import { PostgresDialect } from dialects.postgres
+import { MariaDbDialect, MysqlDialect } from dialects.mysql
+import { MssqlDialect } from dialects.mssql
+import { OracleDialect } from dialects.oracle
+
+## DuckDB OLAP dialect supporting `?` placeholders, DISTINCT ON, ILIKE, RETURNING, and ON CONFLICT.
+class DuckDbDialect : SqlDialect {
+    ## Create a DuckDbDialect instance.
+    func init() {
+        _ = 0
+    }
+
+    ## Return DialectKind.DuckDb.
+    override func kind() -> int { return DialectKind.DuckDb }
+
+    ## Quote an identifier with double quotes.
+    override func quoteIdent(ident: str) -> str { return quoteDoubleIdent(ident) }
+
+    ## Return DuckDB positional placeholder `?`.
+    override func placeholder(index: int) -> str { return "?" }
+
+    ## Map SqlType to native DuckDB analytical types.
+    override func columnTypeSql(col: ColumnMeta) -> str {
+        if len(col.rawSqlType) > 0 { return col.rawSqlType }
+        match col.sqlType {
+            SqlType.Bool => return "BOOLEAN"
+            SqlType.Int64 => return "BIGINT"
+            SqlType.Float64 => return "DOUBLE"
+            SqlType.Decimal => return "DECIMAL(18, 4)"
+            SqlType.Str => return "VARCHAR"
+            SqlType.Bytes => return "BLOB"
+            SqlType.Date => return "DATE"
+            SqlType.Time => return "TIME"
+            SqlType.TimestampTz => return "TIMESTAMPTZ"
+            SqlType.Uuid => return "UUID"
+            SqlType.Json => return "JSON"
+            _ => return "VARCHAR"
+        }
+    }
+
+    ## DuckDB supports DISTINCT ON.
+    override func supportsDistinctOn() -> bool { return true }
+
+    ## DuckDB supports native ILIKE.
+    override func supportsILike() -> bool { return true }
+
+    ## DuckDB supports RETURNING.
+    override func supportsReturning() -> bool { return true }
+
+    ## DuckDB omits SELECT FOR UPDATE row locks.
+    override func lockClause(lockMode: int) -> str { return "" }
+}
+
+## CockroachDB dialect extending PostgreSQL wire/SQL with `SERIALIZABLE` default and `unique_rowid()`.
+class CockroachDialect : PostgresDialect {
+    ## Create a CockroachDialect instance.
+    func init() {
+        _ = 0
+    }
+
+    ## Return DialectKind.CockroachDb.
+    override func kind() -> int { return DialectKind.CockroachDb }
+
+    ## Use `INT8` for distributed auto-increment primary keys and PostgreSQL types otherwise.
+    override func columnTypeSql(col: ColumnMeta) -> str {
+        if len(col.rawSqlType) > 0 { return col.rawSqlType }
+        if col.isPrimaryKey && col.autoIncrement && col.sqlType == SqlType.Int64 {
+            return "INT8"
+        }
+        match col.sqlType {
+            SqlType.Bool => return "BOOLEAN"
+            SqlType.Int64 => return "INT8"
+            SqlType.Float64 => return "FLOAT8"
+            SqlType.Decimal => return "DECIMAL(18, 4)"
+            SqlType.Str => return "STRING"
+            SqlType.Bytes => return "BYTES"
+            SqlType.Date => return "DATE"
+            SqlType.Time => return "TIME"
+            SqlType.TimestampTz => return "TIMESTAMPTZ"
+            SqlType.Uuid => return "UUID"
+            SqlType.Json => return "JSONB"
+            _ => return "STRING"
+        }
+    }
+
+    ## CockroachDB always executes transactions at SERIALIZABLE isolation.
+    override func compileBeginTx(isolation: int) -> List<str> {
+        return ["BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE"]
+    }
+}
+
+## LibSQL / Turso dialect extending SQLite 3 compatibility for edge/HTTP SQLite deployments.
+class LibSqlDialect : SqliteDialect {
+    ## Create a LibSqlDialect instance.
+    func init() {
+        _ = 0
+    }
+
+    ## Return DialectKind.LibSql.
+    override func kind() -> int { return DialectKind.LibSql }
+}
+
+## Pure-`up` In-Memory dialect (SQLite-compatible syntax with zero C or network dependencies).
+class MemoryDialect : SqliteDialect {
+    ## Create a MemoryDialect instance.
+    func init() {
+        _ = 0
+    }
+
+    ## Return DialectKind.Memory.
+    override func kind() -> int { return DialectKind.Memory }
+}
+
+## Resolve a concrete SqlDialect instance for any DialectKind enum variant.
+##
+## @param kind DialectKind enum value.
+## @return Concrete SqlDialect implementation.
+func dialectFor(kind: int) -> SqlDialect {
+    match kind {
+        DialectKind.Sqlite => return SqliteDialect()
+        DialectKind.Postgres => return PostgresDialect()
+        DialectKind.Mysql => return MysqlDialect()
+        DialectKind.MariaDb => return MariaDbDialect()
+        DialectKind.Mssql => return MssqlDialect()
+        DialectKind.Oracle => return OracleDialect()
+        DialectKind.DuckDb => return DuckDbDialect()
+        DialectKind.CockroachDb => return CockroachDialect()
+        DialectKind.LibSql => return LibSqlDialect()
+        DialectKind.Memory => return MemoryDialect()
+        _ => return SqliteDialect()
+    }
+}

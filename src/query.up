@@ -1,0 +1,1707 @@
+# up.orm: Dialect-agnostic SQL Query IR, Fluent QueryBuilder, upquery pushdown provider, and in-memory evaluator
+
+import {
+    LockMode,
+    OrmErrorKind,
+    ResultSet,
+    Row,
+    SqlType,
+    SqlValue,
+    buildColIndex,
+    ormErr,
+    sqlBool,
+    sqlFloat,
+    sqlInt,
+    sqlNull,
+    sqlStr
+} from types
+
+## Discriminant for SQL expression AST nodes.
+enum ExprKind {
+    Column,
+    Param,
+    Raw,
+    Binary,
+    Unary,
+    InList,
+    NotInList,
+    InSubquery,
+    NotInSubquery,
+    ExistsSubquery,
+    NotExistsSubquery,
+    ScalarSubquery,
+    Func,
+    FuncDistinct,
+    Star,
+    IsNull,
+    IsNotNull,
+    Between,
+    Like,
+    ILike,
+    Cast,
+    CaseWhen,
+    Window
+}
+
+## Sort direction for ORDER BY clauses.
+enum SortDir {
+    Asc,
+    Desc
+}
+
+## Join type variants supported across SQL dialects.
+enum JoinKind {
+    Inner,
+    Left,
+    Right,
+    FullOuter,
+    Cross,
+    Lateral
+}
+
+## Eager relation loading strategy to prevent N+1 queries.
+enum IncludeStrategy {
+    BatchIn,
+    Join
+}
+
+## Compositional SQL expression AST node with fluent predicate and arithmetic combinators.
+class Expr {
+    kind: int
+    tableName: str
+    colName: str
+    op: str
+    alias: str
+    rawSql: str
+    castType: str
+    val: SqlValue
+    left: Expr?
+    right: Expr?
+    extra: Expr?
+    args: List<Expr>
+    params: List<SqlValue>
+    partBy: List<Expr>
+    winOrderCols: List<Expr>
+    winOrderDirs: List<int>
+    subqueryIdx: int
+
+    ## Construct an Expr node (prefer col(), val(), fnSum(), rawExpr(), etc.).
+    ##
+    ## @param kind ExprKind discriminant.
+    func init(kind: int) {
+        this.kind = kind
+        this.tableName = ""
+        this.colName = ""
+        this.op = ""
+        this.alias = ""
+        this.rawSql = ""
+        this.castType = ""
+        this.val = sqlNull()
+        this.left = nil
+        this.right = nil
+        this.extra = nil
+        this.args = List<Expr>()
+        this.params = List<SqlValue>()
+        this.partBy = List<Expr>()
+        this.winOrderCols = List<Expr>()
+        this.winOrderDirs = List<int>()
+        this.subqueryIdx = -1
+    }
+
+    ## Attach an output column alias (`AS alias`) and return self.
+    ##
+    ## @param name Alias identifier.
+    ## @return Self Expr.
+    func asAlias(name: str) -> Expr {
+        this.alias = name
+        return this
+    }
+
+    ## Build an equality comparison (`this = rhs`).
+    ##
+    ## @param rhs Right-hand expression.
+    ## @return Binary equality Expr.
+    func eq(rhs: Expr) -> Expr { return binExpr("=", this, rhs) }
+
+    ## Build an inequality comparison (`this <> rhs`).
+    ##
+    ## @param rhs Right-hand expression.
+    ## @return Binary inequality Expr.
+    func neq(rhs: Expr) -> Expr { return binExpr("<>", this, rhs) }
+
+    ## Build a greater-than comparison (`this > rhs`).
+    ##
+    ## @param rhs Right-hand expression.
+    ## @return Binary comparison Expr.
+    func gt(rhs: Expr) -> Expr { return binExpr(">", this, rhs) }
+
+    ## Build a greater-than-or-equal comparison (`this >= rhs`).
+    ##
+    ## @param rhs Right-hand expression.
+    ## @return Binary comparison Expr.
+    func gte(rhs: Expr) -> Expr { return binExpr(">=", this, rhs) }
+
+    ## Build a less-than comparison (`this < rhs`).
+    ##
+    ## @param rhs Right-hand expression.
+    ## @return Binary comparison Expr.
+    func lt(rhs: Expr) -> Expr { return binExpr("<", this, rhs) }
+
+    ## Build a less-than-or-equal comparison (`this <= rhs`).
+    ##
+    ## @param rhs Right-hand expression.
+    ## @return Binary comparison Expr.
+    func lte(rhs: Expr) -> Expr { return binExpr("<=", this, rhs) }
+
+    ## Compare equality against a SqlValue parameter (`this = $p`).
+    ##
+    ## @param v Parameter value.
+    ## @return Binary equality Expr.
+    func eqVal(v: SqlValue) -> Expr { return binExpr("=", this, paramExpr(v)) }
+
+    ## Compare equality against an integer parameter.
+    ##
+    ## @param v Integer value.
+    ## @return Binary equality Expr.
+    func eqInt(v: int) -> Expr { return binExpr("=", this, paramExpr(sqlInt(v))) }
+
+    ## Compare equality against a string parameter.
+    ##
+    ## @param v String value.
+    ## @return Binary equality Expr.
+    func eqStr(v: str) -> Expr { return binExpr("=", this, paramExpr(sqlStr(v))) }
+
+    ## Compare equality against a boolean parameter.
+    ##
+    ## @param v Boolean value.
+    ## @return Binary equality Expr.
+    func eqBool(v: bool) -> Expr { return binExpr("=", this, paramExpr(sqlBool(v))) }
+
+    ## Compare greater-than against an integer parameter.
+    ##
+    ## @param v Integer value.
+    ## @return Binary comparison Expr.
+    func gtInt(v: int) -> Expr { return binExpr(">", this, paramExpr(sqlInt(v))) }
+
+    ## Compare greater-than against a float parameter.
+    ##
+    ## @param v Float value.
+    ## @return Binary comparison Expr.
+    func gtFloat(v: float) -> Expr { return binExpr(">", this, paramExpr(sqlFloat(v))) }
+
+    ## Compare less-than against an integer parameter.
+    ##
+    ## @param v Integer value.
+    ## @return Binary comparison Expr.
+    func ltInt(v: int) -> Expr { return binExpr("<", this, paramExpr(sqlInt(v))) }
+
+    ## Combine two predicates with logical AND.
+    ##
+    ## @param rhs Right-hand predicate.
+    ## @return Logical AND Expr.
+    func andExpr(rhs: Expr) -> Expr { return binExpr("AND", this, rhs) }
+
+    ## Combine two predicates with logical OR.
+    ##
+    ## @param rhs Right-hand predicate.
+    ## @return Logical OR Expr.
+    func orExpr(rhs: Expr) -> Expr { return binExpr("OR", this, rhs) }
+
+    ## Negate this boolean predicate (`NOT this`).
+    ##
+    ## @return Logical NOT Expr.
+    func notExpr() -> Expr {
+        e = Expr(ExprKind.Unary)
+        e.op = "NOT"
+        e.left = this
+        return e
+    }
+
+    ## Build an arithmetic addition expression (`this + rhs`).
+    ##
+    ## @param rhs Right-hand expression.
+    ## @return Arithmetic Expr.
+    func add(rhs: Expr) -> Expr { return binExpr("+", this, rhs) }
+
+    ## Build an arithmetic subtraction expression (`this - rhs`).
+    ##
+    ## @param rhs Right-hand expression.
+    ## @return Arithmetic Expr.
+    func sub(rhs: Expr) -> Expr { return binExpr("-", this, rhs) }
+
+    ## Build an arithmetic multiplication expression (`this * rhs`).
+    ##
+    ## @param rhs Right-hand expression.
+    ## @return Arithmetic Expr.
+    func mul(rhs: Expr) -> Expr { return binExpr("*", this, rhs) }
+
+    ## Build an arithmetic division expression (`this / rhs`).
+    ##
+    ## @param rhs Right-hand expression.
+    ## @return Arithmetic Expr.
+    func div(rhs: Expr) -> Expr { return binExpr("/", this, rhs) }
+
+    ## Build an `IS NULL` predicate.
+    ##
+    ## @return IS NULL Expr.
+    func isNull() -> Expr {
+        e = Expr(ExprKind.IsNull)
+        e.left = this
+        return e
+    }
+
+    ## Build an `IS NOT NULL` predicate.
+    ##
+    ## @return IS NOT NULL Expr.
+    func isNotNull() -> Expr {
+        e = Expr(ExprKind.IsNotNull)
+        e.left = this
+        return e
+    }
+
+    ## Build a parameterized `IN (...)` list predicate.
+    ##
+    ## @param vals Parameter values.
+    ## @return IN list Expr.
+    func inValues(vals: List<SqlValue>) -> Expr {
+        e = Expr(ExprKind.InList)
+        e.left = this
+        e.params = vals
+        return e
+    }
+
+    ## Build a parameterized `NOT IN (...)` list predicate.
+    ##
+    ## @param vals Parameter values.
+    ## @return NOT IN list Expr.
+    func notInValues(vals: List<SqlValue>) -> Expr {
+        e = Expr(ExprKind.NotInList)
+        e.left = this
+        e.params = vals
+        return e
+    }
+
+    ## Build a parameterized `BETWEEN low AND high` predicate.
+    ##
+    ## @param low Lower bound value.
+    ## @param high Upper bound value.
+    ## @return BETWEEN Expr.
+    func between(low: SqlValue, high: SqlValue) -> Expr {
+        e = Expr(ExprKind.Between)
+        e.left = this
+        e.right = paramExpr(low)
+        e.extra = paramExpr(high)
+        return e
+    }
+
+    ## Build a parameterized SQL `LIKE` pattern predicate.
+    ##
+    ## @param pattern SQL LIKE pattern string (for example "%@uplang.dev").
+    ## @return LIKE Expr.
+    func like(pattern: str) -> Expr {
+        e = Expr(ExprKind.Like)
+        e.left = this
+        e.right = paramExpr(sqlStr(pattern))
+        return e
+    }
+
+    ## Build a parameterized case-insensitive `ILIKE` predicate (compiled portably per dialect).
+    ##
+    ## @param pattern SQL pattern string.
+    ## @return ILIKE Expr.
+    func ilike(pattern: str) -> Expr {
+        e = Expr(ExprKind.ILike)
+        e.left = this
+        e.right = paramExpr(sqlStr(pattern))
+        return e
+    }
+
+    ## Build a SQL `CAST(this AS targetType)` expression.
+    ##
+    ## @param targetType Target SQL type name (for example "INTEGER" or "TEXT").
+    ## @return CAST Expr.
+    func castAs(targetType: str) -> Expr {
+        e = Expr(ExprKind.Cast)
+        e.left = this
+        e.castType = targetType
+        return e
+    }
+}
+
+## Create an unqualified column reference expression (`col`).
+##
+## @param name Column name (supports "table.column" shorthand).
+## @return Column Expr.
+func col(name: str) -> Expr {
+    e = Expr(ExprKind.Column)
+    dot = name.indexOf(".")
+    if dot > 0 {
+        e.tableName = name.readN(0, dot).toStr()
+        e.colName = name.readN(dot + 1, len(name) - dot - 1).toStr()
+    } else {
+        e.colName = name
+    }
+    return e
+}
+
+## Create a table-qualified column reference expression (`table.col`).
+##
+## @param table Table name or alias.
+## @param name Column name.
+## @return Qualified Column Expr.
+func tcol(table: str, name: str) -> Expr {
+    e = Expr(ExprKind.Column)
+    e.tableName = table
+    e.colName = name
+    return e
+}
+
+## Create a bound parameter expression from a SqlValue.
+##
+## @param v SqlValue to bind safely.
+## @return Parameter Expr.
+func paramExpr(v: SqlValue) -> Expr {
+    e = Expr(ExprKind.Param)
+    e.val = v
+    return e
+}
+
+## Create a binary operator expression (`left op right`).
+##
+## @param op Operator symbol ("=", "<>", ">", ">=", "<", "<=", "AND", "OR", "+", "-", "*", "/").
+## @param left Left operand expression.
+## @param right Right operand expression.
+## @return Binary Expr.
+func binExpr(op: str, left: Expr, right: Expr) -> Expr {
+    e = Expr(ExprKind.Binary)
+    e.op = op
+    e.left = left
+    e.right = right
+    return e
+}
+
+## Create a wildcard `*` selection expression (optionally table-qualified).
+##
+## @param table Optional table name or alias.
+## @return Star Expr.
+func starExpr(table: str = "") -> Expr {
+    e = Expr(ExprKind.Star)
+    e.tableName = table
+    return e
+}
+
+## Create a parameterized raw SQL escape-hatch expression (`?` placeholders bound to params).
+##
+## @param sql Raw SQL fragment using `?` placeholders.
+## @param params Bound SqlValue list matching every `?` in sql.
+## @return Raw Expr.
+func rawExpr(sql: str, params: List<SqlValue>) -> Expr {
+    e = Expr(ExprKind.Raw)
+    e.rawSql = sql
+    e.params = params
+    return e
+}
+
+## Create a SQL function call expression (`NAME(args...)`).
+##
+## @param name Function name (for example "COALESCE", "LOWER", "SUM").
+## @param args Ordered argument expressions.
+## @return Function Expr.
+func fnExpr(name: str, args: List<Expr>) -> Expr {
+    e = Expr(ExprKind.Func)
+    e.op = name
+    e.args = args
+    return e
+}
+
+## Create `COUNT(*)`.
+##
+## @return COUNT(*) aggregate Expr.
+func fnCountAll() -> Expr {
+    return fnExpr("COUNT", [starExpr()])
+}
+
+## Create `COUNT(expr)`.
+##
+## @param expr Target expression.
+## @return COUNT aggregate Expr.
+func fnCount(expr: Expr) -> Expr {
+    return fnExpr("COUNT", [expr])
+}
+
+## Create `COUNT(DISTINCT expr)`.
+##
+## @param expr Target expression.
+## @return COUNT(DISTINCT ...) aggregate Expr.
+func fnCountDistinct(expr: Expr) -> Expr {
+    e = Expr(ExprKind.FuncDistinct)
+    e.op = "COUNT"
+    e.args = [expr]
+    return e
+}
+
+## Create `SUM(expr)`.
+##
+## @param expr Numeric expression.
+## @return SUM aggregate Expr.
+func fnSum(expr: Expr) -> Expr {
+    return fnExpr("SUM", [expr])
+}
+
+## Create `AVG(expr)`.
+##
+## @param expr Numeric expression.
+## @return AVG aggregate Expr.
+func fnAvg(expr: Expr) -> Expr {
+    return fnExpr("AVG", [expr])
+}
+
+## Create `MIN(expr)`.
+##
+## @param expr Comparable expression.
+## @return MIN aggregate Expr.
+func fnMin(expr: Expr) -> Expr {
+    return fnExpr("MIN", [expr])
+}
+
+## Create `MAX(expr)`.
+##
+## @param expr Comparable expression.
+## @return MAX aggregate Expr.
+func fnMax(expr: Expr) -> Expr {
+    return fnExpr("MAX", [expr])
+}
+
+## Create portable string aggregation (`STRING_AGG` / `GROUP_CONCAT` / `LISTAGG` per dialect).
+##
+## @param expr Text expression to aggregate.
+## @param sep Separator string (for example ",").
+## @return Portable string-aggregate Expr.
+func fnStringAgg(expr: Expr, sep: str) -> Expr {
+    return fnExpr("STRING_AGG", [expr, paramExpr(sqlStr(sep))])
+}
+
+## Create `COALESCE(a, b)`.
+##
+## @param a Primary expression.
+## @param b Fallback expression.
+## @return COALESCE Expr.
+func fnCoalesce(a: Expr, b: Expr) -> Expr {
+    return fnExpr("COALESCE", [a, b])
+}
+
+## Create a SQL `CASE WHEN cond THEN thenExpr ELSE elseExpr END` expression.
+##
+## @param cond Boolean condition expression.
+## @param thenExpr Value when cond is true.
+## @param elseExpr Value when cond is false.
+## @return CASE WHEN Expr.
+func caseWhen(cond: Expr, thenExpr: Expr, elseExpr: Expr) -> Expr {
+    e = Expr(ExprKind.CaseWhen)
+    e.left = cond
+    e.right = thenExpr
+    e.extra = elseExpr
+    return e
+}
+
+## Create a SQL window function expression (`FN(args...) OVER (PARTITION BY ... ORDER BY ...)`).
+##
+## @param name Window function name ("ROW_NUMBER", "RANK", "DENSE_RANK", "LAG", "LEAD", "SUM", "AVG").
+## @param args Function arguments (empty for ROW_NUMBER/RANK/DENSE_RANK).
+## @param partBy Partition-by expressions.
+## @param orderCols Order-by expressions inside OVER().
+## @param orderDirs SortDir values matching orderCols.
+## @return Window Expr.
+func winExpr(name: str, args: List<Expr>, partBy: List<Expr>, orderCols: List<Expr>, orderDirs: List<int>) -> Expr {
+    e = Expr(ExprKind.Window)
+    e.op = name
+    e.args = args
+    e.partBy = partBy
+    e.winOrderCols = orderCols
+    e.winOrderDirs = orderDirs
+    return e
+}
+
+## Create `ROW_NUMBER() OVER (PARTITION BY ... ORDER BY ...)`.
+##
+## @param partBy Partition-by expressions.
+## @param orderCols Order-by expressions.
+## @param orderDirs SortDir values matching orderCols.
+## @return ROW_NUMBER window Expr.
+func winRowNumber(partBy: List<Expr>, orderCols: List<Expr>, orderDirs: List<int>) -> Expr {
+    return winExpr("ROW_NUMBER", List<Expr>(), partBy, orderCols, orderDirs)
+}
+
+## Create `RANK() OVER (PARTITION BY ... ORDER BY ...)`.
+##
+## @param partBy Partition-by expressions.
+## @param orderCols Order-by expressions.
+## @param orderDirs SortDir values matching orderCols.
+## @return RANK window Expr.
+func winRank(partBy: List<Expr>, orderCols: List<Expr>, orderDirs: List<int>) -> Expr {
+    return winExpr("RANK", List<Expr>(), partBy, orderCols, orderDirs)
+}
+
+## Create `DENSE_RANK() OVER (PARTITION BY ... ORDER BY ...)`.
+##
+## @param partBy Partition-by expressions.
+## @param orderCols Order-by expressions.
+## @param orderDirs SortDir values matching orderCols.
+## @return DENSE_RANK window Expr.
+func winDenseRank(partBy: List<Expr>, orderCols: List<Expr>, orderDirs: List<int>) -> Expr {
+    return winExpr("DENSE_RANK", List<Expr>(), partBy, orderCols, orderDirs)
+}
+
+## Create `LAG(expr, offset) OVER (PARTITION BY ... ORDER BY ...)`.
+##
+## @param expr Target expression.
+## @param offset Row lookback offset (default 1).
+## @param partBy Partition-by expressions.
+## @param orderCols Order-by expressions.
+## @param orderDirs SortDir values matching orderCols.
+## @return LAG window Expr.
+func winLag(expr: Expr, offset: int, partBy: List<Expr>, orderCols: List<Expr>, orderDirs: List<int>) -> Expr {
+    return winExpr("LAG", [expr, paramExpr(sqlInt(offset))], partBy, orderCols, orderDirs)
+}
+
+## Create `LEAD(expr, offset) OVER (PARTITION BY ... ORDER BY ...)`.
+##
+## @param expr Target expression.
+## @param offset Row lookahead offset (default 1).
+## @param partBy Partition-by expressions.
+## @param orderCols Order-by expressions.
+## @param orderDirs SortDir values matching orderCols.
+## @return LEAD window Expr.
+func winLead(expr: Expr, offset: int, partBy: List<Expr>, orderCols: List<Expr>, orderDirs: List<int>) -> Expr {
+    return winExpr("LEAD", [expr, paramExpr(sqlInt(offset))], partBy, orderCols, orderDirs)
+}
+
+## Create `SUM(expr) OVER (PARTITION BY ... ORDER BY ...)`.
+##
+## @param expr Target numeric expression.
+## @param partBy Partition-by expressions.
+## @param orderCols Order-by expressions.
+## @param orderDirs SortDir values matching orderCols.
+## @return Running/partition SUM window Expr.
+func winSum(expr: Expr, partBy: List<Expr>, orderCols: List<Expr>, orderDirs: List<int>) -> Expr {
+    return winExpr("SUM", [expr], partBy, orderCols, orderDirs)
+}
+
+## Create `AVG(expr) OVER (PARTITION BY ... ORDER BY ...)`.
+##
+## @param expr Target numeric expression.
+## @param partBy Partition-by expressions.
+## @param orderCols Order-by expressions.
+## @param orderDirs SortDir values matching orderCols.
+## @return Running/partition AVG window Expr.
+func winAvg(expr: Expr, partBy: List<Expr>, orderCols: List<Expr>, orderDirs: List<int>) -> Expr {
+    return winExpr("AVG", [expr], partBy, orderCols, orderDirs)
+}
+
+## SQL JOIN clause specification.
+class JoinSpec {
+    kind: int
+    table: str
+    alias: str
+    onExpr: Expr?
+    subqueryIdx: int
+
+    ## Create a JoinSpec.
+    ##
+    ## @param kind JoinKind discriminant.
+    ## @param table Target table name (empty when joining a LATERAL subquery).
+    ## @param alias Optional alias for the joined table.
+    ## @param onExpr Join ON condition (nil for CROSS JOIN).
+    ## @param subqueryIdx Index into QuerySpec.subqueries for LATERAL/derived joins (-1 if plain table).
+    func init(kind: int, table: str, alias: str, onExpr: Expr?, subqueryIdx: int = -1) {
+        this.kind = kind
+        this.table = table
+        this.alias = alias
+        this.onExpr = onExpr
+        this.subqueryIdx = subqueryIdx
+    }
+}
+
+## SQL ORDER BY item specification.
+class OrderSpec {
+    expr: Expr
+    dir: int
+    nullsFirst: bool
+    hasNullsOrder: bool
+
+    ## Create an OrderSpec.
+    ##
+    ## @param expr Expression to sort by.
+    ## @param dir SortDir.Asc or SortDir.Desc.
+    ## @param hasNullsOrder Whether NULLS FIRST/LAST is explicitly specified.
+    ## @param nullsFirst True for NULLS FIRST, false for NULLS LAST.
+    func init(expr: Expr, dir: int = SortDir.Asc, hasNullsOrder: bool = false, nullsFirst: bool = false) {
+        this.expr = expr
+        this.dir = dir
+        this.hasNullsOrder = hasNullsOrder
+        this.nullsFirst = nullsFirst
+    }
+}
+
+## Common Table Expression (`WITH [RECURSIVE] name AS (...)`) specification.
+class CteSpec {
+    name: str
+    recursive: bool
+    columns: List<str>
+    subqueryIdx: int
+    rawSql: str
+    rawParams: List<SqlValue>
+
+    ## Create a CteSpec referencing a subquery index or raw SQL body.
+    ##
+    ## @param name CTE alias name.
+    ## @param recursive True for `WITH RECURSIVE`.
+    ## @param columns Optional explicit CTE column names.
+    ## @param subqueryIdx Index into QuerySpec.subqueries (-1 when using rawSql).
+    ## @param rawSql Optional raw SQL body (for recursive UNION ALL anchor+step).
+    ## @param rawParams Bound parameters for rawSql.
+    func init(name: str, recursive: bool, columns: List<str>, subqueryIdx: int, rawSql: str = "", rawParams: List<SqlValue> = List<SqlValue>()) {
+        this.name = name
+        this.recursive = recursive
+        this.columns = columns
+        this.subqueryIdx = subqueryIdx
+        this.rawSql = rawSql
+        this.rawParams = rawParams
+    }
+}
+
+## Eager relation include specification attached to a QuerySpec.
+class IncludeSpec {
+    relationName: str
+    strategy: int
+
+    ## Create an IncludeSpec.
+    ##
+    ## @param relationName Declared relation name from TableMeta.
+    ## @param strategy IncludeStrategy.BatchIn or IncludeStrategy.Join.
+    func init(relationName: str, strategy: int = IncludeStrategy.BatchIn) {
+        this.relationName = relationName
+        this.strategy = strategy
+    }
+}
+
+## Complete dialect-agnostic SELECT Query IR supporting CTEs, JOINs, GROUP BY, HAVING, Window Functions, Subqueries, Pagination, Locking, and Eager Includes.
+class QuerySpec {
+    table: str
+    tableAlias: str
+    distinct: bool
+    distinctOn: List<Expr>
+    selects: List<Expr>
+    ctes: List<CteSpec>
+    joins: List<JoinSpec>
+    wheres: List<Expr>
+    groupBy: List<Expr>
+    havings: List<Expr>
+    orderBy: List<OrderSpec>
+    limitVal: int
+    offsetVal: int
+    lockMode: int
+    includes: List<IncludeSpec>
+    includeSoftDeleted: bool
+    subqueries: List<QuerySpec>
+
+    ## Initialize an empty QuerySpec targeting a table.
+    ##
+    ## @param table Physical table name.
+    ## @param tableAlias Optional table alias.
+    func init(table: str, tableAlias: str = "") {
+        this.table = table
+        this.tableAlias = tableAlias
+        this.distinct = false
+        this.distinctOn = List<Expr>()
+        this.selects = List<Expr>()
+        this.ctes = List<CteSpec>()
+        this.joins = List<JoinSpec>()
+        this.wheres = List<Expr>()
+        this.groupBy = List<Expr>()
+        this.havings = List<Expr>()
+        this.orderBy = List<OrderSpec>()
+        this.limitVal = -1
+        this.offsetVal = -1
+        this.lockMode = LockMode.None
+        this.includes = List<IncludeSpec>()
+        this.includeSoftDeleted = false
+        this.subqueries = List<QuerySpec>()
+    }
+
+    ## Register an embedded subquery and return its stable index in `this.subqueries`.
+    ##
+    ## @param sub Nested QuerySpec.
+    ## @return Zero-based index for subquery references.
+    func addSubquery(sub: QuerySpec) -> int {
+        idx = len(this.subqueries)
+        this.subqueries.push(sub)
+        return idx
+    }
+
+    ## Return a shallow copy of this QuerySpec safe for branching fluent chains.
+    ##
+    ## @return Cloned QuerySpec.
+    func clone() -> QuerySpec {
+        q = QuerySpec(this.table, this.tableAlias)
+        q.distinct = this.distinct
+        for i in range(len(this.distinctOn)) { q.distinctOn.push(this.distinctOn[i]) }
+        for i in range(len(this.selects)) { q.selects.push(this.selects[i]) }
+        for i in range(len(this.ctes)) { q.ctes.push(this.ctes[i]) }
+        for i in range(len(this.joins)) { q.joins.push(this.joins[i]) }
+        for i in range(len(this.wheres)) { q.wheres.push(this.wheres[i]) }
+        for i in range(len(this.groupBy)) { q.groupBy.push(this.groupBy[i]) }
+        for i in range(len(this.havings)) { q.havings.push(this.havings[i]) }
+        for i in range(len(this.orderBy)) { q.orderBy.push(this.orderBy[i]) }
+        q.limitVal = this.limitVal
+        q.offsetVal = this.offsetVal
+        q.lockMode = this.lockMode
+        for i in range(len(this.includes)) { q.includes.push(this.includes[i]) }
+        q.includeSoftDeleted = this.includeSoftDeleted
+        for i in range(len(this.subqueries)) { q.subqueries.push(this.subqueries[i]) }
+        return q
+    }
+}
+
+## Left-to-right fluent SQL QueryBuilder wrapping a QuerySpec IR.
+class QueryBuilder {
+    spec: QuerySpec
+
+    ## Construct a QueryBuilder targeting the given table name.
+    ##
+    ## @param table Primary table name.
+    ## @param tableAlias Optional table alias.
+    func init(table: str, tableAlias: str = "") {
+        this.spec = QuerySpec(table, tableAlias)
+    }
+
+    ## Assign or change the primary table alias.
+    ##
+    ## @param alias Table alias identifier.
+    ## @return Self QueryBuilder.
+    func alias(alias: str) -> QueryBuilder {
+        this.spec.tableAlias = alias
+        return this
+    }
+
+    ## Select a list of column names (supports "table.column" syntax).
+    ##
+    ## @param cols Column names to project.
+    ## @return Self QueryBuilder.
+    func select(cols: List<str>) -> QueryBuilder {
+        for i in range(len(cols)) {
+            this.spec.selects.push(col(cols[i]))
+        }
+        return this
+    }
+
+    ## Append a rich Expr to the SELECT projection list.
+    ##
+    ## @param expr Projection expression (aggregate, window function, arithmetic, aliased column).
+    ## @return Self QueryBuilder.
+    func selectExpr(expr: Expr) -> QueryBuilder {
+        this.spec.selects.push(expr)
+        return this
+    }
+
+    ## Append a scalar subquery projection `(SELECT ...) AS alias`.
+    ##
+    ## @param sub Nested QueryBuilder.
+    ## @param alias Output column alias.
+    ## @return Self QueryBuilder.
+    func selectSubquery(sub: QueryBuilder, alias: str) -> QueryBuilder {
+        idx = this.spec.addSubquery(sub.spec)
+        e = Expr(ExprKind.ScalarSubquery)
+        e.subqueryIdx = idx
+        e.alias = alias
+        this.spec.selects.push(e)
+        return this
+    }
+
+    ## Mark the query as `SELECT DISTINCT`.
+    ##
+    ## @return Self QueryBuilder.
+    func distinct() -> QueryBuilder {
+        this.spec.distinct = true
+        return this
+    }
+
+    ## Mark the query as `SELECT DISTINCT ON (cols...)` (PostgreSQL/CockroachDB/DuckDB).
+    ##
+    ## @param cols Column expressions for DISTINCT ON.
+    ## @return Self QueryBuilder.
+    func distinctOn(cols: List<Expr>) -> QueryBuilder {
+        this.spec.distinct = true
+        for i in range(len(cols)) {
+            this.spec.distinctOn.push(cols[i])
+        }
+        return this
+    }
+
+    ## Attach a non-recursive Common Table Expression (`WITH name AS (...)`).
+    ##
+    ## @param name CTE name.
+    ## @param sub QueryBuilder defining the CTE body.
+    ## @param cols Optional explicit CTE column names.
+    ## @return Self QueryBuilder.
+    func withCte(name: str, sub: QueryBuilder, cols: List<str> = List<str>()) -> QueryBuilder {
+        idx = this.spec.addSubquery(sub.spec)
+        this.spec.ctes.push(CteSpec(name, false, cols, idx))
+        return this
+    }
+
+    ## Attach a recursive Common Table Expression (`WITH RECURSIVE name (cols...) AS (rawBody)`).
+    ##
+    ## @param name CTE name.
+    ## @param cols Explicit recursive CTE column names.
+    ## @param rawBody Parameterized recursive SQL body (`SELECT ... UNION ALL SELECT ...`).
+    ## @param params Bound parameters for rawBody.
+    ## @return Self QueryBuilder.
+    func withRecursive(name: str, cols: List<str>, rawBody: str, params: List<SqlValue> = List<SqlValue>()) -> QueryBuilder {
+        this.spec.ctes.push(CteSpec(name, true, cols, -1, rawBody, params))
+        return this
+    }
+
+    ## Append an `INNER JOIN table [alias] ON onExpr`.
+    ##
+    ## @param table Joined table name.
+    ## @param onExpr Join predicate expression.
+    ## @param alias Optional alias for joined table.
+    ## @return Self QueryBuilder.
+    func join(table: str, onExpr: Expr, alias: str = "") -> QueryBuilder {
+        this.spec.joins.push(JoinSpec(JoinKind.Inner, table, alias, onExpr))
+        return this
+    }
+
+    ## Append a `LEFT JOIN table [alias] ON onExpr`.
+    ##
+    ## @param table Joined table name.
+    ## @param onExpr Join predicate expression.
+    ## @param alias Optional alias for joined table.
+    ## @return Self QueryBuilder.
+    func leftJoin(table: str, onExpr: Expr, alias: str = "") -> QueryBuilder {
+        this.spec.joins.push(JoinSpec(JoinKind.Left, table, alias, onExpr))
+        return this
+    }
+
+    ## Append a `RIGHT JOIN table [alias] ON onExpr`.
+    ##
+    ## @param table Joined table name.
+    ## @param onExpr Join predicate expression.
+    ## @param alias Optional alias for joined table.
+    ## @return Self QueryBuilder.
+    func rightJoin(table: str, onExpr: Expr, alias: str = "") -> QueryBuilder {
+        this.spec.joins.push(JoinSpec(JoinKind.Right, table, alias, onExpr))
+        return this
+    }
+
+    ## Append a `FULL OUTER JOIN table [alias] ON onExpr`.
+    ##
+    ## @param table Joined table name.
+    ## @param onExpr Join predicate expression.
+    ## @param alias Optional alias for joined table.
+    ## @return Self QueryBuilder.
+    func fullJoin(table: str, onExpr: Expr, alias: str = "") -> QueryBuilder {
+        this.spec.joins.push(JoinSpec(JoinKind.FullOuter, table, alias, onExpr))
+        return this
+    }
+
+    ## Append a `CROSS JOIN table [alias]`.
+    ##
+    ## @param table Joined table name.
+    ## @param alias Optional alias for joined table.
+    ## @return Self QueryBuilder.
+    func crossJoin(table: str, alias: str = "") -> QueryBuilder {
+        this.spec.joins.push(JoinSpec(JoinKind.Cross, table, alias, nil))
+        return this
+    }
+
+    ## Append a `LEFT JOIN LATERAL (subquery) alias ON TRUE` join.
+    ##
+    ## @param sub Correlated subquery builder.
+    ## @param alias Alias for lateral subquery.
+    ## @return Self QueryBuilder.
+    func lateralJoin(sub: QueryBuilder, alias: str) -> QueryBuilder {
+        idx = this.spec.addSubquery(sub.spec)
+        this.spec.joins.push(JoinSpec(JoinKind.Lateral, "", alias, nil, idx))
+        return this
+    }
+
+    ## Append a WHERE predicate (combined with existing WHERE predicates using AND).
+    ##
+    ## @param pred Boolean predicate expression.
+    ## @return Self QueryBuilder.
+    func filter(pred: Expr) -> QueryBuilder {
+        this.spec.wheres.push(pred)
+        return this
+    }
+
+    ## Alias for `where(pred)` for explicit chaining readability.
+    ##
+    ## @param pred Boolean predicate expression.
+    ## @return Self QueryBuilder.
+    func andWhere(pred: Expr) -> QueryBuilder {
+        this.spec.wheres.push(pred)
+        return this
+    }
+
+    ## Combine a WHERE predicate with the existing WHERE chain using OR.
+    ##
+    ## @param pred Alternate predicate expression.
+    ## @return Self QueryBuilder.
+    func orWhere(pred: Expr) -> QueryBuilder {
+        if len(this.spec.wheres) == 0 {
+            this.spec.wheres.push(pred)
+            return this
+        }
+        cur = this.spec.wheres[0]
+        for i in range(1, len(this.spec.wheres)) {
+            cur = cur.andExpr(this.spec.wheres[i])
+        }
+        this.spec.wheres = [cur.orExpr(pred)]
+        return this
+    }
+
+    ## Add a `WHERE colName IN (SELECT ...)` subquery predicate.
+    ##
+    ## @param colName Column name to test.
+    ## @param sub Subquery builder returning a single column.
+    ## @return Self QueryBuilder.
+    func whereInSubquery(colName: str, sub: QueryBuilder) -> QueryBuilder {
+        idx = this.spec.addSubquery(sub.spec)
+        e = Expr(ExprKind.InSubquery)
+        e.left = col(colName)
+        e.subqueryIdx = idx
+        this.spec.wheres.push(e)
+        return this
+    }
+
+    ## Add a `WHERE colName NOT IN (SELECT ...)` subquery predicate.
+    ##
+    ## @param colName Column name to test.
+    ## @param sub Subquery builder returning a single column.
+    ## @return Self QueryBuilder.
+    func whereNotInSubquery(colName: str, sub: QueryBuilder) -> QueryBuilder {
+        idx = this.spec.addSubquery(sub.spec)
+        e = Expr(ExprKind.NotInSubquery)
+        e.left = col(colName)
+        e.subqueryIdx = idx
+        this.spec.wheres.push(e)
+        return this
+    }
+
+    ## Add a `WHERE EXISTS (SELECT ...)` correlated subquery predicate.
+    ##
+    ## @param sub Subquery builder.
+    ## @return Self QueryBuilder.
+    func whereExists(sub: QueryBuilder) -> QueryBuilder {
+        idx = this.spec.addSubquery(sub.spec)
+        e = Expr(ExprKind.ExistsSubquery)
+        e.subqueryIdx = idx
+        this.spec.wheres.push(e)
+        return this
+    }
+
+    ## Add a `WHERE NOT EXISTS (SELECT ...)` correlated subquery predicate.
+    ##
+    ## @param sub Subquery builder.
+    ## @return Self QueryBuilder.
+    func whereNotExists(sub: QueryBuilder) -> QueryBuilder {
+        idx = this.spec.addSubquery(sub.spec)
+        e = Expr(ExprKind.NotExistsSubquery)
+        e.subqueryIdx = idx
+        this.spec.wheres.push(e)
+        return this
+    }
+
+    ## Add one or more columns to the `GROUP BY` clause.
+    ##
+    ## @param cols Column names to group by.
+    ## @return Self QueryBuilder.
+    func groupBy(cols: List<str>) -> QueryBuilder {
+        for i in range(len(cols)) {
+            this.spec.groupBy.push(col(cols[i]))
+        }
+        return this
+    }
+
+    ## Add an arbitrary expression to the `GROUP BY` clause.
+    ##
+    ## @param expr Grouping expression.
+    ## @return Self QueryBuilder.
+    func groupByExpr(expr: Expr) -> QueryBuilder {
+        this.spec.groupBy.push(expr)
+        return this
+    }
+
+    ## Add a `HAVING` aggregate predicate.
+    ##
+    ## @param pred Aggregate predicate expression.
+    ## @return Self QueryBuilder.
+    func having(pred: Expr) -> QueryBuilder {
+        this.spec.havings.push(pred)
+        return this
+    }
+
+    ## Add an ascending `ORDER BY colName ASC` key.
+    ##
+    ## @param colName Column name to sort ascending.
+    ## @return Self QueryBuilder.
+    func orderBy(colName: str) -> QueryBuilder {
+        this.spec.orderBy.push(OrderSpec(col(colName), SortDir.Asc))
+        return this
+    }
+
+    ## Add a descending `ORDER BY colName DESC` key.
+    ##
+    ## @param colName Column name to sort descending.
+    ## @return Self QueryBuilder.
+    func orderByDesc(colName: str) -> QueryBuilder {
+        this.spec.orderBy.push(OrderSpec(col(colName), SortDir.Desc))
+        return this
+    }
+
+    ## Add an arbitrary expression to `ORDER BY`.
+    ##
+    ## @param expr Expression to sort by (for example `fnSum(col("o.total"))`).
+    ## @param dir SortDir.Asc or SortDir.Desc.
+    ## @return Self QueryBuilder.
+    func orderByExpr(expr: Expr, dir: int = SortDir.Asc) -> QueryBuilder {
+        this.spec.orderBy.push(OrderSpec(expr, dir))
+        return this
+    }
+
+    ## Limit the maximum number of returned rows (`LIMIT n`).
+    ##
+    ## @param n Maximum row count (>= 0).
+    ## @return Self QueryBuilder.
+    func limit(n: int) -> QueryBuilder {
+        this.spec.limitVal = n
+        return this
+    }
+
+    ## Alias for `limit(n)` matching `upquery` `take n` terminology.
+    ##
+    ## @param n Maximum row count.
+    ## @return Self QueryBuilder.
+    func take(n: int) -> QueryBuilder {
+        this.spec.limitVal = n
+        return this
+    }
+
+    ## Skip the first `n` rows (`OFFSET n`).
+    ##
+    ## @param n Row offset (>= 0).
+    ## @return Self QueryBuilder.
+    func offset(n: int) -> QueryBuilder {
+        this.spec.offsetVal = n
+        return this
+    }
+
+    ## Alias for `offset(n)` matching `upquery` `skip n` terminology.
+    ##
+    ## @param n Row offset.
+    ## @return Self QueryBuilder.
+    func skip(n: int) -> QueryBuilder {
+        this.spec.offsetVal = n
+        return this
+    }
+
+    ## Apply 1-based offset pagination (`page >= 1`, `pageSize >= 1`).
+    ##
+    ## @param page 1-based page number.
+    ## @param pageSize Rows per page.
+    ## @return Self QueryBuilder.
+    func paginate(page: int, pageSize: int) -> QueryBuilder {
+        p = page
+        if p < 1 { p = 1 }
+        sz = pageSize
+        if sz < 1 { sz = 1 }
+        this.spec.limitVal = sz
+        this.spec.offsetVal = (p - 1) * sz
+        return this
+    }
+
+    ## Apply O(log N) keyset (cursor) pagination after a cursor value on an indexed column.
+    ##
+    ## @param keyCol Ordered unique cursor column (for example "id" or "created_at").
+    ## @param cursorVal Last seen value from previous page (nil for first page).
+    ## @param pageSize Number of rows to fetch.
+    ## @param desc True for descending cursor traversal (`< cursorVal`), false for ascending (`> cursorVal`).
+    ## @return Self QueryBuilder.
+    func afterCursor(keyCol: str, cursorVal: SqlValue?, pageSize: int, desc: bool = false) -> QueryBuilder {
+        if cursorVal != nil {
+            cv = cursorVal as SqlValue
+            if !cv.isNull() {
+                if desc {
+                    this.spec.wheres.push(col(keyCol).lt(paramExpr(cv)))
+                } else {
+                    this.spec.wheres.push(col(keyCol).gt(paramExpr(cv)))
+                }
+            }
+        }
+        if desc {
+            this.spec.orderBy.push(OrderSpec(col(keyCol), SortDir.Desc))
+        } else {
+            this.spec.orderBy.push(OrderSpec(col(keyCol), SortDir.Asc))
+        }
+        this.spec.limitVal = pageSize
+        return this
+    }
+
+    ## Request pessimistic `FOR UPDATE` row lock.
+    ##
+    ## @return Self QueryBuilder.
+    func forUpdate() -> QueryBuilder {
+        this.spec.lockMode = LockMode.ForUpdate
+        return this
+    }
+
+    ## Request pessimistic `FOR SHARE` row lock.
+    ##
+    ## @return Self QueryBuilder.
+    func forShare() -> QueryBuilder {
+        this.spec.lockMode = LockMode.ForShare
+        return this
+    }
+
+    ## Upgrade the active row lock mode with `SKIP LOCKED`.
+    ##
+    ## @return Self QueryBuilder.
+    func skipLocked() -> QueryBuilder {
+        if this.spec.lockMode == LockMode.ForShare || this.spec.lockMode == LockMode.ForShareNoWait {
+            this.spec.lockMode = LockMode.ForShareSkipLocked
+        } else {
+            this.spec.lockMode = LockMode.ForUpdateSkipLocked
+        }
+        return this
+    }
+
+    ## Upgrade the active row lock mode with `NOWAIT`.
+    ##
+    ## @return Self QueryBuilder.
+    func noWait() -> QueryBuilder {
+        if this.spec.lockMode == LockMode.ForShare || this.spec.lockMode == LockMode.ForShareSkipLocked {
+            this.spec.lockMode = LockMode.ForShareNoWait
+        } else {
+            this.spec.lockMode = LockMode.ForUpdateNoWait
+        }
+        return this
+    }
+
+    ## Eagerly include a declared relation using Batch IN (default) or JOIN to prevent N+1 queries.
+    ##
+    ## @param relationName Relation name declared on TableMeta.
+    ## @param strategy IncludeStrategy.BatchIn or IncludeStrategy.Join.
+    ## @return Self QueryBuilder.
+    func include(relationName: str, strategy: int = IncludeStrategy.BatchIn) -> QueryBuilder {
+        this.spec.includes.push(IncludeSpec(relationName, strategy))
+        return this
+    }
+
+    ## Alias for `include(relationName, IncludeStrategy.BatchIn)`.
+    ##
+    ## @param relationName Relation name to preload in a single batched `IN` query.
+    ## @return Self QueryBuilder.
+    func preload(relationName: str) -> QueryBuilder {
+        return this.include(relationName, IncludeStrategy.BatchIn)
+    }
+
+    ## Include soft-deleted rows when querying tables with `@softDelete`.
+    ##
+    ## @return Self QueryBuilder.
+    func withTrashed() -> QueryBuilder {
+        this.spec.includeSoftDeleted = true
+        return this
+    }
+
+    ## Return an independent clone of this QueryBuilder.
+    ##
+    ## @return Cloned QueryBuilder.
+    func clone() -> QueryBuilder {
+        qb = QueryBuilder(this.spec.table, this.spec.tableAlias)
+        qb.spec = this.spec.clone()
+        return qb
+    }
+}
+
+## Construct a new fluent QueryBuilder starting from a table name.
+##
+## @param table Primary SQL table name.
+## @param alias Optional table alias.
+## @return Fresh QueryBuilder instance.
+func queryFrom(table: str, alias: str = "") -> QueryBuilder {
+    return QueryBuilder(table, alias)
+}
+
+## First-class `upquery` SQL pushdown provider contract implemented by `QueryableTable`.
+## Designed to bind directly to `repos/up`'s `@upqueryProvider` compiler lowering protocol.
+interface UpQueryProvider {
+    ## Return the underlying QuerySpec IR accumulated by `upquery` clause pushdown.
+    func toQuerySpec() -> QuerySpec
+}
+
+## First-class `upquery`-compatible pushdown source representing a database table.
+## Supports every clause in `upquery` (join, left join, cross join, where, group by, having, orderby, distinct, skip, take, select).
+class QueryableTable : UpQueryProvider {
+    builder: QueryBuilder
+
+    ## Create a QueryableTable bound to a table name and optional alias.
+    ##
+    ## @param table Table name.
+    ## @param alias Optional table alias.
+    func init(table: str, alias: str = "") {
+        this.builder = QueryBuilder(table, alias)
+    }
+
+    ## Return the accumulated QuerySpec IR.
+    ##
+    ## @return Underlying QuerySpec.
+    override func toQuerySpec() -> QuerySpec {
+        return this.builder.spec
+    }
+
+    ## Push down an INNER JOIN clause.
+    ##
+    ## @param table Joined table name.
+    ## @param alias Joined table alias.
+    ## @param leftCol Left join column.
+    ## @param rightCol Right join column.
+    ## @return Self QueryableTable.
+    func queryJoin(table: str, alias: str, leftCol: str, rightCol: str) -> QueryableTable {
+        this.builder.join(table, col(leftCol).eq(col(rightCol)), alias)
+        return this
+    }
+
+    ## Push down a LEFT OUTER JOIN clause.
+    ##
+    ## @param table Joined table name.
+    ## @param alias Joined table alias.
+    ## @param leftCol Left join column.
+    ## @param rightCol Right join column.
+    ## @return Self QueryableTable.
+    func queryLeftJoin(table: str, alias: str, leftCol: str, rightCol: str) -> QueryableTable {
+        this.builder.leftJoin(table, col(leftCol).eq(col(rightCol)), alias)
+        return this
+    }
+
+    ## Push down a CROSS JOIN clause.
+    ##
+    ## @param table Joined table name.
+    ## @param alias Joined table alias.
+    ## @return Self QueryableTable.
+    func queryCrossJoin(table: str, alias: str) -> QueryableTable {
+        this.builder.crossJoin(table, alias)
+        return this
+    }
+
+    ## Push down a WHERE predicate expression.
+    ##
+    ## @param pred Filter predicate Expr.
+    ## @return Self QueryableTable.
+    func queryWhere(pred: Expr) -> QueryableTable {
+        this.builder.filter(pred)
+        return this
+    }
+
+    ## Push down a GROUP BY key column list.
+    ##
+    ## @param cols Grouping columns.
+    ## @return Self QueryableTable.
+    func queryGroupBy(cols: List<str>) -> QueryableTable {
+        this.builder.groupBy(cols)
+        return this
+    }
+
+    ## Push down a HAVING group predicate.
+    ##
+    ## @param pred Aggregate predicate Expr.
+    ## @return Self QueryableTable.
+    func queryHaving(pred: Expr) -> QueryableTable {
+        this.builder.having(pred)
+        return this
+    }
+
+    ## Push down an ORDER BY key expression.
+    ##
+    ## @param expr Sort key expression.
+    ## @param desc True for descending order.
+    ## @return Self QueryableTable.
+    func queryOrderBy(expr: Expr, desc: bool = false) -> QueryableTable {
+        if desc {
+            this.builder.orderByExpr(expr, SortDir.Desc)
+        } else {
+            this.builder.orderByExpr(expr, SortDir.Asc)
+        }
+        return this
+    }
+
+    ## Push down a DISTINCT projection modifier.
+    ##
+    ## @return Self QueryableTable.
+    func queryDistinct() -> QueryableTable {
+        this.builder.distinct()
+        return this
+    }
+
+    ## Push down a SKIP (OFFSET) clause.
+    ##
+    ## @param n Rows to skip.
+    ## @return Self QueryableTable.
+    func querySkip(n: int) -> QueryableTable {
+        this.builder.skip(n)
+        return this
+    }
+
+    ## Push down a TAKE (LIMIT) clause.
+    ##
+    ## @param n Maximum rows to take.
+    ## @return Self QueryableTable.
+    func queryTake(n: int) -> QueryableTable {
+        this.builder.take(n)
+        return this
+    }
+
+    ## Push down a SELECT projection list.
+    ##
+    ## @param exprs Projected expressions.
+    ## @return Self QueryableTable.
+    func querySelect(exprs: List<Expr>) -> QueryableTable {
+        for i in range(len(exprs)) {
+            this.builder.selectExpr(exprs[i])
+        }
+        return this
+    }
+}
+
+## Evaluate a SQL LIKE pattern (`%` matches any sequence, `_` matches any single character) against text.
+##
+## @param text Candidate string.
+## @param pattern SQL LIKE pattern.
+## @param caseInsensitive True for ILIKE matching.
+## @return True when text matches pattern.
+func sqlLikeMatch(text: str, pattern: str, caseInsensitive: bool) -> bool {
+    s = text
+    p = pattern
+    if caseInsensitive {
+        s = text.toLower()
+        p = pattern.toLower()
+    }
+    si = 0
+    pi = 0
+    starIdx = -1
+    matchIdx = 0
+    sn = len(s)
+    pn = len(p)
+    while si < sn {
+        if pi < pn && (p.byteAt(pi) == 95 || p.byteAt(pi) == s.byteAt(si)) {
+            si += 1
+            pi += 1
+        } else if pi < pn && p.byteAt(pi) == 37 {
+            starIdx = pi
+            matchIdx = si
+            pi += 1
+        } else if starIdx != -1 {
+            pi = starIdx + 1
+            matchIdx += 1
+            si = matchIdx
+        } else {
+            return false
+        }
+    }
+    while pi < pn && p.byteAt(pi) == 37 {
+        pi += 1
+    }
+    return pi == pn
+}
+
+## Evaluate an Expr against a single Row for in-memory `upquery` equivalence and pure-`up` driver execution.
+##
+## @param expr Expression AST node.
+## @param row Input row map.
+## @return Evaluated SqlValue.
+func evalExprOnRow(expr: Expr, row: Map<str, SqlValue>) -> SqlValue {
+    if expr.kind == ExprKind.Param {
+        return expr.val
+    }
+    if expr.kind == ExprKind.Column {
+        if len(expr.tableName) > 0 {
+            full = expr.tableName + "." + expr.colName
+            if row.has(full) { return row[full] }
+        }
+        if row.has(expr.colName) { return row[expr.colName] }
+        low = expr.colName.toLower()
+        if row.has(low) { return row[low] }
+        return sqlNull()
+    }
+    if expr.kind == ExprKind.Unary {
+        lv = evalExprOnRow(expr.left as Expr, row)
+        if expr.op == "NOT" {
+            if lv.isNull() { return sqlBool(false) }
+            return sqlBool(!lv.asBool())
+        }
+        if expr.op == "-" {
+            if lv.kind == SqlType.Float64 { return sqlFloat(-lv.asFloat()) }
+            return sqlInt(-lv.asInt())
+        }
+        return lv
+    }
+    if expr.kind == ExprKind.IsNull {
+        lv = evalExprOnRow(expr.left as Expr, row)
+        return sqlBool(lv.isNull())
+    }
+    if expr.kind == ExprKind.IsNotNull {
+        lv = evalExprOnRow(expr.left as Expr, row)
+        return sqlBool(!lv.isNull())
+    }
+    if expr.kind == ExprKind.InList || expr.kind == ExprKind.NotInList {
+        lv = evalExprOnRow(expr.left as Expr, row)
+        found = false
+        for i in range(len(expr.params)) {
+            if lv.equals(expr.params[i]) {
+                found = true
+                break
+            }
+        }
+        if expr.kind == ExprKind.NotInList { return sqlBool(!found) }
+        return sqlBool(found)
+    }
+    if expr.kind == ExprKind.Between {
+        lv = evalExprOnRow(expr.left as Expr, row)
+        lo = evalExprOnRow(expr.right as Expr, row)
+        hi = evalExprOnRow(expr.extra as Expr, row)
+        if lv.isNull() { return sqlBool(false) }
+        return sqlBool(lv.compare(lo) >= 0 && lv.compare(hi) <= 0)
+    }
+    if expr.kind == ExprKind.Like || expr.kind == ExprKind.ILike {
+        lv = evalExprOnRow(expr.left as Expr, row)
+        pv = evalExprOnRow(expr.right as Expr, row)
+        if lv.isNull() || pv.isNull() { return sqlBool(false) }
+        return sqlBool(sqlLikeMatch(lv.asStr(), pv.asStr(), expr.kind == ExprKind.ILike))
+    }
+    if expr.kind == ExprKind.Binary {
+        if expr.op == "AND" {
+            lv = evalExprOnRow(expr.left as Expr, row)
+            if lv.isNull() || !lv.asBool() { return sqlBool(false) }
+            rv = evalExprOnRow(expr.right as Expr, row)
+            if rv.isNull() { return sqlBool(false) }
+            return sqlBool(rv.asBool())
+        }
+        if expr.op == "OR" {
+            lv = evalExprOnRow(expr.left as Expr, row)
+            if !lv.isNull() && lv.asBool() { return sqlBool(true) }
+            rv = evalExprOnRow(expr.right as Expr, row)
+            if rv.isNull() { return sqlBool(false) }
+            return sqlBool(rv.asBool())
+        }
+        lv = evalExprOnRow(expr.left as Expr, row)
+        rv = evalExprOnRow(expr.right as Expr, row)
+        if expr.op == "=" {
+            if lv.isNull() || rv.isNull() { return sqlBool(false) }
+            return sqlBool(lv.equals(rv))
+        }
+        if expr.op == "<>" || expr.op == "!=" {
+            if lv.isNull() || rv.isNull() { return sqlBool(false) }
+            return sqlBool(!lv.equals(rv))
+        }
+        if expr.op == "<" {
+            if lv.isNull() || rv.isNull() { return sqlBool(false) }
+            return sqlBool(lv.compare(rv) < 0)
+        }
+        if expr.op == "<=" {
+            if lv.isNull() || rv.isNull() { return sqlBool(false) }
+            return sqlBool(lv.compare(rv) <= 0)
+        }
+        if expr.op == ">" {
+            if lv.isNull() || rv.isNull() { return sqlBool(false) }
+            return sqlBool(lv.compare(rv) > 0)
+        }
+        if expr.op == ">=" {
+            if lv.isNull() || rv.isNull() { return sqlBool(false) }
+            return sqlBool(lv.compare(rv) >= 0)
+        }
+        if expr.op == "+" {
+            if lv.kind == SqlType.Float64 || rv.kind == SqlType.Float64 { return sqlFloat(lv.asFloat() + rv.asFloat()) }
+            return sqlInt(lv.asInt() + rv.asInt())
+        }
+        if expr.op == "-" {
+            if lv.kind == SqlType.Float64 || rv.kind == SqlType.Float64 { return sqlFloat(lv.asFloat() - rv.asFloat()) }
+            return sqlInt(lv.asInt() - rv.asInt())
+        }
+        if expr.op == "*" {
+            if lv.kind == SqlType.Float64 || rv.kind == SqlType.Float64 { return sqlFloat(lv.asFloat() * rv.asFloat()) }
+            return sqlInt(lv.asInt() * rv.asInt())
+        }
+        if expr.op == "/" {
+            denom = rv.asFloat()
+            if denom == 0.0 { return sqlNull() }
+            return sqlFloat(lv.asFloat() / denom)
+        }
+    }
+    if expr.kind == ExprKind.CaseWhen {
+        cv = evalExprOnRow(expr.left as Expr, row)
+        if !cv.isNull() && cv.asBool() {
+            return evalExprOnRow(expr.right as Expr, row)
+        }
+        return evalExprOnRow(expr.extra as Expr, row)
+    }
+    if expr.kind == ExprKind.Func {
+        upName = expr.op.toUpper()
+        if upName == "COALESCE" {
+            for i in range(len(expr.args)) {
+                av = evalExprOnRow(expr.args[i], row)
+                if !av.isNull() { return av }
+            }
+            return sqlNull()
+        }
+        if upName == "LOWER" && len(expr.args) >= 1 {
+            av = evalExprOnRow(expr.args[0], row)
+            if av.isNull() { return sqlNull() }
+            return sqlStr(av.asStr().toLower())
+        }
+        if upName == "UPPER" && len(expr.args) >= 1 {
+            av = evalExprOnRow(expr.args[0], row)
+            if av.isNull() { return sqlNull() }
+            return sqlStr(av.asStr().toUpper())
+        }
+        if upName == "LENGTH" && len(expr.args) >= 1 {
+            av = evalExprOnRow(expr.args[0], row)
+            if av.isNull() { return sqlNull() }
+            return sqlInt(len(av.asStr()))
+        }
+    }
+    return sqlNull()
+}
+
+## Evaluate an aggregate Expr over a group of rows for in-memory `upquery` semantic verification.
+##
+## @param expr Aggregate or group-key expression.
+## @param groupRows Rows belonging to one group.
+## @return Aggregated SqlValue.
+func evalAggOnGroup(expr: Expr, groupRows: List<Map<str, SqlValue>>) -> SqlValue {
+    if expr.kind == ExprKind.Func || expr.kind == ExprKind.FuncDistinct {
+        upName = expr.op.toUpper()
+        if upName == "COUNT" {
+            if len(expr.args) == 0 || expr.args[0].kind == ExprKind.Star {
+                return sqlInt(len(groupRows))
+            }
+            if expr.kind == ExprKind.FuncDistinct {
+                seen = Map<str, int>()
+                for i in range(len(groupRows)) {
+                    v = evalExprOnRow(expr.args[0], groupRows[i])
+                    if !v.isNull() { seen[v.keyStr()] = 1 }
+                }
+                return sqlInt(len(seen.keys()))
+            }
+            cnt = 0
+            for i in range(len(groupRows)) {
+                v = evalExprOnRow(expr.args[0], groupRows[i])
+                if !v.isNull() { cnt += 1 }
+            }
+            return sqlInt(cnt)
+        }
+        if upName == "SUM" && len(expr.args) >= 1 {
+            hasAny = false
+            isFlt = false
+            sumI = 0
+            sumF = 0.0
+            for i in range(len(groupRows)) {
+                v = evalExprOnRow(expr.args[0], groupRows[i])
+                if v.isNull() { continue }
+                hasAny = true
+                if v.kind == SqlType.Float64 {
+                    if !isFlt {
+                        sumF = float(sumI)
+                        isFlt = true
+                    }
+                    sumF += v.asFloat()
+                } else if isFlt {
+                    sumF += v.asFloat()
+                } else {
+                    sumI += v.asInt()
+                }
+            }
+            if !hasAny { return sqlNull() }
+            if isFlt { return sqlFloat(sumF) }
+            return sqlInt(sumI)
+        }
+        if upName == "AVG" && len(expr.args) >= 1 {
+            cnt = 0
+            total = 0.0
+            for i in range(len(groupRows)) {
+                v = evalExprOnRow(expr.args[0], groupRows[i])
+                if v.isNull() { continue }
+                total += v.asFloat()
+                cnt += 1
+            }
+            if cnt == 0 { return sqlNull() }
+            return sqlFloat(total / float(cnt))
+        }
+        if upName == "MIN" && len(expr.args) >= 1 {
+            hasMin = false
+            best = sqlNull()
+            for i in range(len(groupRows)) {
+                v = evalExprOnRow(expr.args[0], groupRows[i])
+                if v.isNull() { continue }
+                if !hasMin || v.compare(best) < 0 {
+                    best = v
+                    hasMin = true
+                }
+            }
+            return best
+        }
+        if upName == "MAX" && len(expr.args) >= 1 {
+            hasMax = false
+            best = sqlNull()
+            for i in range(len(groupRows)) {
+                v = evalExprOnRow(expr.args[0], groupRows[i])
+                if v.isNull() { continue }
+                if !hasMax || v.compare(best) > 0 {
+                    best = v
+                    hasMax = true
+                }
+            }
+            return best
+        }
+        if upName == "STRING_AGG" && len(expr.args) >= 2 {
+            sep = evalExprOnRow(expr.args[1], Map<str, SqlValue>()).asStr()
+            sb = StrBuf()
+            cnt = 0
+            for i in range(len(groupRows)) {
+                v = evalExprOnRow(expr.args[0], groupRows[i])
+                if v.isNull() { continue }
+                if cnt > 0 { sb.append(sep) }
+                sb.append(v.asStr())
+                cnt += 1
+            }
+            if cnt == 0 { return sqlNull() }
+            return sqlStr(sb.str())
+        }
+    }
+    if expr.kind == ExprKind.Binary {
+        if expr.op == "AND" {
+            lv = evalAggOnGroup(expr.left as Expr, groupRows)
+            if lv.isNull() || !lv.asBool() { return sqlBool(false) }
+            rv = evalAggOnGroup(expr.right as Expr, groupRows)
+            if rv.isNull() { return sqlBool(false) }
+            return sqlBool(rv.asBool())
+        }
+        if expr.op == "OR" {
+            lv = evalAggOnGroup(expr.left as Expr, groupRows)
+            if !lv.isNull() && lv.asBool() { return sqlBool(true) }
+            rv = evalAggOnGroup(expr.right as Expr, groupRows)
+            if rv.isNull() { return sqlBool(false) }
+            return sqlBool(rv.asBool())
+        }
+        lv = evalAggOnGroup(expr.left as Expr, groupRows)
+        rv = evalAggOnGroup(expr.right as Expr, groupRows)
+        if expr.op == ">" { return sqlBool(!lv.isNull() && !rv.isNull() && lv.compare(rv) > 0) }
+        if expr.op == ">=" { return sqlBool(!lv.isNull() && !rv.isNull() && lv.compare(rv) >= 0) }
+        if expr.op == "<" { return sqlBool(!lv.isNull() && !rv.isNull() && lv.compare(rv) < 0) }
+        if expr.op == "<=" { return sqlBool(!lv.isNull() && !rv.isNull() && lv.compare(rv) <= 0) }
+        if expr.op == "=" { return sqlBool(!lv.isNull() && !rv.isNull() && lv.equals(rv)) }
+        if expr.op == "<>" || expr.op == "!=" { return sqlBool(!lv.isNull() && !rv.isNull() && !lv.equals(rv)) }
+    }
+    if len(groupRows) == 0 { return sqlNull() }
+    return evalExprOnRow(expr, groupRows[0])
+}

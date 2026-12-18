@@ -1,0 +1,1248 @@
+# up.orm: High-level Database engine, RAII Transactions/Savepoints, Fluent DbQuery, CRUD/Bulk/Upsert, Optimistic Locking, Soft Delete, and N+1-free Relation Preloader
+
+import cancel
+import time
+import {
+    DialectKind,
+    ExecResult,
+    HydratedRow,
+    IsolationLevel,
+    LockMode,
+    OrmErrorKind,
+    ResultSet,
+    Row,
+    SqlValue,
+    emptyResultSet,
+    ormErr,
+    sqlInt,
+    sqlNull,
+    sqlTimestamp
+} from types
+import {
+    ColumnMeta,
+    RelationKind,
+    RelationMeta,
+    SchemaRegistry,
+    TableMeta,
+    ormNowTimestamp
+} from schema
+import {
+    Expr,
+    IncludeSpec,
+    IncludeStrategy,
+    OrderSpec,
+    QueryBuilder,
+    QuerySpec,
+    QueryableTable,
+    SortDir,
+    col,
+    fnCountAll,
+    paramExpr
+} from query
+import { CompiledSql, SqlDialect } from dialect
+import { DbDriver } from driver
+import { MemoryDriver } from drivers.memory
+import { SqliteDriver } from drivers.sqlite
+import { PostgresDriver } from drivers.postgres
+import { MysqlDriver } from drivers.mysql
+import { MssqlDriver } from drivers.mssql
+import { OracleDriver } from drivers.oracle
+import { CockroachDriver, DuckDbDriver, LibSqlDriver } from drivers.duckdb
+import { HookContext, HookEvent, HookRegistry, QueryLogger } from hooks
+import { PoolConfig, PreparedStmtLru, ReplicaRouter } from pool
+
+## RAII savepoint guard compatible with `with tx.savepointScope("sp1") as sp { ... }`.
+## Automatically rolls back to the savepoint on scope exit unless `release()` is called.
+class SavepointScope {
+    driver: DbDriver
+    name: str
+    finished: bool
+
+    ## Create and immediately start a named savepoint.
+    ##
+    ## @param driver Active transaction DbDriver.
+    ## @param name Savepoint identifier.
+    func init(driver: DbDriver, name: str) {
+        this.driver = driver
+        this.name = name
+        this.finished = false
+        this.driver.savepoint(name)
+    }
+
+    ## Release this savepoint and keep its mutations.
+    func release() {
+        if !this.finished {
+            this.finished = true
+            this.driver.releaseSavepoint(this.name)
+        }
+    }
+
+    ## Explicitly roll back to this savepoint.
+    func rollback() {
+        if !this.finished {
+            this.finished = true
+            this.driver.rollbackToSavepoint(this.name)
+        }
+    }
+
+    ## RAII cleanup invoked automatically by `with`: rolls back if neither released nor rolled back.
+    func close() {
+        if !this.finished {
+            this.finished = true
+            this.driver.rollbackToSavepoint(this.name)
+        }
+    }
+}
+
+## High-level ORM Database handle unifying multi-DB drivers, schema registry, replica routing, hooks, query logging, and transactions.
+class Database {
+    router: ReplicaRouter
+    schema: SchemaRegistry
+    hooks: HookRegistry
+    logger: QueryLogger
+    stmtCache: PreparedStmtLru
+    strictLazyMode: bool
+    inTx: bool
+    cancelHandle: int
+
+    ## Construct a Database wrapping a primary DbDriver and optional configuration.
+    ##
+    ## @param primary Primary read-write DbDriver.
+    ## @param config Optional PoolConfig settings (stmt cache capacity, strictLazyMode).
+    ## @param encryptionKey Optional secret key for `@encrypted` columns.
+    func init(primary: DbDriver, config: PoolConfig = PoolConfig(), encryptionKey: str = "") {
+        this.router = ReplicaRouter(primary)
+        this.schema = SchemaRegistry(encryptionKey)
+        this.hooks = HookRegistry()
+        this.logger = QueryLogger(true)
+        this.stmtCache = PreparedStmtLru(config.stmtCacheCapacity)
+        this.strictLazyMode = config.strictLazyMode
+        this.inTx = false
+        this.cancelHandle = 0
+    }
+
+    ## Return the primary SqlDialect instance.
+    ##
+    ## @return Active SqlDialect.
+    func dialect() -> SqlDialect {
+        return this.router.primary.dialect()
+    }
+
+    ## Return the active DialectKind variant.
+    ##
+    ## @return DialectKind enum value.
+    func dialectKind() -> int {
+        return this.router.primary.dialectKind()
+    }
+
+    ## Return the primary driver name.
+    ##
+    ## @return Driver identifier string.
+    func driverName() -> str {
+        return this.router.primary.driverName()
+    }
+
+    ## Attach a read-only replica DbDriver for automatic read/write routing.
+    ##
+    ## @param replica Read replica DbDriver.
+    func addReadReplica(replica: DbDriver) {
+        this.router.addReplica(replica)
+    }
+
+    ## Attach a cooperative cancellation token handle (`cancel.new()` / `cancel.withTimeout(ms)`).
+    ##
+    ## @param token Cancel handle (0 to clear).
+    func setCancelToken(token: int) {
+        this.cancelHandle = token
+    }
+
+    ## Check whether the attached cancellation token has fired and throw CancelledError if so.
+    func checkCancelled() {
+        if this.cancelHandle != 0 && cancel.isCancelled(this.cancelHandle) {
+            reason = cancel.reason(this.cancelHandle)
+            if len(reason) == 0 { reason = "query cancelled or timed out" }
+            throw ormErr(OrmErrorKind.Cancelled, reason)
+        }
+    }
+
+    ## Ping the primary database connection.
+    ##
+    ## @return True when healthy.
+    func ping() -> bool {
+        return this.router.primary.ping()
+    }
+
+    ## Close primary and replica connections deterministically (compatible with `with db as d { ... }`).
+    func close() {
+        this.router.closeReplicas()
+        this.router.primary.close()
+    }
+
+    ## Register and validate a declarative TableMeta schema.
+    ##
+    ## @param meta TableMeta (from `schemaOf<T>()` or explicit builder).
+    ## @param validate Throw SchemaValidationError if invalid (default true).
+    func registerTable(meta: TableMeta, validate: bool = true) {
+        this.schema.register(meta, validate)
+    }
+
+    ## Create a single table (and its declared indexes) in the database.
+    ##
+    ## @param meta TableMeta to materialize.
+    ## @param ifNotExists Emit IF NOT EXISTS (default true).
+    func createTable(meta: TableMeta, ifNotExists: bool = true) {
+        this.checkCancelled()
+        if !this.schema.has(meta.tableName) {
+            this.schema.register(meta, true)
+        }
+        drv = this.router.forWrite()
+        t0 = time.nowNs()
+        sql = drv.dialect().compileCreateTable(meta, ifNotExists)
+        try {
+            drv.execCreateTable(meta, ifNotExists)
+            this.logger.record(sql, List<SqlValue>(), drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, true)
+        } catch e {
+            this.logger.record(sql, List<SqlValue>(), drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            throw e
+        }
+    }
+
+    ## Materialize all registered tables in the database (`CREATE TABLE IF NOT EXISTS`).
+    func syncSchema() {
+        allT = this.schema.allTables()
+        for i in range(len(allT)) {
+            this.createTable(allT[i], true)
+        }
+    }
+
+    ## Drop a table by name.
+    ##
+    ## @param table Table name.
+    ## @param ifExists Emit IF EXISTS (default true).
+    func dropTable(table: str, ifExists: bool = true) {
+        this.checkCancelled()
+        drv = this.router.forWrite()
+        t0 = time.nowNs()
+        sql = drv.dialect().compileDropTable(table, ifExists)
+        try {
+            drv.execDropTable(table, ifExists)
+            this.logger.record(sql, List<SqlValue>(), drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, true)
+        } catch e {
+            this.logger.record(sql, List<SqlValue>(), drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            throw e
+        }
+    }
+
+    ## Start a RAII Transaction compatible with `with db.tx() as tx { ...; tx.commit() }`.
+    ## Automatically rolls back if the scope exits without calling `tx.commit()`.
+    ##
+    ## @param isolation IsolationLevel (default ReadCommitted).
+    ## @return Active RAII Transaction handle.
+    func tx(isolation: int = IsolationLevel.ReadCommitted) -> Transaction {
+        return Transaction(this, isolation)
+    }
+
+    ## Execute a closure inside a transaction: auto-commits on normal return, auto-rolls back on throw.
+    ##
+    ## @param fn Transaction body closure receiving the Transaction handle.
+    ## @param isolation IsolationLevel (default ReadCommitted).
+    func transaction(fn: (Transaction) -> nil, isolation: int = IsolationLevel.ReadCommitted) {
+        with this.tx(isolation) as t {
+            fn(t)
+            t.commit()
+        }
+    }
+
+    ## Create a fluent DbQuery bound to this Database for left-to-right chaining.
+    ##
+    ## @param table Primary table name.
+    ## @param alias Optional table alias.
+    ## @return Fluent DbQuery instance.
+    func query(table: str, alias: str = "") -> DbQuery {
+        return DbQuery(this, table, alias)
+    }
+
+    ## Return a first-class `upquery`-compatible QueryableTable source for SQL pushdown.
+    ##
+    ## @param name Table name.
+    ## @param alias Optional table alias.
+    ## @return QueryableTable pushdown handle.
+    func table(name: str, alias: str = "") -> QueryableTable {
+        return QueryableTable(name, alias)
+    }
+
+    ## Compile and execute a `QueryableTable` pushdown query directly against the database.
+    ##
+    ## @param qt QueryableTable carrying accumulated `upquery` clauses.
+    ## @return ResultSet from SQL pushdown execution.
+    func execQueryable(qt: QueryableTable) -> ResultSet {
+        return this.executeQuerySpec(qt.toQuerySpec())
+    }
+
+    ## Apply default `@softDelete` filter (`deleted_at IS NULL`) to a QuerySpec copy when applicable.
+    func applySoftDeleteFilter(spec: QuerySpec) -> QuerySpec {
+        if spec.includeSoftDeleted { return spec }
+        metaOpt = this.schema.get(spec.table)
+        if metaOpt == nil { return spec }
+        sdOpt = (metaOpt as TableMeta).softDeleteColumn()
+        if sdOpt == nil { return spec }
+        sdCol = (sdOpt as ColumnMeta).columnName
+        cp = spec.clone()
+        prefix = spec.tableAlias
+        if len(prefix) == 0 && len(spec.joins) > 0 { prefix = spec.table }
+        if len(prefix) > 0 {
+            cp.wheres.push(col(prefix + "." + sdCol).isNull())
+        } else {
+            cp.wheres.push(col(sdCol).isNull())
+        }
+        return cp
+    }
+
+    ## Decrypt any `@encrypted` columns across all rows in a ResultSet.
+    func decryptResultSet(table: str, rs: ResultSet) -> ResultSet {
+        if len(this.schema.encryptionKey) == 0 || rs.isEmpty() { return rs }
+        metaOpt = this.schema.get(table)
+        if metaOpt == nil { return rs }
+        newRows = List<List<SqlValue>>()
+        for i in range(rs.rowCount()) {
+            dec = this.schema.decryptRow(table, rs.rows[i])
+            newRows.push(dec.values)
+        }
+        return ResultSet(rs.columns, newRows, rs.affectedRows, rs.lastInsertId)
+    }
+
+    ## Execute a QuerySpec IR, routing reads to replicas (unless in transaction or locked), caching prepared SQL, and logging latency.
+    ##
+    ## @param spec QuerySpec IR to execute.
+    ## @return ResultSet.
+    func executeQuerySpec(spec: QuerySpec) -> ResultSet {
+        this.checkCancelled()
+        effSpec = this.applySoftDeleteFilter(spec)
+        forcePrimary = this.inTx || effSpec.lockMode != LockMode.None
+        drv = this.router.forRead(forcePrimary)
+        compiled = drv.dialect().compileSelect(effSpec)
+        _ = this.stmtCache.getOrPrepare(compiled.sql)
+        t0 = time.nowNs()
+        try {
+            rs = emptyResultSet()
+            if drv.supportsStructuredExec() {
+                rs = drv.execQuerySpec(effSpec)
+            } else {
+                rs = drv.query(compiled.sql, compiled.params)
+            }
+            rs = this.decryptResultSet(effSpec.table, rs)
+            this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, rs.rowCount(), true)
+            return rs
+        } catch e {
+            this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            throw e
+        }
+    }
+
+    ## Execute a QuerySpec and eagerly preload all declared `.include(...)` relations without N+1 queries.
+    ##
+    ## @param spec QuerySpec IR with one or more IncludeSpec entries.
+    ## @return List of HydratedRow objects containing parent rows and attached child rows.
+    func executeQueryWithRelations(spec: QuerySpec) -> List<HydratedRow> {
+        rs = this.executeQuerySpec(spec)
+        hydrated = List<HydratedRow>()
+        for i in range(rs.rowCount()) {
+            hydrated.push(HydratedRow(rs.rows[i]))
+        }
+        if len(spec.includes) == 0 || len(hydrated) == 0 {
+            return hydrated
+        }
+        metaOpt = this.schema.get(spec.table)
+        if metaOpt == nil { return hydrated }
+        meta = metaOpt as TableMeta
+        for ii in range(len(spec.includes)) {
+            inc = spec.includes[ii]
+            relOpt = meta.findRelation(inc.relationName)
+            if relOpt == nil {
+                throw ormErr(OrmErrorKind.Query, "unknown relation '" + inc.relationName + "' on table '" + spec.table + "'")
+            }
+            rel = relOpt as RelationMeta
+            this.preloadRelationBatch(rel, hydrated)
+        }
+        return hydrated
+    }
+
+    ## Preload a single RelationMeta across all parent HydratedRows using a single batched `IN (...)` query (0 N+1).
+    func preloadRelationBatch(rel: RelationMeta, parents: List<HydratedRow>) {
+        if len(parents) == 0 { return }
+        if rel.kind == RelationKind.HasMany || rel.kind == RelationKind.HasOne {
+            keys = List<SqlValue>()
+            seen = Map<str, int>()
+            for i in range(len(parents)) {
+                if parents[i].row.has(rel.localKey) {
+                    kv = parents[i].row.get(rel.localKey)
+                    ks = kv.keyStr()
+                    if !kv.isNull() && !seen.has(ks) {
+                        seen[ks] = 1
+                        keys.push(kv)
+                    }
+                }
+            }
+            if len(keys) == 0 { return }
+            childSpec = QueryBuilder(rel.targetTable).filter(col(rel.foreignKey).inValues(keys)).spec
+            childRs = this.executeQuerySpec(childSpec)
+            grouped = Map<str, List<Row>>()
+            for ci in range(childRs.rowCount()) {
+                cr = childRs.rows[ci]
+                if cr.has(rel.foreignKey) {
+                    gk = cr.get(rel.foreignKey).keyStr()
+                    if !grouped.has(gk) { grouped[gk] = List<Row>() }
+                    grouped[gk].push(cr)
+                }
+            }
+            for i in range(len(parents)) {
+                if parents[i].row.has(rel.localKey) {
+                    pk = parents[i].row.get(rel.localKey).keyStr()
+                    if grouped.has(pk) {
+                        parents[i].setRelation(rel.name, grouped[pk])
+                    } else {
+                        parents[i].setRelation(rel.name, List<Row>())
+                    }
+                }
+            }
+        } else if rel.kind == RelationKind.BelongsTo {
+            fkVals = List<SqlValue>()
+            seen = Map<str, int>()
+            for i in range(len(parents)) {
+                if parents[i].row.has(rel.foreignKey) {
+                    fv = parents[i].row.get(rel.foreignKey)
+                    ks = fv.keyStr()
+                    if !fv.isNull() && !seen.has(ks) {
+                        seen[ks] = 1
+                        fkVals.push(fv)
+                    }
+                }
+            }
+            if len(fkVals) == 0 { return }
+            ownerSpec = QueryBuilder(rel.targetTable).filter(col(rel.localKey).inValues(fkVals)).spec
+            ownerRs = this.executeQuerySpec(ownerSpec)
+            byKey = Map<str, Row>()
+            for oi in range(ownerRs.rowCount()) {
+                ow = ownerRs.rows[oi]
+                if ow.has(rel.localKey) {
+                    byKey[ow.get(rel.localKey).keyStr()] = ow
+                }
+            }
+            for i in range(len(parents)) {
+                if parents[i].row.has(rel.foreignKey) {
+                    fk = parents[i].row.get(rel.foreignKey).keyStr()
+                    if byKey.has(fk) {
+                        parents[i].setRelation(rel.name, [byKey[fk]])
+                    } else {
+                        parents[i].setRelation(rel.name, List<Row>())
+                    }
+                }
+            }
+        } else if rel.kind == RelationKind.ManyToMany {
+            pKeys = List<SqlValue>()
+            seen = Map<str, int>()
+            for i in range(len(parents)) {
+                if parents[i].row.has(rel.localKey) {
+                    kv = parents[i].row.get(rel.localKey)
+                    ks = kv.keyStr()
+                    if !kv.isNull() && !seen.has(ks) {
+                        seen[ks] = 1
+                        pKeys.push(kv)
+                    }
+                }
+            }
+            if len(pKeys) == 0 { return }
+            joinRs = this.executeQuerySpec(QueryBuilder(rel.throughTable).filter(col(rel.throughLocalKey).inValues(pKeys)).spec)
+            tKeys = List<SqlValue>()
+            tSeen = Map<str, int>()
+            links = Map<str, List<str>>()
+            for ji in range(joinRs.rowCount()) {
+                jr = joinRs.rows[ji]
+                lk = jr.get(rel.throughLocalKey).keyStr()
+                fv = jr.get(rel.throughForeignKey)
+                fk = fv.keyStr()
+                if !links.has(lk) { links[lk] = List<str>() }
+                links[lk].push(fk)
+                if !fv.isNull() && !tSeen.has(fk) {
+                    tSeen[fk] = 1
+                    tKeys.push(fv)
+                }
+            }
+            if len(tKeys) == 0 { return }
+            targetRs = this.executeQuerySpec(QueryBuilder(rel.targetTable).filter(col("id").inValues(tKeys)).spec)
+            tById = Map<str, Row>()
+            for ti in range(targetRs.rowCount()) {
+                tr = targetRs.rows[ti]
+                if tr.has("id") { tById[tr.get("id").keyStr()] = tr }
+            }
+            for i in range(len(parents)) {
+                pk = parents[i].row.get(rel.localKey).keyStr()
+                attached = List<Row>()
+                if links.has(pk) {
+                    fks = links[pk]
+                    for fi in range(len(fks)) {
+                        if tById.has(fks[fi]) { attached.push(tById[fks[fi]]) }
+                    }
+                }
+                parents[i].setRelation(rel.name, attached)
+            }
+        }
+    }
+
+    ## Lazily load a relation for a single parent row — blocked automatically with StrictLazyLoadError when `strictLazyMode == true`.
+    ##
+    ## @param table Parent table name.
+    ## @param parentRow Parent Row.
+    ## @param relName Relation name.
+    ## @return List of related rows.
+    func lazyLoadRelation(table: str, parentRow: Row, relName: str) -> List<Row> {
+        if this.strictLazyMode {
+            throw ormErr(
+                OrmErrorKind.StrictLazyLoad,
+                "lazy loading relation '" + relName + "' on '" + table + "' is blocked in Strict Mode; use .include(\"" + relName + "\") or .preload(\"" + relName + "\") to prevent N+1 queries"
+            )
+        }
+        metaOpt = this.schema.get(table)
+        if metaOpt == nil {
+            throw ormErr(OrmErrorKind.Query, "unregistered table '" + table + "'")
+        }
+        relOpt = (metaOpt as TableMeta).findRelation(relName)
+        if relOpt == nil {
+            throw ormErr(OrmErrorKind.Query, "unknown relation '" + relName + "' on '" + table + "'")
+        }
+        hr = HydratedRow(parentRow)
+        this.preloadRelationBatch(relOpt as RelationMeta, [hr])
+        return hr.relation(relName)
+    }
+
+    ## Insert a single row with lifecycle hooks, automatic `@createdAt`/`@updatedAt`/`@version`, and field encryption.
+    ##
+    ## @param table Target table name.
+    ## @param values Column/field value map.
+    ## @param returningCols Optional RETURNING columns.
+    ## @return ExecResult with affectedRows, lastInsertId, and optional returning ResultSet.
+    func insert(table: str, values: Map<str, SqlValue>, returningCols: List<str> = List<str>()) -> ExecResult {
+        this.checkCancelled()
+        prepared = this.schema.prepareInsertValues(table, values)
+        beforeCtx = HookContext(HookEvent.BeforeInsert, table, prepared)
+        this.hooks.emit(beforeCtx)
+        if beforeCtx.cancelled {
+            throw ormErr(OrmErrorKind.Cancelled, "beforeInsert cancelled: " + beforeCtx.cancelReason)
+        }
+        cols = beforeCtx.values.keys()
+        cols.sort()
+        rowVals = List<SqlValue>()
+        for i in range(len(cols)) {
+            rowVals.push(beforeCtx.values[cols[i]])
+        }
+        drv = this.router.forWrite()
+        compiled = drv.dialect().compileInsert(table, cols, rowVals, returningCols)
+        _ = this.stmtCache.getOrPrepare(compiled.sql)
+        t0 = time.nowNs()
+        res = ExecResult(0, 0, emptyResultSet())
+        try {
+            res = drv.execInsertRows(table, cols, [rowVals], returningCols)
+            if len(returningCols) > 0 && !res.returning.isEmpty() {
+                res = ExecResult(res.affectedRows, res.lastInsertId, this.decryptResultSet(table, res.returning))
+            }
+            this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, res.affectedRows, true)
+        } catch e {
+            this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            throw e
+        }
+        afterPk: SqlValue? = nil
+        if res.lastInsertId > 0 { afterPk = sqlInt(res.lastInsertId) }
+        this.hooks.emit(HookContext(HookEvent.AfterInsert, table, beforeCtx.values, afterPk))
+        return res
+    }
+
+    ## Insert many rows using automatic batch chunking for optimal throughput and parameter-limit safety.
+    ##
+    ## @param table Target table name.
+    ## @param rows List of field/column value maps.
+    ## @param batchSize Maximum rows per INSERT statement (default 200).
+    ## @return Total inserted row count.
+    func insertMany(table: str, rows: List<Map<str, SqlValue>>, batchSize: int = 200) -> int {
+        this.checkCancelled()
+        if len(rows) == 0 { return 0 }
+        chunkSz = batchSize
+        if chunkSz < 1 { chunkSz = 1 }
+
+        # Normalize all rows & compute union column order
+        preparedRows = List<Map<str, SqlValue>>()
+        colSet = Map<str, int>()
+        for i in range(len(rows)) {
+            pr = this.schema.prepareInsertValues(table, rows[i])
+            bCtx = HookContext(HookEvent.BeforeInsert, table, pr)
+            this.hooks.emit(bCtx)
+            if bCtx.cancelled {
+                throw ormErr(OrmErrorKind.Cancelled, "beforeInsert cancelled at row " + str(i) + ": " + bCtx.cancelReason)
+            }
+            ks = bCtx.values.keys()
+            for ki in range(len(ks)) { colSet[ks[ki]] = 1 }
+            preparedRows.push(bCtx.values)
+        }
+        cols = colSet.keys()
+        cols.sort()
+
+        drv = this.router.forWrite()
+        totalInserted = 0
+        idx = 0
+        while idx < len(preparedRows) {
+            end = idx + chunkSz
+            if end > len(preparedRows) { end = len(preparedRows) }
+            batchMatrix = List<List<SqlValue>>()
+            for ri in range(idx, end) {
+                r = preparedRows[ri]
+                vals = List<SqlValue>()
+                for ci in range(len(cols)) {
+                    cn = cols[ci]
+                    if r.has(cn) { vals.push(r[cn]) }
+                    else { vals.push(sqlNull()) }
+                }
+                batchMatrix.push(vals)
+            }
+            compiled = drv.dialect().compileInsertMany(table, cols, batchMatrix)
+            t0 = time.nowNs()
+            try {
+                er = drv.execInsertRows(table, cols, batchMatrix)
+                totalInserted += er.affectedRows
+                this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
+            } catch e {
+                this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+                throw e
+            }
+            idx = end
+        }
+        return totalInserted
+    }
+
+    ## Execute a portable UPSERT (`ON CONFLICT`, `ON DUPLICATE KEY UPDATE`, or `MERGE INTO`).
+    ##
+    ## @param table Target table name.
+    ## @param values Column values.
+    ## @param conflictCols Unique/PK columns identifying conflict.
+    ## @param updateCols Columns updated on conflict (empty for DO NOTHING).
+    ## @param returningCols Optional RETURNING columns.
+    ## @return ExecResult.
+    func upsert(
+        table: str,
+        values: Map<str, SqlValue>,
+        conflictCols: List<str>,
+        updateCols: List<str>,
+        returningCols: List<str> = List<str>()
+    ) -> ExecResult {
+        this.checkCancelled()
+        prepared = this.schema.prepareInsertValues(table, values)
+        cols = prepared.keys()
+        cols.sort()
+        vals = List<SqlValue>()
+        for i in range(len(cols)) { vals.push(prepared[cols[i]]) }
+        drv = this.router.forWrite()
+        compiled = drv.dialect().compileUpsert(table, cols, vals, conflictCols, updateCols, returningCols)
+        t0 = time.nowNs()
+        try {
+            er = drv.execUpsertRow(table, cols, vals, conflictCols, updateCols, returningCols)
+            this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
+            return er
+        } catch e {
+            this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            throw e
+        }
+    }
+
+    ## Update a row by primary key, automatically enforcing `@version` optimistic locking when `expectedVersion >= 0`.
+    ##
+    ## @param table Target table name.
+    ## @param pkVal Primary key SqlValue.
+    ## @param values Partial column update map.
+    ## @param expectedVersion Expected `@version` value for optimistic locking (-1 to skip version check).
+    ## @param returningCols Optional RETURNING columns.
+    ## @return ExecResult (throws OptimisticLockError when expectedVersion mismatches).
+    func update(
+        table: str,
+        pkVal: SqlValue,
+        values: Map<str, SqlValue>,
+        expectedVersion: int = -1,
+        returningCols: List<str> = List<str>()
+    ) -> ExecResult {
+        this.checkCancelled()
+        prepared = this.schema.prepareUpdateValues(table, values)
+        bCtx = HookContext(HookEvent.BeforeUpdate, table, prepared, pkVal)
+        this.hooks.emit(bCtx)
+        if bCtx.cancelled {
+            throw ormErr(OrmErrorKind.Cancelled, "beforeUpdate cancelled: " + bCtx.cancelReason)
+        }
+        pkCol = "id"
+        verCol = ""
+        metaOpt = this.schema.get(table)
+        if metaOpt != nil {
+            meta = metaOpt as TableMeta
+            pkOpt = meta.primaryKeyColumn()
+            if pkOpt != nil { pkCol = (pkOpt as ColumnMeta).columnName }
+            vOpt = meta.versionColumn()
+            if vOpt != nil { verCol = (vOpt as ColumnMeta).columnName }
+        }
+        wheres = [col(pkCol).eqVal(pkVal)]
+        checkOptLock = len(verCol) > 0 && expectedVersion >= 0
+        if checkOptLock {
+            wheres.push(col(verCol).eqInt(expectedVersion))
+            bCtx.values[verCol] = sqlInt(expectedVersion + 1)
+        }
+        cols = bCtx.values.keys()
+        cols.sort()
+        vals = List<SqlValue>()
+        for i in range(len(cols)) { vals.push(bCtx.values[cols[i]]) }
+        drv = this.router.forWrite()
+        compiled = drv.dialect().compileUpdate(table, cols, vals, wheres, returningCols)
+        t0 = time.nowNs()
+        er = ExecResult(0, 0, emptyResultSet())
+        try {
+            er = drv.execUpdateRows(table, cols, vals, wheres, returningCols)
+            this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
+        } catch e {
+            this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            throw e
+        }
+        if checkOptLock && er.affectedRows == 0 {
+            throw ormErr(
+                OrmErrorKind.OptimisticLock,
+                "optimistic lock conflict updating " + table + " (" + pkCol + "=" + pkVal.toDisplay() + ", expected version=" + str(expectedVersion) + ")"
+            )
+        }
+        this.hooks.emit(HookContext(HookEvent.AfterUpdate, table, bCtx.values, pkVal))
+        return er
+    }
+
+    ## Update all rows matching a WHERE predicate expression.
+    ##
+    ## @param table Target table name.
+    ## @param pred WHERE predicate Expr.
+    ## @param values Partial column update map.
+    ## @param returningCols Optional RETURNING columns.
+    ## @return ExecResult.
+    func updateWhere(table: str, pred: Expr, values: Map<str, SqlValue>, returningCols: List<str> = List<str>()) -> ExecResult {
+        this.checkCancelled()
+        prepared = this.schema.prepareUpdateValues(table, values)
+        cols = prepared.keys()
+        cols.sort()
+        vals = List<SqlValue>()
+        for i in range(len(cols)) { vals.push(prepared[cols[i]]) }
+        drv = this.router.forWrite()
+        compiled = drv.dialect().compileUpdate(table, cols, vals, [pred], returningCols)
+        t0 = time.nowNs()
+        try {
+            er = drv.execUpdateRows(table, cols, vals, [pred], returningCols)
+            this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
+            return er
+        } catch e {
+            this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            throw e
+        }
+    }
+
+    ## Delete a row by primary key — automatically performs a soft delete when `@softDelete` is declared on the table.
+    ##
+    ## @param table Target table name.
+    ## @param pkVal Primary key SqlValue.
+    ## @return ExecResult.
+    func delete(table: str, pkVal: SqlValue) -> ExecResult {
+        this.checkCancelled()
+        bCtx = HookContext(HookEvent.BeforeDelete, table, Map<str, SqlValue>(), pkVal)
+        this.hooks.emit(bCtx)
+        if bCtx.cancelled {
+            throw ormErr(OrmErrorKind.Cancelled, "beforeDelete cancelled: " + bCtx.cancelReason)
+        }
+        metaOpt = this.schema.get(table)
+        if metaOpt != nil {
+            meta = metaOpt as TableMeta
+            sdOpt = meta.softDeleteColumn()
+            if sdOpt != nil {
+                sdCol = (sdOpt as ColumnMeta).columnName
+                patch = Map<str, SqlValue>()
+                patch[sdCol] = sqlTimestamp(ormNowTimestamp())
+                er = this.update(table, pkVal, patch)
+                this.hooks.emit(HookContext(HookEvent.AfterDelete, table, patch, pkVal))
+                return er
+            }
+        }
+        er = this.hardDelete(table, pkVal)
+        this.hooks.emit(HookContext(HookEvent.AfterDelete, table, Map<str, SqlValue>(), pkVal))
+        return er
+    }
+
+    ## Permanently delete a row by primary key even on tables with `@softDelete`.
+    ##
+    ## @param table Target table name.
+    ## @param pkVal Primary key SqlValue.
+    ## @return ExecResult.
+    func hardDelete(table: str, pkVal: SqlValue) -> ExecResult {
+        this.checkCancelled()
+        pkCol = "id"
+        metaOpt = this.schema.get(table)
+        if metaOpt != nil {
+            pkOpt = (metaOpt as TableMeta).primaryKeyColumn()
+            if pkOpt != nil { pkCol = (pkOpt as ColumnMeta).columnName }
+        }
+        return this.deleteWhere(table, col(pkCol).eqVal(pkVal))
+    }
+
+    ## Restore a soft-deleted row by setting its `@softDelete` column back to NULL.
+    ##
+    ## @param table Target table name.
+    ## @param pkVal Primary key SqlValue.
+    ## @return ExecResult.
+    func restore(table: str, pkVal: SqlValue) -> ExecResult {
+        metaOpt = this.schema.get(table)
+        if metaOpt == nil {
+            throw ormErr(OrmErrorKind.Query, "restore() requires registered TableMeta for '" + table + "'")
+        }
+        sdOpt = (metaOpt as TableMeta).softDeleteColumn()
+        if sdOpt == nil {
+            throw ormErr(OrmErrorKind.Unsupported, "table '" + table + "' does not declare a @softDelete column")
+        }
+        patch = Map<str, SqlValue>()
+        patch[(sdOpt as ColumnMeta).columnName] = sqlNull()
+        return this.update(table, pkVal, patch)
+    }
+
+    ## Permanently delete all rows matching a WHERE predicate expression.
+    ##
+    ## @param table Target table name.
+    ## @param pred WHERE predicate Expr.
+    ## @param returningCols Optional RETURNING columns.
+    ## @return ExecResult.
+    func deleteWhere(table: str, pred: Expr, returningCols: List<str> = List<str>()) -> ExecResult {
+        this.checkCancelled()
+        drv = this.router.forWrite()
+        compiled = drv.dialect().compileDelete(table, [pred], returningCols)
+        t0 = time.nowNs()
+        try {
+            er = drv.execDeleteRows(table, [pred], returningCols)
+            this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
+            return er
+        } catch e {
+            this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            throw e
+        }
+    }
+
+    ## Execute a parameterized raw SQL SELECT escape hatch (parameter list is mandatory for SQL injection safety).
+    ##
+    ## @param sql Raw SQL query with dialect placeholders.
+    ## @param params Ordered bound SqlValue list.
+    ## @return ResultSet.
+    func rawQuery(sql: str, params: List<SqlValue>) -> ResultSet {
+        this.checkCancelled()
+        drv = this.router.forRead(this.inTx)
+        t0 = time.nowNs()
+        try {
+            rs = drv.query(sql, params)
+            this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, rs.rowCount(), true)
+            return rs
+        } catch e {
+            this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            throw e
+        }
+    }
+
+    ## Execute a parameterized raw SQL DML/DDL escape hatch (parameter list is mandatory).
+    ##
+    ## @param sql Raw SQL statement with dialect placeholders.
+    ## @param params Ordered bound SqlValue list.
+    ## @return ExecResult.
+    func rawExec(sql: str, params: List<SqlValue>) -> ExecResult {
+        this.checkCancelled()
+        drv = this.router.forWrite()
+        t0 = time.nowNs()
+        try {
+            er = drv.execute(sql, params)
+            this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
+            return er
+        } catch e {
+            this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            throw e
+        }
+    }
+}
+
+## RAII Transaction handle compatible with `with db.tx() as tx { ...; tx.commit() }`.
+## Rolls back automatically on early return or thrown exception if `commit()` has not been invoked.
+class Transaction {
+    db: Database
+    isolation: int
+    committed: bool
+    rolledBack: bool
+
+    ## Begin a database transaction on the owning Database's primary connection.
+    ##
+    ## @param db Owning Database.
+    ## @param isolation IsolationLevel variant.
+    func init(db: Database, isolation: int = IsolationLevel.ReadCommitted) {
+        this.db = db
+        this.isolation = isolation
+        this.committed = false
+        this.rolledBack = false
+        this.db.router.primary.begin(isolation)
+        this.db.inTx = true
+    }
+
+    ## Commit this transaction permanently.
+    func commit() {
+        if this.committed || this.rolledBack { return }
+        this.db.router.primary.commit()
+        this.committed = true
+        this.db.inTx = false
+    }
+
+    ## Roll back all changes performed in this transaction.
+    func rollback() {
+        if this.committed || this.rolledBack { return }
+        this.db.router.primary.rollback()
+        this.rolledBack = true
+        this.db.inTx = false
+    }
+
+    ## RAII cleanup invoked automatically at the end of a `with` block: rolls back if uncommitted.
+    func close() {
+        if !this.committed && !this.rolledBack {
+            try {
+                this.db.router.primary.rollback()
+            } catch e {
+                _ = 0
+            }
+            this.rolledBack = true
+            this.db.inTx = false
+        }
+    }
+
+    ## Create a named nested savepoint inside this transaction.
+    ##
+    ## @param name Savepoint identifier.
+    func savepoint(name: str) {
+        this.db.router.primary.savepoint(name)
+    }
+
+    ## Release a named nested savepoint.
+    ##
+    ## @param name Savepoint identifier.
+    func releaseSavepoint(name: str) {
+        this.db.router.primary.releaseSavepoint(name)
+    }
+
+    ## Roll back to a named nested savepoint without aborting the outer transaction.
+    ##
+    ## @param name Savepoint identifier.
+    func rollbackTo(name: str) {
+        this.db.router.primary.rollbackToSavepoint(name)
+    }
+
+    ## Open a RAII savepoint guard compatible with `with tx.savepointScope("sp1") as sp { ...; sp.release() }`.
+    ##
+    ## @param name Savepoint identifier.
+    ## @return SavepointScope RAII guard.
+    func savepointScope(name: str) -> SavepointScope {
+        return SavepointScope(this.db.router.primary, name)
+    }
+
+    ## Start a fluent DbQuery inside this transaction (always routed to primary).
+    ##
+    ## @param table Table name.
+    ## @param alias Optional alias.
+    ## @return DbQuery bound to the active transaction.
+    func query(table: str, alias: str = "") -> DbQuery {
+        return this.db.query(table, alias)
+    }
+
+    ## Insert a row inside this transaction.
+    func insert(table: str, values: Map<str, SqlValue>, returningCols: List<str> = List<str>()) -> ExecResult {
+        return this.db.insert(table, values, returningCols)
+    }
+
+    ## Update a row by primary key inside this transaction.
+    func update(table: str, pkVal: SqlValue, values: Map<str, SqlValue>, expectedVersion: int = -1) -> ExecResult {
+        return this.db.update(table, pkVal, values, expectedVersion)
+    }
+
+    ## Delete a row by primary key inside this transaction.
+    func delete(table: str, pkVal: SqlValue) -> ExecResult {
+        return this.db.delete(table, pkVal)
+    }
+
+    ## Execute parameterized raw SQL query inside this transaction.
+    func rawQuery(sql: str, params: List<SqlValue>) -> ResultSet {
+        return this.db.rawQuery(sql, params)
+    }
+
+    ## Execute parameterized raw SQL DML inside this transaction.
+    func rawExec(sql: str, params: List<SqlValue>) -> ExecResult {
+        return this.db.rawExec(sql, params)
+    }
+}
+
+## Fluent executable query combining QueryBuilder left-to-right chaining with direct Database execution.
+class DbQuery {
+    db: Database
+    qb: QueryBuilder
+
+    ## Create a DbQuery bound to a Database and primary table.
+    ##
+    ## @param db Target Database.
+    ## @param table Table name.
+    ## @param alias Optional table alias.
+    func init(db: Database, table: str, alias: str = "") {
+        this.db = db
+        this.qb = QueryBuilder(table, alias)
+    }
+
+    ## Assign a primary table alias.
+    func alias(a: str) -> DbQuery { _ = this.qb.alias(a); return this }
+    ## Project column names.
+    func select(cols: List<str>) -> DbQuery { _ = this.qb.select(cols); return this }
+    ## Project an expression.
+    func selectExpr(expr: Expr) -> DbQuery { _ = this.qb.selectExpr(expr); return this }
+    ## Project a scalar subquery.
+    func selectSubquery(sub: QueryBuilder, aliasName: str) -> DbQuery { _ = this.qb.selectSubquery(sub, aliasName); return this }
+    ## Apply DISTINCT.
+    func distinct() -> DbQuery { _ = this.qb.distinct(); return this }
+    ## Apply DISTINCT ON.
+    func distinctOn(cols: List<Expr>) -> DbQuery { _ = this.qb.distinctOn(cols); return this }
+    ## Attach a WITH CTE.
+    func withCte(name: str, sub: QueryBuilder, cols: List<str> = List<str>()) -> DbQuery { _ = this.qb.withCte(name, sub, cols); return this }
+    ## Attach a WITH RECURSIVE CTE.
+    func withRecursive(name: str, cols: List<str>, rawBody: str, params: List<SqlValue> = List<SqlValue>()) -> DbQuery { _ = this.qb.withRecursive(name, cols, rawBody, params); return this }
+    ## Append an INNER JOIN.
+    func join(table: str, onExpr: Expr, aliasName: str = "") -> DbQuery { _ = this.qb.join(table, onExpr, aliasName); return this }
+    ## Append a LEFT JOIN.
+    func leftJoin(table: str, onExpr: Expr, aliasName: str = "") -> DbQuery { _ = this.qb.leftJoin(table, onExpr, aliasName); return this }
+    ## Append a RIGHT JOIN.
+    func rightJoin(table: str, onExpr: Expr, aliasName: str = "") -> DbQuery { _ = this.qb.rightJoin(table, onExpr, aliasName); return this }
+    ## Append a FULL OUTER JOIN.
+    func fullJoin(table: str, onExpr: Expr, aliasName: str = "") -> DbQuery { _ = this.qb.fullJoin(table, onExpr, aliasName); return this }
+    ## Append a CROSS JOIN.
+    func crossJoin(table: str, aliasName: str = "") -> DbQuery { _ = this.qb.crossJoin(table, aliasName); return this }
+    ## Append a LATERAL JOIN.
+    func lateralJoin(sub: QueryBuilder, aliasName: str) -> DbQuery { _ = this.qb.lateralJoin(sub, aliasName); return this }
+    ## Append a WHERE predicate.
+    func filter(pred: Expr) -> DbQuery { _ = this.qb.filter(pred); return this }
+    ## Append an AND WHERE predicate.
+    func andWhere(pred: Expr) -> DbQuery { _ = this.qb.andWhere(pred); return this }
+    ## Combine an OR WHERE predicate.
+    func orWhere(pred: Expr) -> DbQuery { _ = this.qb.orWhere(pred); return this }
+    ## Filter by `col IN (subquery)`.
+    func whereInSubquery(colName: str, sub: QueryBuilder) -> DbQuery { _ = this.qb.whereInSubquery(colName, sub); return this }
+    ## Filter by `col NOT IN (subquery)`.
+    func whereNotInSubquery(colName: str, sub: QueryBuilder) -> DbQuery { _ = this.qb.whereNotInSubquery(colName, sub); return this }
+    ## Filter by `EXISTS (subquery)`.
+    func whereExists(sub: QueryBuilder) -> DbQuery { _ = this.qb.whereExists(sub); return this }
+    ## Filter by `NOT EXISTS (subquery)`.
+    func whereNotExists(sub: QueryBuilder) -> DbQuery { _ = this.qb.whereNotExists(sub); return this }
+    ## Add GROUP BY columns.
+    func groupBy(cols: List<str>) -> DbQuery { _ = this.qb.groupBy(cols); return this }
+    ## Add a GROUP BY expression.
+    func groupByExpr(expr: Expr) -> DbQuery { _ = this.qb.groupByExpr(expr); return this }
+    ## Add a HAVING predicate.
+    func having(pred: Expr) -> DbQuery { _ = this.qb.having(pred); return this }
+    ## Add ascending ORDER BY column.
+    func orderBy(colName: str) -> DbQuery { _ = this.qb.orderBy(colName); return this }
+    ## Add descending ORDER BY column.
+    func orderByDesc(colName: str) -> DbQuery { _ = this.qb.orderByDesc(colName); return this }
+    ## Add ORDER BY expression.
+    func orderByExpr(expr: Expr, dir: int = SortDir.Asc) -> DbQuery { _ = this.qb.orderByExpr(expr, dir); return this }
+    ## Set LIMIT.
+    func limit(n: int) -> DbQuery { _ = this.qb.limit(n); return this }
+    ## Set LIMIT (alias).
+    func take(n: int) -> DbQuery { _ = this.qb.take(n); return this }
+    ## Set OFFSET.
+    func offset(n: int) -> DbQuery { _ = this.qb.offset(n); return this }
+    ## Set OFFSET (alias).
+    func skip(n: int) -> DbQuery { _ = this.qb.skip(n); return this }
+    ## Apply offset pagination.
+    func paginate(page: int, pageSize: int) -> DbQuery { _ = this.qb.paginate(page, pageSize); return this }
+    ## Apply keyset (cursor) pagination.
+    func afterCursor(keyCol: str, cursorVal: SqlValue?, pageSize: int, desc: bool = false) -> DbQuery { _ = this.qb.afterCursor(keyCol, cursorVal, pageSize, desc); return this }
+    ## Lock rows FOR UPDATE.
+    func forUpdate() -> DbQuery { _ = this.qb.forUpdate(); return this }
+    ## Lock rows FOR SHARE.
+    func forShare() -> DbQuery { _ = this.qb.forShare(); return this }
+    ## Add SKIP LOCKED.
+    func skipLocked() -> DbQuery { _ = this.qb.skipLocked(); return this }
+    ## Add NOWAIT.
+    func noWait() -> DbQuery { _ = this.qb.noWait(); return this }
+    ## Eagerly include a relation.
+    func include(relName: str, strategy: int = IncludeStrategy.BatchIn) -> DbQuery { _ = this.qb.include(relName, strategy); return this }
+    ## Preload a relation using batched `IN`.
+    func preload(relName: str) -> DbQuery { _ = this.qb.preload(relName); return this }
+    ## Include soft-deleted rows.
+    func withTrashed() -> DbQuery { _ = this.qb.withTrashed(); return this }
+
+    ## Compile this query to SQL + bound parameters without executing.
+    ##
+    ## @return CompiledSql for the active Database dialect.
+    func toSql() -> CompiledSql {
+        eff = this.db.applySoftDeleteFilter(this.qb.spec)
+        return this.db.dialect().compileSelect(eff)
+    }
+
+    ## Execute the query and return the full ResultSet.
+    ##
+    ## @return ResultSet.
+    func all() -> ResultSet {
+        return this.db.executeQuerySpec(this.qb.spec)
+    }
+
+    ## Execute the query and eagerly hydrate all requested `.include()`/`.preload()` relations.
+    ##
+    ## @return List of HydratedRow objects.
+    func allWithRelations() -> List<HydratedRow> {
+        return this.db.executeQueryWithRelations(this.qb.spec)
+    }
+
+    ## Execute the query with `LIMIT 1` and return the first Row or nil.
+    ##
+    ## @return First Row or nil.
+    func first() -> Row? {
+        cp = this.qb.spec.clone()
+        cp.limitVal = 1
+        return this.db.executeQuerySpec(cp).first()
+    }
+
+    ## Execute the query with `LIMIT 1` and return the single Row or throw NotFoundError.
+    ##
+    ## @return First Row.
+    func one() -> Row {
+        cp = this.qb.spec.clone()
+        cp.limitVal = 1
+        return this.db.executeQuerySpec(cp).one()
+    }
+
+    ## Execute a `SELECT COUNT(*)` aggregate using the current filters/joins and return the integer count.
+    ##
+    ## @return Matching row count.
+    func count() -> int {
+        cp = this.qb.spec.clone()
+        cp.selects = [fnCountAll().asAlias("cnt")]
+        cp.orderBy = List<OrderSpec>()
+        cp.limitVal = -1
+        cp.offsetVal = -1
+        rs = this.db.executeQuerySpec(cp)
+        if rs.isEmpty() { return 0 }
+        return rs.rows[0].at(0).asInt()
+    }
+
+    ## Return true when at least one row matches the query.
+    ##
+    ## @return True if matching rows exist.
+    func exists() -> bool {
+        return this.first() != nil
+    }
+}
+
+## Open a pure-`up` zero-dependency In-Memory Database.
+##
+## @param config Optional PoolConfig.
+## @param encryptionKey Optional key for `@encrypted` columns.
+## @return Ready-to-use Database backed by MemoryDriver.
+func dbMemory(config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database {
+    return Database(MemoryDriver(), config, encryptionKey)
+}
+
+## Open a native SQLite 3 Database (`:memory:` or file path).
+##
+## @param path SQLite file path or ":memory:".
+## @param config Optional PoolConfig.
+## @param encryptionKey Optional key for `@encrypted` columns.
+## @return Ready-to-use Database backed by SqliteDriver.
+func dbSqlite(path: str = ":memory:", config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database {
+    return Database(SqliteDriver(path), config, encryptionKey)
+}
+
+## Open a native PostgreSQL Wire Protocol v3 Database.
+##
+## @param dsnUri PostgreSQL URI (`postgres://user:pass@host:5432/db`).
+## @param config Optional PoolConfig.
+## @param encryptionKey Optional key for `@encrypted` columns.
+## @return Connected Database backed by PostgresDriver.
+func dbPostgres(dsnUri: str, config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database {
+    return Database(PostgresDriver(dsnUri), config, encryptionKey)
+}
+
+## Open a native MySQL 8 Wire Protocol Database.
+##
+## @param dsnUri MySQL URI (`mysql://user:pass@host:3306/db`).
+## @param config Optional PoolConfig.
+## @param encryptionKey Optional key for `@encrypted` columns.
+## @return Connected Database backed by MysqlDriver.
+func dbMysql(dsnUri: str, config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database {
+    return Database(MysqlDriver(dsnUri, false), config, encryptionKey)
+}
+
+## Open a native MariaDB Wire Protocol Database.
+##
+## @param dsnUri MariaDB URI (`mysql://user:pass@host:3306/db`).
+## @param config Optional PoolConfig.
+## @param encryptionKey Optional key for `@encrypted` columns.
+## @return Connected Database backed by MysqlDriver in MariaDB mode.
+func dbMariaDb(dsnUri: str, config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database {
+    return Database(MysqlDriver(dsnUri, true), config, encryptionKey)
+}
+
+## Open a Microsoft SQL Server Database via ODBC.
+##
+## @param dsnUri MSSQL URI (`mssql://user:pass@host:1433/db`).
+## @param config Optional PoolConfig.
+## @param encryptionKey Optional key for `@encrypted` columns.
+## @return Connected Database backed by MssqlDriver.
+func dbMssql(dsnUri: str, config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database {
+    return Database(MssqlDriver(dsnUri), config, encryptionKey)
+}
+
+## Open an Oracle Database via ODPI-C / OCI.
+##
+## @param dsnUri Oracle URI (`oracle://user:pass@host:1521/ORCLPDB1`).
+## @param config Optional PoolConfig.
+## @param encryptionKey Optional key for `@encrypted` columns.
+## @return Connected Database backed by OracleDriver.
+func dbOracle(dsnUri: str, config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database {
+    return Database(OracleDriver(dsnUri), config, encryptionKey)
+}
+
+## Open a DuckDB OLAP Database.
+##
+## @param path DuckDB file path or ":memory:".
+## @param config Optional PoolConfig.
+## @param encryptionKey Optional key for `@encrypted` columns.
+## @return Connected Database backed by DuckDbDriver.
+func dbDuckDb(path: str = ":memory:", config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database {
+    return Database(DuckDbDriver(path), config, encryptionKey)
+}
+
+## Open a CockroachDB Database over PostgreSQL wire v3 with automatic serializable retry.
+##
+## @param dsnUri CockroachDB URI (`postgresql://root@host:26257/defaultdb`).
+## @param config Optional PoolConfig.
+## @param encryptionKey Optional key for `@encrypted` columns.
+## @return Connected Database backed by CockroachDriver.
+func dbCockroach(dsnUri: str, config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database {
+    return Database(CockroachDriver(dsnUri), config, encryptionKey)
+}
+
+## Open a LibSQL / Turso Database.
+##
+## @param localPath Local SQLite/LibSQL path or ":memory:".
+## @param remoteUrl Optional Turso sync URL.
+## @param authToken Optional Turso bearer token.
+## @param config Optional PoolConfig.
+## @return Connected Database backed by LibSqlDriver.
+func dbLibSql(localPath: str = ":memory:", remoteUrl: str = "", authToken: str = "", config: PoolConfig = PoolConfig()) -> Database {
+    return Database(LibSqlDriver(localPath, remoteUrl, authToken), config)
+}
+
+## Wrap any custom DbDriver implementation in a Database handle.
+##
+## @param drv Custom DbDriver instance.
+## @param config Optional PoolConfig.
+## @return Database bound to `drv`.
+func dbFromDriver(drv: DbDriver, config: PoolConfig = PoolConfig()) -> Database {
+    return Database(drv, config)
+}

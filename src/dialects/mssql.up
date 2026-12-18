@@ -1,0 +1,125 @@
+# up.orm: Microsoft SQL Server (MSSQL) Dialect ([ident], @p1..@pn, TOP/FETCH NEXT, OUTPUT INSERTED, MERGE INTO)
+
+import { DialectKind, IsolationLevel, LockMode, SqlType, isolationLevelSql } from types
+import { ColumnMeta } from schema
+import { SqlDialect, quoteBracketIdent } from dialect
+
+## Microsoft SQL Server (T-SQL) dialect supporting `[ident]` quoting, `@p1..@pn`, OUTPUT INSERTED, MERGE INTO, and FETCH NEXT.
+class MssqlDialect : SqlDialect {
+    ## Create an MssqlDialect instance.
+    func init() {
+        _ = 0
+    }
+
+    ## Return DialectKind.Mssql.
+    override func kind() -> int { return DialectKind.Mssql }
+
+    ## Quote an identifier with T-SQL square brackets.
+    override func quoteIdent(ident: str) -> str { return quoteBracketIdent(ident) }
+
+    ## Return T-SQL named positional placeholder `@p1`, `@p2`, ...
+    override func placeholder(index: int) -> str { return "@p" + str(index) }
+
+    ## Map SqlType to native SQL Server T-SQL column types.
+    override func columnTypeSql(col: ColumnMeta) -> str {
+        if len(col.rawSqlType) > 0 { return col.rawSqlType }
+        match col.sqlType {
+            SqlType.Bool => return "BIT"
+            SqlType.Int64 => return "BIGINT"
+            SqlType.Float64 => return "FLOAT"
+            SqlType.Decimal => return "DECIMAL(18, 4)"
+            SqlType.Str => return "NVARCHAR(MAX)"
+            SqlType.Bytes => return "VARBINARY(MAX)"
+            SqlType.Date => return "DATE"
+            SqlType.Time => return "TIME"
+            SqlType.TimestampTz => return "DATETIMEOFFSET"
+            SqlType.Uuid => return "UNIQUEIDENTIFIER"
+            SqlType.Json => return "NVARCHAR(MAX)"
+            _ => return "NVARCHAR(MAX)"
+        }
+    }
+
+    ## Emit T-SQL column definition including `IDENTITY(1,1)`.
+    override func columnDefSql(col: ColumnMeta) -> str {
+        sb = StrBuf()
+        sb.append(this.quoteIdent(col.columnName))
+        sb.append(" ")
+        sb.append(this.columnTypeSql(col))
+        if col.isPrimaryKey && col.autoIncrement && col.sqlType == SqlType.Int64 {
+            sb.append(" IDENTITY(1,1)")
+        }
+        if col.isPrimaryKey {
+            sb.append(" PRIMARY KEY")
+        }
+        if !col.nullable && !col.isPrimaryKey {
+            sb.append(" NOT NULL")
+        }
+        if col.isUnique && !col.isPrimaryKey {
+            sb.append(" UNIQUE")
+        }
+        if len(col.defaultExpr) > 0 {
+            sb.append(" DEFAULT ")
+            sb.append(col.defaultExpr)
+        }
+        if len(col.checkExpr) > 0 {
+            sb.append(" CHECK (")
+            sb.append(col.checkExpr)
+            sb.append(")")
+        }
+        return sb.str()
+    }
+
+    ## MSSQL uses OUTPUT INSERTED.* rather than RETURNING.
+    override func supportsReturning() -> bool { return false }
+
+    ## Enable OUTPUT INSERTED.* emission for INSERT/UPDATE.
+    override func supportsOutputInserted() -> bool { return true }
+
+    ## MSSQL uses MERGE INTO rather than ON CONFLICT.
+    override func supportsOnConflict() -> bool { return false }
+
+    ## Enable ANSI/T-SQL MERGE INTO upsert compilation.
+    override func supportsMergeUpsert() -> bool { return true }
+
+    ## Enable TOP (N) and OFFSET ... ROWS FETCH NEXT ... ROWS ONLY pagination.
+    override func usesFetchNextPagination() -> bool { return true }
+
+    ## MSSQL applies row-level locks via table hints rather than trailing FOR UPDATE.
+    override func lockClause(lockMode: int) -> str { return "" }
+
+    ## Emit T-SQL table lock hints (`WITH (UPDLOCK, ROWLOCK, ...)`).
+    override func tableHintClause(lockMode: int) -> str {
+        match lockMode {
+            LockMode.ForUpdate => return " WITH (UPDLOCK, ROWLOCK)"
+            LockMode.ForShare => return " WITH (HOLDLOCK, ROWLOCK)"
+            LockMode.ForUpdateSkipLocked => return " WITH (UPDLOCK, ROWLOCK, READPAST)"
+            LockMode.ForUpdateNoWait => return " WITH (UPDLOCK, ROWLOCK, NOWAIT)"
+            LockMode.ForShareSkipLocked => return " WITH (HOLDLOCK, ROWLOCK, READPAST)"
+            LockMode.ForShareNoWait => return " WITH (HOLDLOCK, ROWLOCK, NOWAIT)"
+            _ => return ""
+        }
+    }
+
+    ## Compile T-SQL isolation level + BEGIN TRANSACTION.
+    override func compileBeginTx(isolation: int) -> List<str> {
+        return [
+            "SET TRANSACTION ISOLATION LEVEL " + isolationLevelSql(isolation),
+            "BEGIN TRANSACTION"
+        ]
+    }
+
+    ## Compile T-SQL `SAVE TRANSACTION name`.
+    override func compileSavepoint(name: str) -> str {
+        return "SAVE TRANSACTION " + this.quoteIdent(name)
+    }
+
+    ## T-SQL does not require explicit RELEASE SAVEPOINT.
+    override func compileReleaseSavepoint(name: str) -> str {
+        return "SELECT 1"
+    }
+
+    ## Compile T-SQL `ROLLBACK TRANSACTION name`.
+    override func compileRollbackToSavepoint(name: str) -> str {
+        return "ROLLBACK TRANSACTION " + this.quoteIdent(name)
+    }
+}

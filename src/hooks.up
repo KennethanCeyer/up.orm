@@ -1,0 +1,310 @@
+# up.orm: Lifecycle hooks (before/after Insert/Update/Delete) and structured query logger / tracer
+
+import json
+import time
+import { SqlValue } from types
+
+## Lifecycle hook event types emitted around ORM write operations.
+enum HookEvent {
+    BeforeInsert,
+    AfterInsert,
+    BeforeUpdate,
+    AfterUpdate,
+    BeforeDelete,
+    AfterDelete
+}
+
+## Return the canonical name of a HookEvent variant.
+##
+## @param ev HookEvent enum value.
+## @return Event name string (for example "beforeInsert").
+func hookEventName(ev: int) -> str {
+    match ev {
+        HookEvent.BeforeInsert => return "beforeInsert"
+        HookEvent.AfterInsert => return "afterInsert"
+        HookEvent.BeforeUpdate => return "beforeUpdate"
+        HookEvent.AfterUpdate => return "afterUpdate"
+        HookEvent.BeforeDelete => return "beforeDelete"
+        HookEvent.AfterDelete => return "afterDelete"
+        _ => return "unknown"
+    }
+}
+
+## Mutable hook invocation context passed to lifecycle callbacks.
+class HookContext {
+    event: int
+    table: str
+    values: Map<str, SqlValue>
+    pkValue: SqlValue?
+    cancelled: bool
+    cancelReason: str
+
+    ## Create a HookContext for a single write operation.
+    ##
+    ## @param event HookEvent variant.
+    ## @param table Target table name.
+    ## @param values Column value map (mutable by beforeInsert/beforeUpdate hooks).
+    ## @param pkValue Optional primary key value (set on update/delete or afterInsert).
+    func init(event: int, table: str, values: Map<str, SqlValue>, pkValue: SqlValue? = nil) {
+        this.event = event
+        this.table = table
+        this.values = values
+        this.pkValue = pkValue
+        this.cancelled = false
+        this.cancelReason = ""
+    }
+
+    ## Abort the pending write operation from a `before*` hook.
+    ##
+    ## @param reason Human-readable cancellation reason.
+    func cancel(reason: str) {
+        this.cancelled = true
+        this.cancelReason = reason
+    }
+}
+
+## Registered lifecycle hook entry binding a table/event filter to a callback closure.
+class HookEntry {
+    table: str
+    event: int
+    callback: (HookContext) -> nil
+
+    ## Create a HookEntry.
+    ##
+    ## @param table Table name or "*" for all tables.
+    ## @param event HookEvent variant.
+    ## @param callback Hook closure receiving HookContext.
+    func init(table: str, event: int, callback: (HookContext) -> nil) {
+        this.table = table
+        this.event = event
+        this.callback = callback
+    }
+}
+
+## Registry managing ordered lifecycle hooks for ORM write operations.
+class HookRegistry {
+    entries: List<HookEntry>
+
+    ## Create an empty HookRegistry.
+    func init() {
+        this.entries = List<HookEntry>()
+    }
+
+    ## Register a callback for a specific table (or "*" for all tables) and HookEvent.
+    ##
+    ## @param table Target table name or "*".
+    ## @param event HookEvent variant.
+    ## @param cb Callback receiving HookContext.
+    func on(table: str, event: int, cb: (HookContext) -> nil) {
+        this.entries.push(HookEntry(table, event, cb))
+    }
+
+    ## Register a `beforeInsert` hook for a table.
+    ##
+    ## @param table Target table name or "*".
+    ## @param cb Hook callback.
+    func beforeInsert(table: str, cb: (HookContext) -> nil) { this.on(table, HookEvent.BeforeInsert, cb) }
+
+    ## Register an `afterInsert` hook for a table.
+    ##
+    ## @param table Target table name or "*".
+    ## @param cb Hook callback.
+    func afterInsert(table: str, cb: (HookContext) -> nil) { this.on(table, HookEvent.AfterInsert, cb) }
+
+    ## Register a `beforeUpdate` hook for a table.
+    ##
+    ## @param table Target table name or "*".
+    ## @param cb Hook callback.
+    func beforeUpdate(table: str, cb: (HookContext) -> nil) { this.on(table, HookEvent.BeforeUpdate, cb) }
+
+    ## Register an `afterUpdate` hook for a table.
+    ##
+    ## @param table Target table name or "*".
+    ## @param cb Hook callback.
+    func afterUpdate(table: str, cb: (HookContext) -> nil) { this.on(table, HookEvent.AfterUpdate, cb) }
+
+    ## Register a `beforeDelete` hook for a table.
+    ##
+    ## @param table Target table name or "*".
+    ## @param cb Hook callback.
+    func beforeDelete(table: str, cb: (HookContext) -> nil) { this.on(table, HookEvent.BeforeDelete, cb) }
+
+    ## Register an `afterDelete` hook for a table.
+    ##
+    ## @param table Target table name or "*".
+    ## @param cb Hook callback.
+    func afterDelete(table: str, cb: (HookContext) -> nil) { this.on(table, HookEvent.AfterDelete, cb) }
+
+    ## Dispatch all matching hooks in registration order, stopping early if cancelled.
+    ##
+    ## @param ctx HookContext for the active operation.
+    func emit(ctx: HookContext) {
+        for i in range(len(this.entries)) {
+            e = this.entries[i]
+            if e.event == ctx.event && (e.table == "*" || e.table == ctx.table) {
+                cb = e.callback
+                cb(ctx)
+                if ctx.cancelled { return }
+            }
+        }
+    }
+
+    ## Remove all registered hooks.
+    func clear() {
+        this.entries = List<HookEntry>()
+    }
+}
+
+## Structured trace entry captured for every executed SQL query.
+class QueryLogEntry {
+    sql: str
+    params: List<str>
+    dialect: str
+    durationUs: int
+    rowCount: int
+    ok: bool
+    errorMsg: str
+    traceId: str
+    timestampMs: int
+
+    ## Create a QueryLogEntry.
+    ##
+    ## @param sql Executed SQL statement.
+    ## @param params Display representations of bound parameters.
+    ## @param dialect Dialect name.
+    ## @param durationUs Execution duration in microseconds.
+    ## @param rowCount Returned or affected row count.
+    ## @param ok True when execution succeeded.
+    ## @param errorMsg Error message when `ok == false`.
+    ## @param traceId Optional distributed trace correlation ID.
+    func init(
+        sql: str,
+        params: List<str>,
+        dialect: str,
+        durationUs: int,
+        rowCount: int,
+        ok: bool,
+        errorMsg: str = "",
+        traceId: str = ""
+    ) {
+        this.sql = sql
+        this.params = params
+        this.dialect = dialect
+        this.durationUs = durationUs
+        this.rowCount = rowCount
+        this.ok = ok
+        this.errorMsg = errorMsg
+        this.traceId = traceId
+        this.timestampMs = time.nowMs()
+    }
+
+    ## Serialize this QueryLogEntry as a structured JSON log line.
+    ##
+    ## @return Compact JSON string.
+    func toJson() -> str {
+        obj = json.object()
+        _ = obj.setStr("sql", this.sql)
+        _ = obj.setStr("dialect", this.dialect)
+        _ = obj.setInt("durationUs", this.durationUs)
+        _ = obj.setInt("rowCount", this.rowCount)
+        _ = obj.setBool("ok", this.ok)
+        if len(this.errorMsg) > 0 { _ = obj.setStr("error", this.errorMsg) }
+        if len(this.traceId) > 0 { _ = obj.setStr("traceId", this.traceId) }
+        _ = obj.setInt("timestampMs", this.timestampMs)
+        arr = json.array()
+        for i in range(len(this.params)) {
+            _ = arr.pushStr(this.params[i])
+        }
+        _ = obj.set("params", arr)
+        return obj.stringify()
+    }
+}
+
+## Structured query logger and latency tracer with bounded history and slow-query detection.
+class QueryLogger {
+    enabled: bool
+    echoStdout: bool
+    slowThresholdUs: int
+    maxEntries: int
+    entries: List<QueryLogEntry>
+    totalQueries: int
+    slowQueries: int
+    failedQueries: int
+    currentTraceId: str
+
+    ## Create a QueryLogger.
+    ##
+    ## @param enabled Record queries when true.
+    ## @param maxEntries Maximum retained entries in ring buffer (default 512).
+    ## @param slowThresholdUs Slow-query alert threshold in microseconds (default 100000 = 100ms).
+    ## @param echoStdout Print JSON log lines to stdout when true.
+    func init(enabled: bool = true, maxEntries: int = 512, slowThresholdUs: int = 100000, echoStdout: bool = false) {
+        this.enabled = enabled
+        this.echoStdout = echoStdout
+        this.slowThresholdUs = slowThresholdUs
+        this.maxEntries = maxEntries
+        this.entries = List<QueryLogEntry>()
+        this.totalQueries = 0
+        this.slowQueries = 0
+        this.failedQueries = 0
+        this.currentTraceId = ""
+    }
+
+    ## Record a completed query execution.
+    ##
+    ## @param sql SQL statement.
+    ## @param params Bound SqlValue list.
+    ## @param dialect Dialect name.
+    ## @param durationUs Execution latency in microseconds.
+    ## @param rowCount Row count returned or affected.
+    ## @param ok Execution success flag.
+    ## @param errorMsg Error message if failed.
+    func record(
+        sql: str,
+        params: List<SqlValue>,
+        dialect: str,
+        durationUs: int,
+        rowCount: int,
+        ok: bool,
+        errorMsg: str = ""
+    ) {
+        if !this.enabled { return }
+        this.totalQueries += 1
+        if !ok { this.failedQueries += 1 }
+        if durationUs >= this.slowThresholdUs { this.slowQueries += 1 }
+        pStrs = List<str>()
+        for i in range(len(params)) {
+            pStrs.push(params[i].toDisplay())
+        }
+        entry = QueryLogEntry(sql, pStrs, dialect, durationUs, rowCount, ok, errorMsg, this.currentTraceId)
+        if this.maxEntries > 0 {
+            if len(this.entries) >= this.maxEntries {
+                trimmed = List<QueryLogEntry>()
+                for i in range(1, len(this.entries)) {
+                    trimmed.push(this.entries[i])
+                }
+                this.entries = trimmed
+            }
+            this.entries.push(entry)
+        }
+        if this.echoStdout {
+            print(entry.toJson())
+        }
+    }
+
+    ## Return the most recently recorded QueryLogEntry, or nil if none.
+    ##
+    ## @return Latest QueryLogEntry or nil.
+    func last() -> QueryLogEntry? {
+        if len(this.entries) == 0 { return nil }
+        return this.entries[len(this.entries) - 1]
+    }
+
+    ## Clear all recorded log entries and reset counters.
+    func clear() {
+        this.entries = List<QueryLogEntry>()
+        this.totalQueries = 0
+        this.slowQueries = 0
+        this.failedQueries = 0
+    }
+}

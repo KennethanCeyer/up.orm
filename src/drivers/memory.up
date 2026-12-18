@@ -1,0 +1,1034 @@
+# up.orm: Pure-up zero-dependency In-Memory relational database driver with full JOIN, GROUP BY, HAVING, Window, CTE, Subquery, and Transaction/Savepoint support
+
+import {
+    DialectKind,
+    ExecResult,
+    IsolationLevel,
+    OrmErrorKind,
+    ResultSet,
+    Row,
+    SqlType,
+    SqlValue,
+    emptyResultSet,
+    ormErr,
+    sqlBool,
+    sqlFloat,
+    sqlInt,
+    sqlNull,
+    sqlStr
+} from types
+import { ColumnMeta, TableMeta } from schema
+import {
+    Expr,
+    ExprKind,
+    JoinKind,
+    OrderSpec,
+    QuerySpec,
+    SortDir,
+    evalAggOnGroup,
+    evalExprOnRow
+} from query
+import { DbDriver } from driver
+
+## Internal in-memory table storage with schema metadata, auto-increment sequence, and row maps.
+class MemTable {
+    name: str
+    meta: TableMeta?
+    columns: List<str>
+    nextAutoId: int
+    rows: List<Map<str, SqlValue>>
+
+    ## Create an empty in-memory table.
+    ##
+    ## @param name Table name.
+    ## @param meta Optional TableMeta schema.
+    func init(name: str, meta: TableMeta?) {
+        this.name = name
+        this.meta = meta
+        this.columns = List<str>()
+        if meta != nil {
+            this.columns = (meta as TableMeta).columnNames()
+        }
+        this.nextAutoId = 1
+        this.rows = List<Map<str, SqlValue>>()
+    }
+
+    ## Deep-clone this MemTable for transactional snapshot rollback and savepoints.
+    ##
+    ## @return Independent MemTable snapshot.
+    func clone() -> MemTable {
+        cp = MemTable(this.name, this.meta)
+        cp.nextAutoId = this.nextAutoId
+        cp.columns = List<str>()
+        for i in range(len(this.columns)) {
+            cp.columns.push(this.columns[i])
+        }
+        for i in range(len(this.rows)) {
+            r = this.rows[i]
+            nr = Map<str, SqlValue>()
+            ks = r.keys()
+            for ki in range(len(ks)) {
+                nr[ks[ki]] = r[ks[ki]]
+            }
+            cp.rows.push(nr)
+        }
+        return cp
+    }
+}
+
+## Snapshot of all tables inside MemoryDriver used for transaction rollback and savepoints.
+class MemSnapshot {
+    name: str
+    tables: Map<str, MemTable>
+
+    ## Capture a deep copy of all tables under a snapshot label.
+    ##
+    ## @param name Snapshot label (for example "__tx__" or savepoint name).
+    ## @param source Current table map.
+    func init(name: str, source: Map<str, MemTable>) {
+        this.name = name
+        this.tables = Map<str, MemTable>()
+        ks = source.keys()
+        for i in range(len(ks)) {
+            this.tables[ks[i]] = source[ks[i]].clone()
+        }
+    }
+}
+
+## Copy a row map into a fresh Map<str, SqlValue>.
+func memCloneRowMap(src: Map<str, SqlValue>) -> Map<str, SqlValue> {
+    out = Map<str, SqlValue>()
+    ks = src.keys()
+    for i in range(len(ks)) {
+        out[ks[i]] = src[ks[i]]
+    }
+    return out
+}
+
+## Merge two row maps with optional table/alias qualification for JOIN execution.
+func memMergeRow(left: Map<str, SqlValue>, right: Map<str, SqlValue>, rightPrefix: str) -> Map<str, SqlValue> {
+    out = memCloneRowMap(left)
+    ks = right.keys()
+    for i in range(len(ks)) {
+        k = ks[i]
+        v = right[k]
+        if len(rightPrefix) > 0 {
+            out[rightPrefix + "." + k] = v
+        }
+        if !out.has(k) {
+            out[k] = v
+        }
+    }
+    return out
+}
+
+## Prefix all columns of a row map with its table name or alias while keeping bare names.
+func memQualifyRow(row: Map<str, SqlValue>, tableName: str, alias: str) -> Map<str, SqlValue> {
+    out = memCloneRowMap(row)
+    ks = row.keys()
+    for i in range(len(ks)) {
+        k = ks[i]
+        v = row[k]
+        out[tableName + "." + k] = v
+        if len(alias) > 0 {
+            out[alias + "." + k] = v
+        }
+    }
+    return out
+}
+
+## Determine whether an Expr contains an aggregate function call.
+func memExprHasAgg(expr: Expr) -> bool {
+    if expr.kind == ExprKind.Func || expr.kind == ExprKind.FuncDistinct {
+        u = expr.op.toUpper()
+        if u == "COUNT" || u == "SUM" || u == "AVG" || u == "MIN" || u == "MAX" || u == "STRING_AGG" {
+            return true
+        }
+    }
+    if expr.left != nil && memExprHasAgg(expr.left as Expr) { return true }
+    if expr.right != nil && memExprHasAgg(expr.right as Expr) { return true }
+    if expr.extra != nil && memExprHasAgg(expr.extra as Expr) { return true }
+    return false
+}
+
+## Compute the output column label for a projected Expr.
+func memOutputColName(expr: Expr, idx: int) -> str {
+    if len(expr.alias) > 0 { return expr.alias }
+    if expr.kind == ExprKind.Column { return expr.colName }
+    if expr.kind == ExprKind.Func || expr.kind == ExprKind.FuncDistinct || expr.kind == ExprKind.Window {
+        return expr.op.toLower() + "_" + str(idx)
+    }
+    return "col_" + str(idx)
+}
+
+## Stable insertion sort over row maps using an OrderSpec list (composite multi-key sort).
+func memSortRows(rows: List<Map<str, SqlValue>>, orderBy: List<OrderSpec>, evalFn: (Expr, Map<str, SqlValue>) -> SqlValue) {
+    n = len(rows)
+    if n <= 1 || len(orderBy) == 0 { return }
+    for i in range(1, n) {
+        cur = rows[i]
+        j = i - 1
+        while j >= 0 {
+            cmp = 0
+            for oi in range(len(orderBy)) {
+                ord = orderBy[oi]
+                a = evalFn(ord.expr, rows[j])
+                b = evalFn(ord.expr, cur)
+                c = a.compare(b)
+                if ord.dir == SortDir.Desc { c = -c }
+                if c != 0 {
+                    cmp = c
+                    break
+                }
+            }
+            if cmp > 0 {
+                rows[j + 1] = rows[j]
+                j -= 1
+            } else {
+                break
+            }
+        }
+        rows[j + 1] = cur
+    }
+}
+
+## Pure-`up` zero-dependency In-Memory relational driver supporting full QuerySpec IR and transactional savepoints.
+class MemoryDriver : DbDriver {
+    tables: Map<str, MemTable>
+    opened: bool
+    inTx: bool
+    snapshots: List<MemSnapshot>
+
+    ## Create a fresh empty MemoryDriver instance.
+    func init() {
+        this.tables = Map<str, MemTable>()
+        this.opened = true
+        this.inTx = false
+        this.snapshots = List<MemSnapshot>()
+    }
+
+    ## Return DialectKind.Memory.
+    override func dialectKind() -> int { return DialectKind.Memory }
+
+    ## Return "memory".
+    override func driverName() -> str { return "memory" }
+
+    ## Return true while open.
+    override func isOpen() -> bool { return this.opened }
+
+    ## Return true when open.
+    override func ping() -> bool { return this.opened }
+
+    ## Close the in-memory driver and release all table storage.
+    override func close() {
+        this.opened = false
+        this.tables = Map<str, MemTable>()
+        this.snapshots = List<MemSnapshot>()
+        this.inTx = false
+    }
+
+    ## MemoryDriver natively evaluates structured QuerySpec IR.
+    override func supportsStructuredExec() -> bool { return true }
+
+    ## Begin a snapshot-backed transaction.
+    override func begin(isolation: int = IsolationLevel.ReadCommitted) {
+        this.ensureOpen()
+        if this.inTx {
+            throw ormErr(OrmErrorKind.Transaction, "transaction already active; use savepoint() for nesting")
+        }
+        this.inTx = true
+        this.snapshots = [MemSnapshot("__tx__", this.tables)]
+    }
+
+    ## Commit the active transaction and discard snapshots.
+    override func commit() {
+        this.ensureOpen()
+        if !this.inTx {
+            throw ormErr(OrmErrorKind.Transaction, "no active transaction to commit")
+        }
+        this.inTx = false
+        this.snapshots = List<MemSnapshot>()
+    }
+
+    ## Roll back all mutations performed since begin().
+    override func rollback() {
+        this.ensureOpen()
+        if !this.inTx { return }
+        if len(this.snapshots) > 0 {
+            this.tables = this.snapshots[0].tables
+        }
+        this.inTx = false
+        this.snapshots = List<MemSnapshot>()
+    }
+
+    ## Push a named savepoint snapshot inside the current transaction.
+    override func savepoint(name: str) {
+        this.ensureOpen()
+        if !this.inTx {
+            throw ormErr(OrmErrorKind.Transaction, "savepoint requires an active transaction")
+        }
+        this.snapshots.push(MemSnapshot(name, this.tables))
+    }
+
+    ## Release a named savepoint snapshot.
+    override func releaseSavepoint(name: str) {
+        this.ensureOpen()
+        idx = -1
+        for i in range(len(this.snapshots)) {
+            if this.snapshots[i].name == name { idx = i }
+        }
+        if idx < 1 {
+            throw ormErr(OrmErrorKind.Transaction, "savepoint '" + name + "' not found")
+        }
+        kept = List<MemSnapshot>()
+        for i in range(idx) { kept.push(this.snapshots[i]) }
+        this.snapshots = kept
+    }
+
+    ## Restore table state back to the named savepoint without closing the outer transaction.
+    override func rollbackToSavepoint(name: str) {
+        this.ensureOpen()
+        idx = -1
+        for i in range(len(this.snapshots)) {
+            if this.snapshots[i].name == name { idx = i }
+        }
+        if idx < 1 {
+            throw ormErr(OrmErrorKind.Transaction, "savepoint '" + name + "' not found")
+        }
+        this.tables = MemSnapshot(name, this.snapshots[idx].tables).tables
+        kept = List<MemSnapshot>()
+        for i in range(idx + 1) { kept.push(this.snapshots[i]) }
+        this.snapshots = kept
+    }
+
+    ## Ensure the driver handle has not been closed.
+    func ensureOpen() {
+        if !this.opened {
+            throw ormErr(OrmErrorKind.Connection, "memory database connection is closed")
+        }
+    }
+
+    ## Create an in-memory table from TableMeta.
+    override func execCreateTable(meta: TableMeta, ifNotExists: bool = true) {
+        this.ensureOpen()
+        if this.tables.has(meta.tableName) {
+            if ifNotExists { return }
+            throw ormErr(OrmErrorKind.Constraint, "table '" + meta.tableName + "' already exists")
+        }
+        this.tables[meta.tableName] = MemTable(meta.tableName, meta)
+    }
+
+    ## Drop an in-memory table.
+    override func execDropTable(table: str, ifExists: bool = true) {
+        this.ensureOpen()
+        if !this.tables.has(table) {
+            if ifExists { return }
+            throw ormErr(OrmErrorKind.Query, "table '" + table + "' does not exist")
+        }
+        this.tables.delete(table)
+    }
+
+    ## Retrieve an existing MemTable or throw QueryError.
+    func getTable(name: str) -> MemTable {
+        if !this.tables.has(name) {
+            throw ormErr(OrmErrorKind.Query, "table '" + name + "' does not exist")
+        }
+        return this.tables[name]
+    }
+
+    ## Enforce NOT NULL, PRIMARY KEY, UNIQUE, and FOREIGN KEY constraints on a row before storing.
+    func checkConstraints(tbl: MemTable, row: Map<str, SqlValue>, ignoreRowIdx: int = -1) {
+        if tbl.meta == nil { return }
+        meta = tbl.meta as TableMeta
+        for ci in range(len(meta.columns)) {
+            c = meta.columns[ci]
+            v = sqlNull()
+            if row.has(c.columnName) { v = row[c.columnName] }
+            if !c.nullable && v.isNull() {
+                throw ormErr(OrmErrorKind.Constraint, "NOT NULL constraint failed: " + tbl.name + "." + c.columnName, "23502")
+            }
+            if (c.isPrimaryKey || c.isUnique) && !v.isNull() {
+                for ri in range(len(tbl.rows)) {
+                    if ri == ignoreRowIdx { continue }
+                    er = tbl.rows[ri]
+                    if er.has(c.columnName) && er[c.columnName].equals(v) {
+                        throw ormErr(OrmErrorKind.Constraint, "UNIQUE constraint failed: " + tbl.name + "." + c.columnName, "23505")
+                    }
+                }
+            }
+        }
+        for fi in range(len(meta.foreignKeys)) {
+            fk = meta.foreignKeys[fi]
+            if !row.has(fk.column) || row[fk.column].isNull() { continue }
+            fv = row[fk.column]
+            if this.tables.has(fk.refTable) {
+                refTbl = this.tables[fk.refTable]
+                matched = false
+                for ri in range(len(refTbl.rows)) {
+                    rr = refTbl.rows[ri]
+                    if rr.has(fk.refColumn) && rr[fk.refColumn].equals(fv) {
+                        matched = true
+                        break
+                    }
+                }
+                if !matched {
+                    throw ormErr(OrmErrorKind.Constraint, "FOREIGN KEY constraint failed: " + tbl.name + "." + fk.column + " -> " + fk.refTable + "." + fk.refColumn, "23503")
+                }
+            }
+        }
+    }
+
+    ## Build a ResultSet from row maps for RETURNING clauses.
+    func buildReturning(tbl: MemTable, rows: List<Map<str, SqlValue>>, returningCols: List<str>) -> ResultSet {
+        if len(returningCols) == 0 || len(rows) == 0 {
+            return emptyResultSet()
+        }
+        cols = List<str>()
+        if len(returningCols) == 1 && returningCols[0] == "*" {
+            if len(tbl.columns) > 0 {
+                cols = tbl.columns
+            } else {
+                cols = rows[0].keys()
+                cols.sort()
+            }
+        } else {
+            cols = returningCols
+        }
+        rawRows = List<List<SqlValue>>()
+        for ri in range(len(rows)) {
+            vals = List<SqlValue>()
+            for ci in range(len(cols)) {
+                cn = cols[ci]
+                if rows[ri].has(cn) { vals.push(rows[ri][cn]) }
+                else { vals.push(sqlNull()) }
+            }
+            rawRows.push(vals)
+        }
+        return ResultSet(cols, rawRows, len(rows), 0)
+    }
+
+    ## Insert one or more rows into an in-memory table with auto-increment and constraint checks.
+    override func execInsertRows(table: str, cols: List<str>, rows: List<List<SqlValue>>, returningCols: List<str> = List<str>()) -> ExecResult {
+        this.ensureOpen()
+        tbl = this.getTable(table)
+        inserted = List<Map<str, SqlValue>>()
+        lastId = 0
+        for ri in range(len(rows)) {
+            rowMap = Map<str, SqlValue>()
+            # Fill defaults for all known columns
+            for ci in range(len(tbl.columns)) {
+                rowMap[tbl.columns[ci]] = sqlNull()
+            }
+            for ci in range(len(cols)) {
+                rowMap[cols[ci]] = rows[ri][ci]
+            }
+            # Auto-increment PK assignment
+            if tbl.meta != nil {
+                pkOpt = (tbl.meta as TableMeta).primaryKeyColumn()
+                if pkOpt != nil {
+                    pk = pkOpt as ColumnMeta
+                    if pk.autoIncrement && pk.sqlType == SqlType.Int64 {
+                        if !rowMap.has(pk.columnName) || rowMap[pk.columnName].isNull() || rowMap[pk.columnName].asInt() == 0 {
+                            rowMap[pk.columnName] = sqlInt(tbl.nextAutoId)
+                            lastId = tbl.nextAutoId
+                            tbl.nextAutoId += 1
+                        } else {
+                            given = rowMap[pk.columnName].asInt()
+                            lastId = given
+                            if given >= tbl.nextAutoId { tbl.nextAutoId = given + 1 }
+                        }
+                    }
+                }
+            }
+            this.checkConstraints(tbl, rowMap, -1)
+            tbl.rows.push(rowMap)
+            inserted.push(rowMap)
+        }
+        ret = this.buildReturning(tbl, inserted, returningCols)
+        return ExecResult(len(inserted), lastId, ret)
+    }
+
+    ## Execute an UPSERT (insert or update on conflict columns) against an in-memory table.
+    override func execUpsertRow(
+        table: str,
+        cols: List<str>,
+        values: List<SqlValue>,
+        conflictCols: List<str>,
+        updateCols: List<str>,
+        returningCols: List<str> = List<str>()
+    ) -> ExecResult {
+        this.ensureOpen()
+        tbl = this.getTable(table)
+        incoming = Map<str, SqlValue>()
+        for i in range(len(cols)) {
+            incoming[cols[i]] = values[i]
+        }
+        matchIdx = -1
+        for ri in range(len(tbl.rows)) {
+            r = tbl.rows[ri]
+            same = len(conflictCols) > 0
+            for ci in range(len(conflictCols)) {
+                cc = conflictCols[ci]
+                if !r.has(cc) || !incoming.has(cc) || !r[cc].equals(incoming[cc]) {
+                    same = false
+                    break
+                }
+            }
+            if same {
+                matchIdx = ri
+                break
+            }
+        }
+        if matchIdx < 0 {
+            return this.execInsertRows(table, cols, [values], returningCols)
+        }
+        if len(updateCols) == 0 {
+            return ExecResult(0, 0, emptyResultSet())
+        }
+        updated = memCloneRowMap(tbl.rows[matchIdx])
+        for i in range(len(updateCols)) {
+            uc = updateCols[i]
+            if incoming.has(uc) {
+                updated[uc] = incoming[uc]
+            }
+        }
+        this.checkConstraints(tbl, updated, matchIdx)
+        tbl.rows[matchIdx] = updated
+        ret = this.buildReturning(tbl, [updated], returningCols)
+        return ExecResult(1, 0, ret)
+    }
+
+    ## Update matching rows in an in-memory table.
+    override func execUpdateRows(
+        table: str,
+        cols: List<str>,
+        values: List<SqlValue>,
+        wheres: List<Expr>,
+        returningCols: List<str> = List<str>()
+    ) -> ExecResult {
+        this.ensureOpen()
+        tbl = this.getTable(table)
+        updatedRows = List<Map<str, SqlValue>>()
+        for ri in range(len(tbl.rows)) {
+            r = tbl.rows[ri]
+            ok = true
+            for wi in range(len(wheres)) {
+                mv = evalExprOnRow(wheres[wi], r)
+                if mv.isNull() || !mv.asBool() {
+                    ok = false
+                    break
+                }
+            }
+            if !ok { continue }
+            nr = memCloneRowMap(r)
+            for ci in range(len(cols)) {
+                nr[cols[ci]] = values[ci]
+            }
+            this.checkConstraints(tbl, nr, ri)
+            tbl.rows[ri] = nr
+            updatedRows.push(nr)
+        }
+        ret = this.buildReturning(tbl, updatedRows, returningCols)
+        return ExecResult(len(updatedRows), 0, ret)
+    }
+
+    ## Delete matching rows from an in-memory table.
+    override func execDeleteRows(table: str, wheres: List<Expr>, returningCols: List<str> = List<str>()) -> ExecResult {
+        this.ensureOpen()
+        tbl = this.getTable(table)
+        kept = List<Map<str, SqlValue>>()
+        deleted = List<Map<str, SqlValue>>()
+        for ri in range(len(tbl.rows)) {
+            r = tbl.rows[ri]
+            ok = true
+            for wi in range(len(wheres)) {
+                mv = evalExprOnRow(wheres[wi], r)
+                if mv.isNull() || !mv.asBool() {
+                    ok = false
+                    break
+                }
+            }
+            if ok { deleted.push(r) }
+            else { kept.push(r) }
+        }
+        tbl.rows = kept
+        ret = this.buildReturning(tbl, deleted, returningCols)
+        return ExecResult(len(deleted), 0, ret)
+    }
+
+    ## Evaluate an Expr with full subquery support (`IN (SELECT)`, `EXISTS (SELECT)`, scalar subquery).
+    func evalWithSubs(expr: Expr, row: Map<str, SqlValue>, subqueries: List<QuerySpec>, cteTables: Map<str, MemTable>) -> SqlValue {
+        if expr.kind == ExprKind.InSubquery || expr.kind == ExprKind.NotInSubquery {
+            lv = this.evalWithSubs(expr.left as Expr, row, subqueries, cteTables)
+            subRs = this.execQueryWithCtes(subqueries[expr.subqueryIdx], cteTables)
+            found = false
+            for i in range(subRs.rowCount()) {
+                if subRs.rows[i].len() > 0 && lv.equals(subRs.rows[i].at(0)) {
+                    found = true
+                    break
+                }
+            }
+            if expr.kind == ExprKind.NotInSubquery { return sqlBool(!found) }
+            return sqlBool(found)
+        }
+        if expr.kind == ExprKind.ExistsSubquery || expr.kind == ExprKind.NotExistsSubquery {
+            subRs = this.execQueryWithCtes(subqueries[expr.subqueryIdx], cteTables)
+            hasAny = subRs.rowCount() > 0
+            if expr.kind == ExprKind.NotExistsSubquery { return sqlBool(!hasAny) }
+            return sqlBool(hasAny)
+        }
+        if expr.kind == ExprKind.ScalarSubquery {
+            subRs = this.execQueryWithCtes(subqueries[expr.subqueryIdx], cteTables)
+            if subRs.rowCount() == 0 || subRs.rows[0].len() == 0 { return sqlNull() }
+            return subRs.rows[0].at(0)
+        }
+        if expr.kind == ExprKind.Binary && (expr.op == "AND" || expr.op == "OR") {
+            lv = this.evalWithSubs(expr.left as Expr, row, subqueries, cteTables)
+            if expr.op == "AND" {
+                if lv.isNull() || !lv.asBool() { return sqlBool(false) }
+                rv = this.evalWithSubs(expr.right as Expr, row, subqueries, cteTables)
+                if rv.isNull() { return sqlBool(false) }
+                return sqlBool(rv.asBool())
+            }
+            if !lv.isNull() && lv.asBool() { return sqlBool(true) }
+            rv = this.evalWithSubs(expr.right as Expr, row, subqueries, cteTables)
+            if rv.isNull() { return sqlBool(false) }
+            return sqlBool(rv.asBool())
+        }
+        return evalExprOnRow(expr, row)
+    }
+
+    ## Execute a QuerySpec IR natively in-memory (supports CTEs, JOINs, WHERE, GROUP BY, HAVING, Window Functions, DISTINCT, ORDER BY, LIMIT/OFFSET).
+    override func execQuerySpec(spec: QuerySpec) -> ResultSet {
+        this.ensureOpen()
+        return this.execQueryWithCtes(spec, Map<str, MemTable>())
+    }
+
+    ## Internal QuerySpec evaluator with CTE scope map.
+    func execQueryWithCtes(spec: QuerySpec, outerCtes: Map<str, MemTable>) -> ResultSet {
+        cteMap = Map<str, MemTable>()
+        okKs = outerCtes.keys()
+        for i in range(len(okKs)) { cteMap[okKs[i]] = outerCtes[okKs[i]] }
+
+        for i in range(len(spec.ctes)) {
+            cte = spec.ctes[i]
+            if cte.subqueryIdx >= 0 {
+                cteRs = this.execQueryWithCtes(spec.subqueries[cte.subqueryIdx], cteMap)
+                mt = MemTable(cte.name, nil)
+                mt.columns = cteRs.columns
+                for ri in range(cteRs.rowCount()) {
+                    mt.rows.push(cteRs.rows[ri].toMap())
+                }
+                cteMap[cte.name] = mt
+            }
+        }
+
+        # 1. Load base table rows
+        baseTbl = MemTable(spec.table, nil)
+        if cteMap.has(spec.table) {
+            baseTbl = cteMap[spec.table]
+        } else {
+            baseTbl = this.getTable(spec.table)
+        }
+        basePrefix = spec.table
+        if len(spec.tableAlias) > 0 { basePrefix = spec.tableAlias }
+
+        working = List<Map<str, SqlValue>>()
+        for ri in range(len(baseTbl.rows)) {
+            working.push(memQualifyRow(baseTbl.rows[ri], spec.table, spec.tableAlias))
+        }
+
+        # 2. Apply JOINs
+        for ji in range(len(spec.joins)) {
+            jn = spec.joins[ji]
+            rTbl = MemTable(jn.table, nil)
+            if jn.kind == JoinKind.Lateral && jn.subqueryIdx >= 0 {
+                latRs = this.execQueryWithCtes(spec.subqueries[jn.subqueryIdx], cteMap)
+                rTbl.columns = latRs.columns
+                for li in range(latRs.rowCount()) { rTbl.rows.push(latRs.rows[li].toMap()) }
+            } else if cteMap.has(jn.table) {
+                rTbl = cteMap[jn.table]
+            } else {
+                rTbl = this.getTable(jn.table)
+            }
+            rPrefix = jn.table
+            if len(jn.alias) > 0 { rPrefix = jn.alias }
+
+            nextRows = List<Map<str, SqlValue>>()
+            rightMatched = Map<int, int>()
+
+            for li in range(len(working)) {
+                lRow = working[li]
+                matchedLeft = false
+                for ri in range(len(rTbl.rows)) {
+                    rRow = rTbl.rows[ri]
+                    cand = memMergeRow(lRow, rRow, rPrefix)
+                    isMatch = true
+                    if jn.kind != JoinKind.Cross && jn.kind != JoinKind.Lateral && jn.onExpr != nil {
+                        ev = this.evalWithSubs(jn.onExpr as Expr, cand, spec.subqueries, cteMap)
+                        isMatch = !ev.isNull() && ev.asBool()
+                    }
+                    if isMatch {
+                        matchedLeft = true
+                        rightMatched[ri] = 1
+                        nextRows.push(cand)
+                    }
+                }
+                if !matchedLeft && (jn.kind == JoinKind.Left || jn.kind == JoinKind.FullOuter) {
+                    nullRight = Map<str, SqlValue>()
+                    for ci in range(len(rTbl.columns)) {
+                        nullRight[rTbl.columns[ci]] = sqlNull()
+                    }
+                    nextRows.push(memMergeRow(lRow, nullRight, rPrefix))
+                }
+            }
+
+            if jn.kind == JoinKind.Right || jn.kind == JoinKind.FullOuter {
+                for ri in range(len(rTbl.rows)) {
+                    if !rightMatched.has(ri) {
+                        nullLeft = Map<str, SqlValue>()
+                        for ci in range(len(baseTbl.columns)) {
+                            nullLeft[basePrefix + "." + baseTbl.columns[ci]] = sqlNull()
+                            nullLeft[baseTbl.columns[ci]] = sqlNull()
+                        }
+                        nextRows.push(memMergeRow(nullLeft, rTbl.rows[ri], rPrefix))
+                    }
+                }
+            }
+            working = nextRows
+        }
+
+        # 3. Apply WHERE filters
+        if len(spec.wheres) > 0 {
+            filtered = List<Map<str, SqlValue>>()
+            for ri in range(len(working)) {
+                r = working[ri]
+                keep = true
+                for wi in range(len(spec.wheres)) {
+                    mv = this.evalWithSubs(spec.wheres[wi], r, spec.subqueries, cteMap)
+                    if mv.isNull() || !mv.asBool() {
+                        keep = false
+                        break
+                    }
+                }
+                if keep { filtered.push(r) }
+            }
+            working = filtered
+        }
+
+        # 4. Determine whether aggregation / GROUP BY applies
+        hasAggSelect = false
+        for si in range(len(spec.selects)) {
+            if memExprHasAgg(spec.selects[si]) { hasAggSelect = true }
+        }
+        isGrouped = len(spec.groupBy) > 0 || len(spec.havings) > 0 || hasAggSelect
+
+        outCols = List<str>()
+        projectedRows = List<Map<str, SqlValue>>()
+
+        if isGrouped {
+            groupOrder = List<str>()
+            groups = Map<str, List<Map<str, SqlValue>>>()
+            if len(spec.groupBy) == 0 {
+                if len(working) > 0 || hasAggSelect {
+                    groupOrder.push("__all__")
+                    groups["__all__"] = working
+                }
+            } else {
+                for ri in range(len(working)) {
+                    r = working[ri]
+                    kb = StrBuf()
+                    for gi in range(len(spec.groupBy)) {
+                        if gi > 0 { kb.append("|") }
+                        kb.append(evalExprOnRow(spec.groupBy[gi], r).keyStr())
+                    }
+                    gk = kb.str()
+                    if !groups.has(gk) {
+                        groupOrder.push(gk)
+                        groups[gk] = List<Map<str, SqlValue>>()
+                    }
+                    groups[gk].push(r)
+                }
+            }
+
+            # Apply HAVING + build grouped projection maps
+            keptGroups = List<List<Map<str, SqlValue>>>()
+            for gi in range(len(groupOrder)) {
+                gRows = groups[groupOrder[gi]]
+                keep = true
+                for hi in range(len(spec.havings)) {
+                    hv = evalAggOnGroup(spec.havings[hi], gRows)
+                    if hv.isNull() || !hv.asBool() {
+                        keep = false
+                        break
+                    }
+                }
+                if keep { keptGroups.push(gRows) }
+            }
+
+            # Sort groups if ORDER BY present
+            if len(spec.orderBy) > 0 && len(keptGroups) > 1 {
+                for i in range(1, len(keptGroups)) {
+                    curG = keptGroups[i]
+                    j = i - 1
+                    while j >= 0 {
+                        cmp = 0
+                        for oi in range(len(spec.orderBy)) {
+                            ord = spec.orderBy[oi]
+                            a = evalAggOnGroup(ord.expr, keptGroups[j])
+                            b = evalAggOnGroup(ord.expr, curG)
+                            c = a.compare(b)
+                            if ord.dir == SortDir.Desc { c = -c }
+                            if c != 0 {
+                                cmp = c
+                                break
+                            }
+                        }
+                        if cmp > 0 {
+                            keptGroups[j + 1] = keptGroups[j]
+                            j -= 1
+                        } else {
+                            break
+                        }
+                    }
+                    keptGroups[j + 1] = curG
+                }
+            }
+
+            for si in range(len(spec.selects)) {
+                outCols.push(memOutputColName(spec.selects[si], si))
+            }
+            for gi in range(len(keptGroups)) {
+                gRows = keptGroups[gi]
+                pm = Map<str, SqlValue>()
+                for si in range(len(spec.selects)) {
+                    pm[outCols[si]] = evalAggOnGroup(spec.selects[si], gRows)
+                }
+                projectedRows.push(pm)
+            }
+        } else {
+            # Non-grouped query: evaluate window functions first if present, then ORDER BY and projection
+            for si in range(len(spec.selects)) {
+                se = spec.selects[si]
+                if se.kind == ExprKind.Window {
+                    this.evalWindowIntoRows(se, memOutputColName(se, si), working)
+                }
+            }
+
+            if len(spec.orderBy) > 0 {
+                memSortRows(working, spec.orderBy, (e: Expr, r: Map<str, SqlValue>) -> SqlValue => evalExprOnRow(e, r))
+            }
+
+            if len(spec.selects) == 0 {
+                outCols = baseTbl.columns
+                if len(outCols) == 0 && len(working) > 0 {
+                    outCols = working[0].keys()
+                    outCols.sort()
+                }
+                for ri in range(len(working)) {
+                    pm = Map<str, SqlValue>()
+                    for ci in range(len(outCols)) {
+                        cn = outCols[ci]
+                        if working[ri].has(cn) { pm[cn] = working[ri][cn] }
+                        else { pm[cn] = sqlNull() }
+                    }
+                    projectedRows.push(pm)
+                }
+            } else {
+                for si in range(len(spec.selects)) {
+                    outCols.push(memOutputColName(spec.selects[si], si))
+                }
+                for ri in range(len(working)) {
+                    r = working[ri]
+                    pm = Map<str, SqlValue>()
+                    for si in range(len(spec.selects)) {
+                        se = spec.selects[si]
+                        cn = outCols[si]
+                        if se.kind == ExprKind.Window && r.has(cn) {
+                            pm[cn] = r[cn]
+                        } else {
+                            pm[cn] = this.evalWithSubs(se, r, spec.subqueries, cteMap)
+                        }
+                    }
+                    projectedRows.push(pm)
+                }
+            }
+        }
+
+        # 5. Apply DISTINCT / DISTINCT ON
+        if spec.distinct {
+            seenD = Map<str, int>()
+            dedup = List<Map<str, SqlValue>>()
+            for ri in range(len(projectedRows)) {
+                r = projectedRows[ri]
+                kb = StrBuf()
+                if len(spec.distinctOn) > 0 {
+                    for di in range(len(spec.distinctOn)) {
+                        if di > 0 { kb.append("|") }
+                        kb.append(evalExprOnRow(spec.distinctOn[di], r).keyStr())
+                    }
+                } else {
+                    for ci in range(len(outCols)) {
+                        if ci > 0 { kb.append("|") }
+                        kb.append(r[outCols[ci]].keyStr())
+                    }
+                }
+                dk = kb.str()
+                if !seenD.has(dk) {
+                    seenD[dk] = 1
+                    dedup.push(r)
+                }
+            }
+            projectedRows = dedup
+        }
+
+        # 6. Apply OFFSET / LIMIT
+        startIdx = 0
+        if spec.offsetVal > 0 { startIdx = spec.offsetVal }
+        endIdx = len(projectedRows)
+        if spec.limitVal >= 0 && startIdx + spec.limitVal < endIdx {
+            endIdx = startIdx + spec.limitVal
+        }
+        rawRows = List<List<SqlValue>>()
+        for ri in range(startIdx, endIdx) {
+            r = projectedRows[ri]
+            vals = List<SqlValue>()
+            for ci in range(len(outCols)) {
+                vals.push(r[outCols[ci]])
+            }
+            rawRows.push(vals)
+        }
+        return ResultSet(outCols, rawRows, 0, 0)
+    }
+
+    ## Evaluate a Window function expression across rows and attach its result under `outCol`.
+    func evalWindowIntoRows(win: Expr, outCol: str, rows: List<Map<str, SqlValue>>) {
+        partOrder = List<str>()
+        parts = Map<str, List<int>>()
+        for ri in range(len(rows)) {
+            kb = StrBuf()
+            for pi in range(len(win.partBy)) {
+                if pi > 0 { kb.append("|") }
+                kb.append(evalExprOnRow(win.partBy[pi], rows[ri]).keyStr())
+            }
+            pk = kb.str()
+            if !parts.has(pk) {
+                partOrder.push(pk)
+                parts[pk] = List<int>()
+            }
+            parts[pk].push(ri)
+        }
+        fnName = win.op.toUpper()
+        for pi in range(len(partOrder)) {
+            idxs = parts[partOrder[pi]]
+            # Sort indices within partition by winOrderCols
+            if len(win.winOrderCols) > 0 && len(idxs) > 1 {
+                for i in range(1, len(idxs)) {
+                    curIdx = idxs[i]
+                    j = i - 1
+                    while j >= 0 {
+                        cmp = 0
+                        for oi in range(len(win.winOrderCols)) {
+                            a = evalExprOnRow(win.winOrderCols[oi], rows[idxs[j]])
+                            b = evalExprOnRow(win.winOrderCols[oi], rows[curIdx])
+                            c = a.compare(b)
+                            if oi < len(win.winOrderDirs) && win.winOrderDirs[oi] == SortDir.Desc { c = -c }
+                            if c != 0 {
+                                cmp = c
+                                break
+                            }
+                        }
+                        if cmp > 0 {
+                            idxs[j + 1] = idxs[j]
+                            j -= 1
+                        } else {
+                            break
+                        }
+                    }
+                    idxs[j + 1] = curIdx
+                }
+            }
+            # Compute window values
+            runSum = 0.0
+            rankVal = 1
+            denseVal = 1
+            for k in range(len(idxs)) {
+                rowIdx = idxs[k]
+                if fnName == "ROW_NUMBER" {
+                    rows[rowIdx][outCol] = sqlInt(k + 1)
+                } else if fnName == "RANK" || fnName == "DENSE_RANK" {
+                    if k > 0 && len(win.winOrderCols) > 0 {
+                        prevIdx = idxs[k - 1]
+                        samePeer = true
+                        for oi in range(len(win.winOrderCols)) {
+                            a = evalExprOnRow(win.winOrderCols[oi], rows[prevIdx])
+                            b = evalExprOnRow(win.winOrderCols[oi], rows[rowIdx])
+                            if !a.equals(b) { samePeer = false }
+                        }
+                        if !samePeer {
+                            rankVal = k + 1
+                            denseVal += 1
+                        }
+                    }
+                    if fnName == "RANK" { rows[rowIdx][outCol] = sqlInt(rankVal) }
+                    else { rows[rowIdx][outCol] = sqlInt(denseVal) }
+                } else if fnName == "LAG" && len(win.args) >= 1 {
+                    off = 1
+                    if len(win.args) >= 2 { off = evalExprOnRow(win.args[1], rows[rowIdx]).asInt() }
+                    if k - off >= 0 {
+                        rows[rowIdx][outCol] = evalExprOnRow(win.args[0], rows[idxs[k - off]])
+                    } else {
+                        rows[rowIdx][outCol] = sqlNull()
+                    }
+                } else if fnName == "LEAD" && len(win.args) >= 1 {
+                    off = 1
+                    if len(win.args) >= 2 { off = evalExprOnRow(win.args[1], rows[rowIdx]).asInt() }
+                    if k + off < len(idxs) {
+                        rows[rowIdx][outCol] = evalExprOnRow(win.args[0], rows[idxs[k + off]])
+                    } else {
+                        rows[rowIdx][outCol] = sqlNull()
+                    }
+                } else if fnName == "SUM" && len(win.args) >= 1 {
+                    v = evalExprOnRow(win.args[0], rows[rowIdx])
+                    if !v.isNull() { runSum += v.asFloat() }
+                    rows[rowIdx][outCol] = sqlFloat(runSum)
+                } else if fnName == "AVG" && len(win.args) >= 1 {
+                    v = evalExprOnRow(win.args[0], rows[rowIdx])
+                    if !v.isNull() { runSum += v.asFloat() }
+                    rows[rowIdx][outCol] = sqlFloat(runSum / float(k + 1))
+                } else {
+                    rows[rowIdx][outCol] = sqlNull()
+                }
+            }
+        }
+    }
+
+    ## Execute simple raw SQL statements (`SELECT 1`, `BEGIN`, `COMMIT`, `ROLLBACK`) on MemoryDriver.
+    override func query(sql: str, params: List<SqlValue>) -> ResultSet {
+        this.ensureOpen()
+        trimmed = sql.trim().toUpper()
+        if trimmed == "SELECT 1" {
+            return ResultSet(["1"], [[sqlInt(1)]], 0, 0)
+        }
+        throw ormErr(OrmErrorKind.Unsupported, "MemoryDriver.query only executes SELECT 1 for raw SQL; use QueryBuilder / Database API or SqliteDriver for arbitrary raw SQL", "", sql)
+    }
+
+    ## Execute simple raw SQL control statements on MemoryDriver.
+    override func execute(sql: str, params: List<SqlValue>) -> ExecResult {
+        this.ensureOpen()
+        trimmed = sql.trim().toUpper()
+        if trimmed.startsWith("BEGIN") {
+            this.begin(IsolationLevel.ReadCommitted)
+            return ExecResult(0, 0, emptyResultSet())
+        }
+        if trimmed == "COMMIT" {
+            this.commit()
+            return ExecResult(0, 0, emptyResultSet())
+        }
+        if trimmed == "ROLLBACK" {
+            this.rollback()
+            return ExecResult(0, 0, emptyResultSet())
+        }
+        return ExecResult(0, 0, emptyResultSet())
+    }
+}

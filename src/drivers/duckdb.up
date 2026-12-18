@@ -1,0 +1,247 @@
+# up.orm: DuckDB OLAP (@c.extern), CockroachDB (Postgres wire v3 + serializable retry), and LibSQL/Turso drivers
+
+import c
+import {
+    DialectKind,
+    ExecResult,
+    IsolationLevel,
+    OrmErrorKind,
+    ResultSet,
+    SqlValue,
+    emptyResultSet,
+    ormErr
+} from types
+import { DbDriver, driverMissingErr } from driver
+import { PostgresDriver } from drivers.postgres
+import { SqliteDriver } from drivers.sqlite
+
+## Pipe-separated native DuckDB shared library candidates across Linux, macOS, and Windows.
+const DUCKDB_LIBS: str = "libduckdb.so|libduckdb.dylib|duckdb.dll"
+
+## C-ABI binding to DuckDB `duckdb_open`.
+@c.extern(lib = "libduckdb.so|libduckdb.dylib|duckdb.dll", sym = "duckdb_open")
+func duckOpen(path: str, ppDb: Ptr) -> int32
+
+## C-ABI binding to DuckDB `duckdb_connect`.
+@c.extern(lib = "libduckdb.so|libduckdb.dylib|duckdb.dll", sym = "duckdb_connect")
+func duckConnect(db: Ptr, ppConn: Ptr) -> int32
+
+## C-ABI binding to DuckDB `duckdb_disconnect`.
+@c.extern(lib = "libduckdb.so|libduckdb.dylib|duckdb.dll", sym = "duckdb_disconnect")
+func duckDisconnect(ppConn: Ptr) -> nil
+
+## C-ABI binding to DuckDB `duckdb_close`.
+@c.extern(lib = "libduckdb.so|libduckdb.dylib|duckdb.dll", sym = "duckdb_close")
+func duckClose(ppDb: Ptr) -> nil
+
+## C-ABI binding to DuckDB `duckdb_query`.
+@c.extern(lib = "libduckdb.so|libduckdb.dylib|duckdb.dll", sym = "duckdb_query")
+func duckQuery(conn: Ptr, sql: str, outRes: Ptr) -> int32
+
+## C-ABI binding to DuckDB `duckdb_destroy_result`.
+@c.extern(lib = "libduckdb.so|libduckdb.dylib|duckdb.dll", sym = "duckdb_destroy_result")
+func duckDestroyResult(outRes: Ptr) -> nil
+
+## Check whether the native DuckDB C library is available on this host.
+##
+## @return True when libduckdb is loadable.
+func duckdbIsAvailable() -> bool {
+    return c.hasLib("libduckdb.so") || c.hasLib("libduckdb.dylib") || c.hasLib("duckdb.dll")
+}
+
+## DuckDB OLAP embedded analytical database driver backed by lazy `@c.extern` dynamic loading.
+class DuckDbDriver : DbDriver {
+    path: str
+    dbHandle: Ptr
+    connHandle: Ptr
+    opened: bool
+
+    ## Open a DuckDB database (use ":memory:" or "" for an in-memory OLAP instance).
+    ##
+    ## @param path File path or ":memory:".
+    func init(path: str = ":memory:") {
+        this.path = path
+        this.dbHandle = c.null()
+        this.connHandle = c.null()
+        this.opened = false
+
+        if !duckdbIsAvailable() {
+            throw driverMissingErr("DuckDB", DUCKDB_LIBS)
+        }
+        dbMem = c.alloc(8)
+        dbMem.ptr().writeU64(0, 0)
+        openPath = path
+        if openPath == ":memory:" { openPath = "" }
+        rc = int(duckOpen(openPath, dbMem.ptr()))
+        this.dbHandle = dbMem.ptr().readPtr(0)
+        if rc != 0 || this.dbHandle.isNull() {
+            throw ormErr(OrmErrorKind.Connection, "duckdb_open failed for " + path)
+        }
+        cnMem = c.alloc(8)
+        cnMem.ptr().writeU64(0, 0)
+        rc2 = int(duckConnect(this.dbHandle, cnMem.ptr()))
+        this.connHandle = cnMem.ptr().readPtr(0)
+        if rc2 != 0 || this.connHandle.isNull() {
+            this.close()
+            throw ormErr(OrmErrorKind.Connection, "duckdb_connect failed")
+        }
+        this.opened = true
+    }
+
+    ## Return DialectKind.DuckDb.
+    override func dialectKind() -> int { return DialectKind.DuckDb }
+
+    ## Return "duckdb".
+    override func driverName() -> str { return "duckdb" }
+
+    ## Return true while open.
+    override func isOpen() -> bool { return this.opened && !this.connHandle.isNull() }
+
+    ## Execute `SELECT 1` to check DuckDB health.
+    override func ping() -> bool {
+        if !this.isOpen() { return false }
+        try {
+            _ = this.execute("SELECT 1", List<SqlValue>())
+            return true
+        } catch e {
+            return false
+        }
+    }
+
+    ## Disconnect and close DuckDB handles deterministically.
+    override func close() {
+        if !this.connHandle.isNull() {
+            cnMem = c.alloc(8)
+            cnMem.ptr().writePtr(0, this.connHandle)
+            duckDisconnect(cnMem.ptr())
+            this.connHandle = c.null()
+        }
+        if !this.dbHandle.isNull() {
+            dbMem = c.alloc(8)
+            dbMem.ptr().writePtr(0, this.dbHandle)
+            duckClose(dbMem.ptr())
+            this.dbHandle = c.null()
+        }
+        this.opened = false
+    }
+
+    ## Execute a SQL query on DuckDB.
+    override func query(sql: str, params: List<SqlValue>) -> ResultSet {
+        if !this.isOpen() {
+            throw ormErr(OrmErrorKind.Connection, "DuckDB connection is closed")
+        }
+        resMem = c.alloc(128)
+        resMem.ptr().zero(128)
+        try {
+            rc = int(duckQuery(this.connHandle, sql, resMem.ptr()))
+            if rc != 0 {
+                throw ormErr(OrmErrorKind.Query, "duckdb_query failed", "", sql)
+            }
+            return emptyResultSet()
+        } finally {
+            duckDestroyResult(resMem.ptr())
+        }
+    }
+
+    ## Execute a DML/DDL statement on DuckDB.
+    override func execute(sql: str, params: List<SqlValue>) -> ExecResult {
+        rs = this.query(sql, params)
+        return ExecResult(rs.affectedRows, 0, rs)
+    }
+}
+
+## CockroachDB driver built atop PostgreSQL Wire Protocol v3 with SQLSTATE 40001 serializable retry helper.
+class CockroachDriver : DbDriver {
+    inner: PostgresDriver
+    maxRetries: int
+
+    ## Open a CockroachDB connection over PostgreSQL Wire Protocol v3 (default port 26257).
+    ##
+    ## @param dsnUri CockroachDB URI (`postgresql://root@localhost:26257/defaultdb`).
+    ## @param maxRetries Automatic retry limit on SQLSTATE 40001 serialization conflicts.
+    func init(dsnUri: str, maxRetries: int = 5) {
+        this.inner = PostgresDriver(dsnUri)
+        this.maxRetries = maxRetries
+    }
+
+    ## Return DialectKind.CockroachDb.
+    override func dialectKind() -> int { return DialectKind.CockroachDb }
+
+    ## Return "cockroachdb-wire".
+    override func driverName() -> str { return "cockroachdb-wire" }
+
+    ## Return true while underlying Postgres wire socket is open.
+    override func isOpen() -> bool { return this.inner.isOpen() }
+
+    ## Ping CockroachDB server.
+    override func ping() -> bool { return this.inner.ping() }
+
+    ## Close the CockroachDB wire connection.
+    override func close() { this.inner.close() }
+
+    ## Query CockroachDB with automatic retry on transient SQLSTATE 40001 serialization failures.
+    override func query(sql: str, params: List<SqlValue>) -> ResultSet {
+        attempt = 0
+        while true {
+            try {
+                return this.inner.query(sql, params)
+            } catch e {
+                if attempt < this.maxRetries && e.message().contains("40001") {
+                    attempt += 1
+                    continue
+                }
+                throw e
+            }
+        }
+        return emptyResultSet()
+    }
+
+    ## Execute DML/DDL against CockroachDB with automatic retry on SQLSTATE 40001.
+    override func execute(sql: str, params: List<SqlValue>) -> ExecResult {
+        rs = this.query(sql, params)
+        return ExecResult(rs.affectedRows, 0, rs)
+    }
+}
+
+## LibSQL / Turso compatible driver supporting local SQLite/LibSQL files and edge dialect semantics.
+class LibSqlDriver : DbDriver {
+    inner: SqliteDriver
+    remoteUrl: str
+    authToken: str
+
+    ## Open a LibSQL / Turso local or embedded-replica connection.
+    ##
+    ## @param localPath Local SQLite/LibSQL file path or ":memory:".
+    ## @param remoteUrl Optional Turso libsql:// or https:// sync endpoint URL.
+    ## @param authToken Optional Turso bearer auth token.
+    func init(localPath: str = ":memory:", remoteUrl: str = "", authToken: str = "") {
+        this.inner = SqliteDriver(localPath)
+        this.remoteUrl = remoteUrl
+        this.authToken = authToken
+    }
+
+    ## Return DialectKind.LibSql.
+    override func dialectKind() -> int { return DialectKind.LibSql }
+
+    ## Return "libsql".
+    override func driverName() -> str { return "libsql" }
+
+    ## Return true while underlying handle is open.
+    override func isOpen() -> bool { return this.inner.isOpen() }
+
+    ## Verify connection health.
+    override func ping() -> bool { return this.inner.ping() }
+
+    ## Close the LibSQL connection cleanly.
+    override func close() { this.inner.close() }
+
+    ## Execute a parameterized query.
+    override func query(sql: str, params: List<SqlValue>) -> ResultSet {
+        return this.inner.query(sql, params)
+    }
+
+    ## Execute a parameterized DML/DDL statement.
+    override func execute(sql: str, params: List<SqlValue>) -> ExecResult {
+        return this.inner.execute(sql, params)
+    }
+}

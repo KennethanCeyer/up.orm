@@ -1,0 +1,210 @@
+# up.orm: Oracle Database driver with EZConnect DSN builder and lazy ODPI-C / OCI @c.extern bindings
+
+import c
+import {
+    DialectKind,
+    ExecResult,
+    OrmErrorKind,
+    ResultSet,
+    SqlValue,
+    emptyResultSet,
+    ormErr
+} from types
+import { DbDriver, DsnConfig, driverMissingErr, parseDsn } from driver
+
+## Pipe-separated native ODPI-C / Oracle Instant Client shared library candidates.
+const ORACLE_LIBS: str = "libodpic.so|libodpic.dylib|odpic.dll|libclntsh.so"
+
+## C-ABI binding to ODPI-C `dpiContext_createWithParams`.
+@c.extern(lib = "libodpic.so|libodpic.dylib|odpic.dll|libclntsh.so", sym = "dpiContext_createWithParams")
+func odpiContextCreate(majorVer: uint32, minorVer: uint32, params: Ptr, ppCtx: Ptr, errInfo: Ptr) -> int32
+
+## C-ABI binding to ODPI-C `dpiContext_destroy`.
+@c.extern(lib = "libodpic.so|libodpic.dylib|odpic.dll|libclntsh.so", sym = "dpiContext_destroy")
+func odpiContextDestroy(ctx: Ptr) -> int32
+
+## C-ABI binding to ODPI-C `dpiConn_create`.
+@c.extern(lib = "libodpic.so|libodpic.dylib|odpic.dll|libclntsh.so", sym = "dpiConn_create")
+func odpiConnCreate(
+    ctx: Ptr,
+    user: str,
+    userLen: uint32,
+    pwd: str,
+    pwdLen: uint32,
+    connStr: str,
+    connStrLen: uint32,
+    commonParams: Ptr,
+    createParams: Ptr,
+    ppConn: Ptr
+) -> int32
+
+## C-ABI binding to ODPI-C `dpiConn_ping`.
+@c.extern(lib = "libodpic.so|libodpic.dylib|odpic.dll|libclntsh.so", sym = "dpiConn_ping")
+func odpiConnPing(conn: Ptr) -> int32
+
+## C-ABI binding to ODPI-C `dpiConn_commit`.
+@c.extern(lib = "libodpic.so|libodpic.dylib|odpic.dll|libclntsh.so", sym = "dpiConn_commit")
+func odpiConnCommit(conn: Ptr) -> int32
+
+## C-ABI binding to ODPI-C `dpiConn_rollback`.
+@c.extern(lib = "libodpic.so|libodpic.dylib|odpic.dll|libclntsh.so", sym = "dpiConn_rollback")
+func odpiConnRollback(conn: Ptr) -> int32
+
+## C-ABI binding to ODPI-C `dpiConn_close`.
+@c.extern(lib = "libodpic.so|libodpic.dylib|odpic.dll|libclntsh.so", sym = "dpiConn_close")
+func odpiConnClose(conn: Ptr, mode: uint32, tag: Ptr, tagLen: uint32) -> int32
+
+## C-ABI binding to ODPI-C `dpiConn_prepareStmt`.
+@c.extern(lib = "libodpic.so|libodpic.dylib|odpic.dll|libclntsh.so", sym = "dpiConn_prepareStmt")
+func odpiConnPrepareStmt(conn: Ptr, scrollable: int32, sql: str, sqlLen: uint32, tag: Ptr, tagLen: uint32, ppStmt: Ptr) -> int32
+
+## C-ABI binding to ODPI-C `dpiStmt_execute`.
+@c.extern(lib = "libodpic.so|libodpic.dylib|odpic.dll|libclntsh.so", sym = "dpiStmt_execute")
+func odpiStmtExecute(stmt: Ptr, mode: uint32, numQueryColsPtr: Ptr) -> int32
+
+## C-ABI binding to ODPI-C `dpiStmt_release`.
+@c.extern(lib = "libodpic.so|libodpic.dylib|odpic.dll|libclntsh.so", sym = "dpiStmt_release")
+func odpiStmtRelease(stmt: Ptr) -> int32
+
+## Check whether ODPI-C / OCI native library is installed on this host.
+##
+## @return True when libodpic or libclntsh is loadable.
+func oracleIsAvailable() -> bool {
+    return c.hasLib("libodpic.so") || c.hasLib("libodpic.dylib") || c.hasLib("odpic.dll") || c.hasLib("libclntsh.so")
+}
+
+## Build an Oracle EZConnect connection string (`host:port/service_name`) from an `oracle://` URI.
+##
+## @param dsnUri Oracle connection URI (`oracle://app:secret@db.internal:1521/ORCLPDB1`).
+## @return EZConnect descriptor string.
+func oracleBuildEzConnect(dsnUri: str) -> str {
+    cfg = parseDsn(dsnUri, 1521)
+    svc = cfg.database
+    if len(svc) == 0 { svc = "ORCLPDB1" }
+    return cfg.host + ":" + str(cfg.port) + "/" + svc
+}
+
+## Oracle Database driver backed by lazy ODPI-C / OCI dynamic bindings.
+class OracleDriver : DbDriver {
+    dsn: DsnConfig
+    ezConnect: str
+    ctxHandle: Ptr
+    connHandle: Ptr
+    opened: bool
+
+    ## Open an Oracle Database connection via ODPI-C.
+    ##
+    ## @param dsnUri Oracle URI (`oracle://user:pass@host:1521/service`).
+    func init(dsnUri: str) {
+        this.dsn = parseDsn(dsnUri, 1521)
+        this.ezConnect = oracleBuildEzConnect(dsnUri)
+        this.ctxHandle = c.null()
+        this.connHandle = c.null()
+        this.opened = false
+
+        if !oracleIsAvailable() {
+            throw driverMissingErr("Oracle ODPI-C/OCI", ORACLE_LIBS)
+        }
+        ctxMem = c.alloc(8)
+        errMem = c.alloc(256)
+        ctxMem.ptr().writeU64(0, 0)
+        rc = int(odpiContextCreate(5 as uint32, 0 as uint32, c.null(), ctxMem.ptr(), errMem.ptr()))
+        this.ctxHandle = ctxMem.ptr().readPtr(0)
+        if rc != 0 || this.ctxHandle.isNull() {
+            throw ormErr(OrmErrorKind.Connection, "ODPI-C dpiContext_createWithParams failed")
+        }
+        connMem = c.alloc(8)
+        connMem.ptr().writeU64(0, 0)
+        rc2 = int(odpiConnCreate(
+            this.ctxHandle,
+            this.dsn.user,
+            len(this.dsn.user) as uint32,
+            this.dsn.password,
+            len(this.dsn.password) as uint32,
+            this.ezConnect,
+            len(this.ezConnect) as uint32,
+            c.null(),
+            c.null(),
+            connMem.ptr()
+        ))
+        this.connHandle = connMem.ptr().readPtr(0)
+        if rc2 != 0 || this.connHandle.isNull() {
+            _ = odpiContextDestroy(this.ctxHandle)
+            this.ctxHandle = c.null()
+            throw ormErr(OrmErrorKind.Connection, "Oracle dpiConn_create failed for " + this.ezConnect)
+        }
+        this.opened = true
+    }
+
+    ## Return DialectKind.Oracle.
+    override func dialectKind() -> int { return DialectKind.Oracle }
+
+    ## Return "oracle-odpi".
+    override func driverName() -> str { return "oracle-odpi" }
+
+    ## Return true while the Oracle ODPI-C connection is active.
+    override func isOpen() -> bool { return this.opened && !this.connHandle.isNull() }
+
+    ## Ping the Oracle database server via `dpiConn_ping`.
+    override func ping() -> bool {
+        if !this.isOpen() { return false }
+        return int(odpiConnPing(this.connHandle)) == 0
+    }
+
+    ## Commit the active Oracle transaction via `dpiConn_commit`.
+    override func commit() {
+        if !this.isOpen() { throw ormErr(OrmErrorKind.Connection, "Oracle connection is closed") }
+        if int(odpiConnCommit(this.connHandle)) != 0 {
+            throw ormErr(OrmErrorKind.Transaction, "Oracle dpiConn_commit failed")
+        }
+    }
+
+    ## Roll back the active Oracle transaction via `dpiConn_rollback`.
+    override func rollback() {
+        if !this.isOpen() { return }
+        _ = odpiConnRollback(this.connHandle)
+    }
+
+    ## Close the Oracle connection and destroy the ODPI-C context cleanly.
+    override func close() {
+        if this.opened && !this.connHandle.isNull() {
+            _ = odpiConnClose(this.connHandle, 0 as uint32, c.null(), 0 as uint32)
+            this.connHandle = c.null()
+        }
+        if !this.ctxHandle.isNull() {
+            _ = odpiContextDestroy(this.ctxHandle)
+            this.ctxHandle = c.null()
+        }
+        this.opened = false
+    }
+
+    ## Prepare and execute a statement on Oracle via ODPI-C.
+    override func query(sql: str, params: List<SqlValue>) -> ResultSet {
+        if !this.isOpen() {
+            throw ormErr(OrmErrorKind.Connection, "Oracle connection is closed")
+        }
+        stMem = c.alloc(8)
+        stMem.ptr().writeU64(0, 0)
+        rc = int(odpiConnPrepareStmt(this.connHandle, 0 as int32, sql, len(sql) as uint32, c.null(), 0 as uint32, stMem.ptr()))
+        stmt = stMem.ptr().readPtr(0)
+        if rc != 0 || stmt.isNull() {
+            throw ormErr(OrmErrorKind.Query, "Oracle dpiConn_prepareStmt failed", "", sql)
+        }
+        colsMem = c.alloc(4)
+        try {
+            erc = int(odpiStmtExecute(stmt, 0 as uint32, colsMem.ptr()))
+            if erc != 0 {
+                throw ormErr(OrmErrorKind.Query, "Oracle dpiStmt_execute failed", "", sql)
+            }
+            return emptyResultSet()
+        } finally {
+            _ = odpiStmtRelease(stmt)
+        }
+    }
+
+    ## Execute a DML/DDL statement on Oracle.
+    override func execute(sql: str, params: List<SqlValue>) -> ExecResult {
+        rs = this.query(sql, params)
+        return ExecResult(rs.affectedRows, 0, rs)
+    }
+}

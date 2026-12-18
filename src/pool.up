@@ -1,0 +1,460 @@
+# up.orm: upflow-safe connection pool, Prepared Statement LRU cache, and Read/Write Replica router
+
+import lock
+import time
+import { OrmErrorKind, ormErr } from types
+import { DbDriver } from driver
+
+## Configuration for ConnectionPool sizing, timeouts, health checks, and strict N+1 protection.
+class PoolConfig {
+    minConns: int
+    maxConns: int
+    acquireTimeoutMs: int
+    idleTimeoutMs: int
+    healthCheckOnAcquire: bool
+    stmtCacheCapacity: int
+    queryTimeoutMs: int
+    strictLazyMode: bool
+
+    ## Create a PoolConfig with production-ready defaults.
+    ##
+    ## @param minConns Minimum warm connections kept open.
+    ## @param maxConns Maximum concurrent connections allowed.
+    ## @param acquireTimeoutMs Timeout waiting for a free connection in milliseconds.
+    ## @param idleTimeoutMs Idle duration after which excess connections are evicted.
+    ## @param healthCheckOnAcquire Run `ping()` before handing out a pooled connection.
+    ## @param stmtCacheCapacity Maximum entries in the Prepared Statement LRU cache.
+    ## @param queryTimeoutMs Default per-query timeout in milliseconds (0 disables).
+    ## @param strictLazyMode Block accidental N+1 lazy loading when true.
+    func init(
+        minConns: int = 1,
+        maxConns: int = 16,
+        acquireTimeoutMs: int = 5000,
+        idleTimeoutMs: int = 300000,
+        healthCheckOnAcquire: bool = true,
+        stmtCacheCapacity: int = 128,
+        queryTimeoutMs: int = 30000,
+        strictLazyMode: bool = false
+    ) {
+        this.minConns = minConns
+        this.maxConns = maxConns
+        this.acquireTimeoutMs = acquireTimeoutMs
+        this.idleTimeoutMs = idleTimeoutMs
+        this.healthCheckOnAcquire = healthCheckOnAcquire
+        this.stmtCacheCapacity = stmtCacheCapacity
+        this.queryTimeoutMs = queryTimeoutMs
+        this.strictLazyMode = strictLazyMode
+    }
+}
+
+## Entry inside the Prepared Statement LRU cache.
+class CachedStmtEntry {
+    sqlKey: str
+    stmtName: str
+    hitCount: int
+    lastUsedTick: int
+
+    ## Create a CachedStmtEntry.
+    ##
+    ## @param sqlKey Parameterized SQL text key.
+    ## @param stmtName Generated driver statement identifier (for example "up_stmt_1").
+    ## @param tick Logical access clock tick.
+    func init(sqlKey: str, stmtName: str, tick: int) {
+        this.sqlKey = sqlKey
+        this.stmtName = stmtName
+        this.hitCount = 1
+        this.lastUsedTick = tick
+    }
+}
+
+## Bounded Prepared Statement LRU cache tracking hits, misses, and evictions.
+class PreparedStmtLru {
+    capacity: int
+    entries: Map<str, CachedStmtEntry>
+    tick: int
+    nextId: int
+    hits: int
+    misses: int
+    evictions: int
+
+    ## Create a PreparedStmtLru with the specified capacity.
+    ##
+    ## @param capacity Maximum cached statements (0 disables caching).
+    func init(capacity: int = 128) {
+        this.capacity = capacity
+        this.entries = Map<str, CachedStmtEntry>()
+        this.tick = 0
+        this.nextId = 1
+        this.hits = 0
+        this.misses = 0
+        this.evictions = 0
+    }
+
+    ## Look up or insert a SQL statement into the LRU cache, returning its prepared statement name.
+    ##
+    ## @param sql Parameterized SQL string.
+    ## @return Stable prepared statement identifier.
+    func getOrPrepare(sql: str) -> str {
+        this.tick += 1
+        if this.capacity <= 0 {
+            this.misses += 1
+            return ""
+        }
+        if this.entries.has(sql) {
+            e = this.entries[sql]
+            e.hitCount += 1
+            e.lastUsedTick = this.tick
+            this.hits += 1
+            return e.stmtName
+        }
+        this.misses += 1
+        ks = this.entries.keys()
+        if len(ks) >= this.capacity {
+            oldestKey = ks[0]
+            oldestTick = this.entries[oldestKey].lastUsedTick
+            for i in range(1, len(ks)) {
+                k = ks[i]
+                t = this.entries[k].lastUsedTick
+                if t < oldestTick {
+                    oldestTick = t
+                    oldestKey = k
+                }
+            }
+            this.entries.delete(oldestKey)
+            this.evictions += 1
+        }
+        name = "up_stmt_" + str(this.nextId)
+        this.nextId += 1
+        this.entries[sql] = CachedStmtEntry(sql, name, this.tick)
+        return name
+    }
+
+    ## Return current number of cached prepared statements.
+    ##
+    ## @return Cache size.
+    func size() -> int {
+        return len(this.entries.keys())
+    }
+
+    ## Clear all cached entries.
+    func clear() {
+        this.entries = Map<str, CachedStmtEntry>()
+    }
+}
+
+## Snapshot of ConnectionPool health and utilization metrics.
+class PoolStats {
+    totalCreated: int
+    idleCount: int
+    activeCount: int
+    maxConns: int
+    acquires: int
+    evictions: int
+    healthFailures: int
+
+    ## Create a PoolStats record.
+    func init(
+        totalCreated: int,
+        idleCount: int,
+        activeCount: int,
+        maxConns: int,
+        acquires: int,
+        evictions: int,
+        healthFailures: int
+    ) {
+        this.totalCreated = totalCreated
+        this.idleCount = idleCount
+        this.activeCount = activeCount
+        this.maxConns = maxConns
+        this.acquires = acquires
+        this.evictions = evictions
+        this.healthFailures = healthFailures
+    }
+}
+
+## Internal pooled connection wrapper with idle timestamp tracking.
+class PooledConn {
+    id: int
+    driver: DbDriver
+    lastUsedMs: int
+
+    ## Wrap a live DbDriver connection.
+    ##
+    ## @param id Unique connection ID within the pool.
+    ## @param driver Underlying DbDriver instance.
+    func init(id: int, driver: DbDriver) {
+        this.id = id
+        this.driver = driver
+        this.lastUsedMs = time.nowMs()
+    }
+}
+
+## Thread-safe (`upflow`-safe) database connection pool with idle eviction, health checks, and bounded concurrency.
+class ConnectionPool {
+    config: PoolConfig
+    factory: () -> DbDriver
+    mu: int
+    idle: List<PooledConn>
+    activeCount: int
+    totalCreated: int
+    acquires: int
+    evictions: int
+    healthFailures: int
+    closed: bool
+
+    ## Create a ConnectionPool backed by a driver factory closure.
+    ##
+    ## @param factory Closure creating a new DbDriver connection on demand.
+    ## @param config PoolConfig controlling sizing, timeouts, and health checks.
+    func init(factory: () -> DbDriver, config: PoolConfig = PoolConfig()) {
+        this.config = config
+        this.factory = factory
+        this.mu = lock.new()
+        this.idle = List<PooledConn>()
+        this.activeCount = 0
+        this.totalCreated = 0
+        this.acquires = 0
+        this.evictions = 0
+        this.healthFailures = 0
+        this.closed = false
+
+        # Pre-warm minConns connections
+        for i in range(this.config.minConns) {
+            if i >= this.config.maxConns { break }
+            this.totalCreated += 1
+            f = this.factory
+            this.idle.push(PooledConn(this.totalCreated, f()))
+        }
+    }
+
+    ## Acquire a healthy connection from the pool, waiting up to `acquireTimeoutMs` if saturated.
+    ##
+    ## @return RAII PoolLease releasing the connection automatically on `close()`.
+    func acquire() -> PoolLease {
+        deadline = time.nowMs() + this.config.acquireTimeoutMs
+        while true {
+            lock.lock(this.mu)
+            if this.closed {
+                lock.unlock(this.mu)
+                throw ormErr(OrmErrorKind.Connection, "connection pool is closed")
+            }
+
+            # Try popping an idle connection
+            while len(this.idle) > 0 {
+                pc = this.idle.pop()
+                healthy = pc.driver.isOpen()
+                if healthy && this.config.healthCheckOnAcquire {
+                    healthy = pc.driver.ping()
+                }
+                if healthy {
+                    this.activeCount += 1
+                    this.acquires += 1
+                    lock.unlock(this.mu)
+                    return PoolLease(this, pc)
+                }
+                this.healthFailures += 1
+                try { pc.driver.close() } catch e { _ = 0 }
+            }
+
+            # Create a new connection if below maxConns
+            if this.activeCount < this.config.maxConns {
+                this.activeCount += 1
+                this.totalCreated += 1
+                cid = this.totalCreated
+                this.acquires += 1
+                lock.unlock(this.mu)
+                try {
+                    f = this.factory
+                    drv = f()
+                    return PoolLease(this, PooledConn(cid, drv))
+                } catch e {
+                    lock.lock(this.mu)
+                    this.activeCount -= 1
+                    lock.unlock(this.mu)
+                    throw e
+                }
+            }
+
+            lock.unlock(this.mu)
+            if time.nowMs() >= deadline {
+                throw ormErr(OrmErrorKind.PoolTimeout, "timed out after " + str(this.config.acquireTimeoutMs) + "ms waiting for pooled connection")
+            }
+            time.sleepMs(2)
+        }
+        throw ormErr(OrmErrorKind.PoolTimeout, "failed to acquire pooled connection")
+    }
+
+    ## Return a leased PooledConn back into the idle pool (or close it if pool is closed/unhealthy).
+    ##
+    ## @param pc PooledConn being returned.
+    func releaseConn(pc: PooledConn) {
+        lock.lock(this.mu)
+        if this.activeCount > 0 { this.activeCount -= 1 }
+        if this.closed || !pc.driver.isOpen() {
+            lock.unlock(this.mu)
+            try { pc.driver.close() } catch e { _ = 0 }
+            return
+        }
+        pc.lastUsedMs = time.nowMs()
+        this.idle.push(pc)
+        lock.unlock(this.mu)
+    }
+
+    ## Evict idle connections exceeding `idleTimeoutMs` while preserving `minConns`.
+    ##
+    ## @return Number of evicted connections.
+    func evictIdle() -> int {
+        now = time.nowMs()
+        evicted = List<PooledConn>()
+        lock.lock(this.mu)
+        kept = List<PooledConn>()
+        for i in range(len(this.idle)) {
+            pc = this.idle[i]
+            tooOld = (now - pc.lastUsedMs) >= this.config.idleTimeoutMs
+            if tooOld && (len(kept) + this.activeCount) >= this.config.minConns {
+                evicted.push(pc)
+                this.evictions += 1
+            } else {
+                kept.push(pc)
+            }
+        }
+        this.idle = kept
+        lock.unlock(this.mu)
+        for i in range(len(evicted)) {
+            try { evicted[i].driver.close() } catch e { _ = 0 }
+        }
+        return len(evicted)
+    }
+
+    ## Return a consistent snapshot of pool statistics.
+    ##
+    ## @return PoolStats metrics snapshot.
+    func stats() -> PoolStats {
+        lock.lock(this.mu)
+        st = PoolStats(
+            this.totalCreated,
+            len(this.idle),
+            this.activeCount,
+            this.config.maxConns,
+            this.acquires,
+            this.evictions,
+            this.healthFailures
+        )
+        lock.unlock(this.mu)
+        return st
+    }
+
+    ## Close all idle connections and release the underlying mutex deterministically.
+    func close() {
+        toClose = List<PooledConn>()
+        lock.lock(this.mu)
+        if this.closed {
+            lock.unlock(this.mu)
+            return
+        }
+        this.closed = true
+        toClose = this.idle
+        this.idle = List<PooledConn>()
+        lock.unlock(this.mu)
+        for i in range(len(toClose)) {
+            try { toClose[i].driver.close() } catch e { _ = 0 }
+        }
+        lock.free(this.mu)
+    }
+}
+
+## RAII lease over a pooled database connection compatible with `with pool.acquire() as lease { ... }`.
+class PoolLease {
+    pool: ConnectionPool
+    conn: PooledConn
+    released: bool
+
+    ## Construct a PoolLease bound to its owning pool and connection.
+    ##
+    ## @param pool Owning ConnectionPool.
+    ## @param conn Leased PooledConn.
+    func init(pool: ConnectionPool, conn: PooledConn) {
+        this.pool = pool
+        this.conn = conn
+        this.released = false
+    }
+
+    ## Access the leased DbDriver instance.
+    ##
+    ## @return Active DbDriver.
+    func driver() -> DbDriver {
+        return this.conn.driver
+    }
+
+    ## Release the connection back to the pool (idempotent; called automatically by `with`).
+    func close() {
+        if !this.released {
+            this.released = true
+            this.pool.releaseConn(this.conn)
+        }
+    }
+}
+
+## Read/Write Replica router directing write queries to primary and read queries round-robin across replicas.
+class ReplicaRouter {
+    primary: DbDriver
+    replicas: List<DbDriver>
+    rrCursor: int
+    readCount: int
+    writeCount: int
+
+    ## Create a ReplicaRouter with a primary writer and optional read replicas.
+    ##
+    ## @param primary Primary read-write DbDriver.
+    ## @param replicas Optional list of read-only replica DbDrivers.
+    func init(primary: DbDriver, replicas: List<DbDriver> = List<DbDriver>()) {
+        this.primary = primary
+        this.replicas = replicas
+        this.rrCursor = 0
+        this.readCount = 0
+        this.writeCount = 0
+    }
+
+    ## Register an additional read replica driver.
+    ##
+    ## @param replica Read-only DbDriver.
+    func addReplica(replica: DbDriver) {
+        this.replicas.push(replica)
+    }
+
+    ## Select the writer driver (always primary).
+    ##
+    ## @return Primary DbDriver.
+    func forWrite() -> DbDriver {
+        this.writeCount += 1
+        return this.primary
+    }
+
+    ## Select a healthy read driver (round-robin across replicas, falling back to primary).
+    ##
+    ## @param forcePrimary When true (for example inside a transaction or read-after-write), always return primary.
+    ## @return Selected DbDriver.
+    func forRead(forcePrimary: bool = false) -> DbDriver {
+        this.readCount += 1
+        if forcePrimary || len(this.replicas) == 0 {
+            return this.primary
+        }
+        n = len(this.replicas)
+        for attempt in range(n) {
+            idx = (this.rrCursor + attempt) % n
+            cand = this.replicas[idx]
+            if cand.isOpen() {
+                this.rrCursor = (idx + 1) % n
+                return cand
+            }
+        }
+        return this.primary
+    }
+
+    ## Close all replica connections (primary is closed by its owner).
+    func closeReplicas() {
+        for i in range(len(this.replicas)) {
+            try { this.replicas[i].close() } catch e { _ = 0 }
+        }
+    }
+}

@@ -1,0 +1,981 @@
+# up.orm: Multi-database SQL Dialect abstraction and parameterized SQL compiler
+
+import {
+    DialectKind,
+    IsolationLevel,
+    LockMode,
+    OrmErrorKind,
+    SqlType,
+    SqlValue,
+    dialectKindName,
+    isolationLevelSql,
+    ormErr
+} from types
+import { ColumnMeta, IndexMeta, TableMeta } from schema
+import {
+    CteSpec,
+    Expr,
+    ExprKind,
+    JoinKind,
+    JoinSpec,
+    OrderSpec,
+    QuerySpec,
+    SortDir
+} from query
+
+## Compiled SQL statement paired with ordered bound parameter values.
+class CompiledSql {
+    sql: str
+    params: List<SqlValue>
+    dialect: int
+
+    ## Create a CompiledSql bundle.
+    ##
+    ## @param sql Dialect-specific parameterized SQL text.
+    ## @param params Ordered SqlValue parameters matching dialect placeholders.
+    ## @param dialect DialectKind variant used during compilation.
+    func init(sql: str, params: List<SqlValue>, dialect: int) {
+        this.sql = sql
+        this.params = params
+        this.dialect = dialect
+    }
+}
+
+## Strict identifier sanitizer rejecting empty names and embedded NUL bytes.
+##
+## @param ident Raw SQL identifier.
+## @return Validated identifier string.
+func sanitizeSqlIdent(ident: str) -> str {
+    n = len(ident)
+    if n == 0 {
+        throw ormErr(OrmErrorKind.Syntax, "SQL identifier cannot be empty")
+    }
+    for i in range(n) {
+        if ident.byteAt(i) == 0 {
+            throw ormErr(OrmErrorKind.Syntax, "SQL identifier cannot contain NUL byte")
+        }
+    }
+    return ident
+}
+
+## Quote an identifier using ANSI double quotes, escaping embedded quotes as `""`.
+##
+## @param ident Raw identifier.
+## @return Double-quoted SQL identifier.
+func quoteDoubleIdent(ident: str) -> str {
+    s = sanitizeSqlIdent(ident)
+    return "\"" + s.replace("\"", "\"\"") + "\""
+}
+
+## Quote an identifier using MySQL backticks, escaping embedded backticks as `` `` ``.
+##
+## @param ident Raw identifier.
+## @return Backtick-quoted SQL identifier.
+func quoteBacktickIdent(ident: str) -> str {
+    s = sanitizeSqlIdent(ident)
+    return "`" + s.replace("`", "``") + "`"
+}
+
+## Quote an identifier using SQL Server square brackets, escaping `]` as `]]`.
+##
+## @param ident Raw identifier.
+## @return Bracket-quoted SQL identifier.
+func quoteBracketIdent(ident: str) -> str {
+    s = sanitizeSqlIdent(ident)
+    return "[" + s.replace("]", "]]") + "]"
+}
+
+## Base SQL Dialect class implementing the full parameterized SQL compiler with virtual dialect hooks.
+abstract class SqlDialect {
+    ## Return the DialectKind variant of this dialect.
+    abstract func kind() -> int
+
+    ## Return the lowercase name of this dialect.
+    virtual func name() -> str {
+        return dialectKindName(this.kind())
+    }
+
+    ## Quote and strictly escape a SQL identifier according to dialect rules.
+    virtual func quoteIdent(ident: str) -> str {
+        return quoteDoubleIdent(ident)
+    }
+
+    ## Format a 1-based parameter placeholder (`?`, `$1`, `@p1`, or `:1`).
+    virtual func placeholder(index: int) -> str {
+        return "?"
+    }
+
+    ## Map a ColumnMeta to its native dialect DDL column type string.
+    virtual func columnTypeSql(col: ColumnMeta) -> str {
+        if len(col.rawSqlType) > 0 { return col.rawSqlType }
+        match col.sqlType {
+            SqlType.Bool => return "BOOLEAN"
+            SqlType.Int64 => return "BIGINT"
+            SqlType.Float64 => return "DOUBLE PRECISION"
+            SqlType.Decimal => return "DECIMAL(18, 4)"
+            SqlType.Str => return "TEXT"
+            SqlType.Bytes => return "BLOB"
+            SqlType.Date => return "DATE"
+            SqlType.Time => return "TIME"
+            SqlType.TimestampTz => return "TIMESTAMP"
+            SqlType.Uuid => return "VARCHAR(36)"
+            SqlType.Json => return "JSON"
+            _ => return "TEXT"
+        }
+    }
+
+    ## Emit dialect-specific primary key + auto-increment column definition fragment.
+    virtual func columnDefSql(col: ColumnMeta) -> str {
+        sb = StrBuf()
+        sb.append(this.quoteIdent(col.columnName))
+        sb.append(" ")
+        sb.append(this.columnTypeSql(col))
+        if col.isPrimaryKey {
+            sb.append(" PRIMARY KEY")
+        }
+        if !col.nullable && !col.isPrimaryKey {
+            sb.append(" NOT NULL")
+        }
+        if col.isUnique && !col.isPrimaryKey {
+            sb.append(" UNIQUE")
+        }
+        if len(col.defaultExpr) > 0 {
+            sb.append(" DEFAULT ")
+            sb.append(col.defaultExpr)
+        }
+        if len(col.checkExpr) > 0 {
+            sb.append(" CHECK (")
+            sb.append(col.checkExpr)
+            sb.append(")")
+        }
+        return sb.str()
+    }
+
+    ## Return true when dialect supports `RETURNING ...` on INSERT/UPDATE/DELETE.
+    virtual func supportsReturning() -> bool { return true }
+
+    ## Return true when dialect uses MSSQL `OUTPUT INSERTED.*` syntax.
+    virtual func supportsOutputInserted() -> bool { return false }
+
+    ## Return true when dialect supports `SELECT DISTINCT ON (...)`.
+    virtual func supportsDistinctOn() -> bool { return false }
+
+    ## Return true when dialect natively supports `ILIKE`.
+    virtual func supportsILike() -> bool { return false }
+
+    ## Return true when dialect supports `ON CONFLICT (...) DO UPDATE SET ...`.
+    virtual func supportsOnConflict() -> bool { return true }
+
+    ## Return true when dialect uses MySQL `ON DUPLICATE KEY UPDATE ...`.
+    virtual func supportsOnDuplicateKey() -> bool { return false }
+
+    ## Return true when dialect uses ANSI `MERGE INTO ...` for upserts.
+    virtual func supportsMergeUpsert() -> bool { return false }
+
+    ## Return true when dialect uses MSSQL `TOP (N)` / `OFFSET ... ROWS FETCH NEXT ... ROWS ONLY`.
+    virtual func usesFetchNextPagination() -> bool { return false }
+
+    ## Return true when dialect uses Oracle `FETCH FIRST N ROWS ONLY` syntax.
+    virtual func usesOraclePagination() -> bool { return false }
+
+    ## Compile dialect-specific string aggregation (`STRING_AGG` / `GROUP_CONCAT` / `LISTAGG`).
+    virtual func stringAggSql(exprSql: str, sepSql: str) -> str {
+        return "STRING_AGG(" + exprSql + ", " + sepSql + ")"
+    }
+
+    ## Compile trailing pessimistic lock clause (`FOR UPDATE`, `FOR SHARE`, `SKIP LOCKED`, `NOWAIT`).
+    virtual func lockClause(lockMode: int) -> str {
+        match lockMode {
+            LockMode.ForUpdate => return " FOR UPDATE"
+            LockMode.ForShare => return " FOR SHARE"
+            LockMode.ForUpdateSkipLocked => return " FOR UPDATE SKIP LOCKED"
+            LockMode.ForUpdateNoWait => return " FOR UPDATE NOWAIT"
+            LockMode.ForShareSkipLocked => return " FOR SHARE SKIP LOCKED"
+            LockMode.ForShareNoWait => return " FOR SHARE NOWAIT"
+            _ => return ""
+        }
+    }
+
+    ## Compile optional FROM-table lock hints (used by MSSQL `WITH (UPDLOCK, ROWLOCK, READPAST)`).
+    virtual func tableHintClause(lockMode: int) -> str {
+        return ""
+    }
+
+    ## Compile dialect-specific transaction BEGIN statement list.
+    virtual func compileBeginTx(isolation: int) -> List<str> {
+        return ["BEGIN TRANSACTION ISOLATION LEVEL " + isolationLevelSql(isolation)]
+    }
+
+    ## Compile a `SAVEPOINT name` statement.
+    virtual func compileSavepoint(name: str) -> str {
+        return "SAVEPOINT " + this.quoteIdent(name)
+    }
+
+    ## Compile a `RELEASE SAVEPOINT name` statement.
+    virtual func compileReleaseSavepoint(name: str) -> str {
+        return "RELEASE SAVEPOINT " + this.quoteIdent(name)
+    }
+
+    ## Compile a `ROLLBACK TO SAVEPOINT name` statement.
+    virtual func compileRollbackToSavepoint(name: str) -> str {
+        return "ROLLBACK TO SAVEPOINT " + this.quoteIdent(name)
+    }
+
+    ## Bind a parameter value and return its dialect placeholder string.
+    func bindParam(v: SqlValue, params: List<SqlValue>) -> str {
+        params.push(v)
+        return this.placeholder(len(params))
+    }
+
+    ## Rewrite `?` placeholders inside a parameterized raw SQL fragment into dialect placeholders.
+    func rewriteRawSql(rawSql: str, rawParams: List<SqlValue>, outParams: List<SqlValue>) -> str {
+        sb = StrBuf()
+        pIdx = 0
+        inSingle = false
+        n = len(rawSql)
+        for i in range(n) {
+            b = rawSql.byteAt(i)
+            if b == 39 {
+                inSingle = !inSingle
+                sb.append("'")
+            } else if b == 63 && !inSingle && pIdx < len(rawParams) {
+                sb.append(this.bindParam(rawParams[pIdx], outParams))
+                pIdx += 1
+            } else {
+                sb.append(chr(b))
+            }
+        }
+        return sb.str()
+    }
+
+    ## Compile an Expr node into dialect SQL while appending bound parameters to `params`.
+    func compileExpr(expr: Expr, subqueries: List<QuerySpec>, params: List<SqlValue>) -> str {
+        if expr.kind == ExprKind.Column {
+            if len(expr.tableName) > 0 {
+                return this.quoteIdent(expr.tableName) + "." + this.quoteIdent(expr.colName)
+            }
+            return this.quoteIdent(expr.colName)
+        }
+        if expr.kind == ExprKind.Star {
+            if len(expr.tableName) > 0 {
+                return this.quoteIdent(expr.tableName) + ".*"
+            }
+            return "*"
+        }
+        if expr.kind == ExprKind.Param {
+            return this.bindParam(expr.val, params)
+        }
+        if expr.kind == ExprKind.Raw {
+            return this.rewriteRawSql(expr.rawSql, expr.params, params)
+        }
+        if expr.kind == ExprKind.Unary {
+            inner = this.compileExpr(expr.left as Expr, subqueries, params)
+            if expr.op == "NOT" { return "(NOT " + inner + ")" }
+            return "(" + expr.op + inner + ")"
+        }
+        if expr.kind == ExprKind.IsNull {
+            return this.compileExpr(expr.left as Expr, subqueries, params) + " IS NULL"
+        }
+        if expr.kind == ExprKind.IsNotNull {
+            return this.compileExpr(expr.left as Expr, subqueries, params) + " IS NOT NULL"
+        }
+        if expr.kind == ExprKind.Binary {
+            ls = this.compileExpr(expr.left as Expr, subqueries, params)
+            rs = this.compileExpr(expr.right as Expr, subqueries, params)
+            if expr.op == "AND" || expr.op == "OR" {
+                return "(" + ls + " " + expr.op + " " + rs + ")"
+            }
+            return ls + " " + expr.op + " " + rs
+        }
+        if expr.kind == ExprKind.InList || expr.kind == ExprKind.NotInList {
+            ls = this.compileExpr(expr.left as Expr, subqueries, params)
+            kw = " IN ("
+            if expr.kind == ExprKind.NotInList { kw = " NOT IN (" }
+            if len(expr.params) == 0 {
+                if expr.kind == ExprKind.NotInList { return "1 = 1" }
+                return "1 = 0"
+            }
+            sb = StrBuf()
+            sb.append(ls)
+            sb.append(kw)
+            for i in range(len(expr.params)) {
+                if i > 0 { sb.append(", ") }
+                sb.append(this.bindParam(expr.params[i], params))
+            }
+            sb.append(")")
+            return sb.str()
+        }
+        if expr.kind == ExprKind.InSubquery || expr.kind == ExprKind.NotInSubquery {
+            ls = this.compileExpr(expr.left as Expr, subqueries, params)
+            subSql = this.compileSelectInto(subqueries[expr.subqueryIdx], params)
+            if expr.kind == ExprKind.NotInSubquery {
+                return ls + " NOT IN (" + subSql + ")"
+            }
+            return ls + " IN (" + subSql + ")"
+        }
+        if expr.kind == ExprKind.ExistsSubquery || expr.kind == ExprKind.NotExistsSubquery {
+            subSql = this.compileSelectInto(subqueries[expr.subqueryIdx], params)
+            if expr.kind == ExprKind.NotExistsSubquery {
+                return "NOT EXISTS (" + subSql + ")"
+            }
+            return "EXISTS (" + subSql + ")"
+        }
+        if expr.kind == ExprKind.ScalarSubquery {
+            subSql = this.compileSelectInto(subqueries[expr.subqueryIdx], params)
+            return "(" + subSql + ")"
+        }
+        if expr.kind == ExprKind.Between {
+            ls = this.compileExpr(expr.left as Expr, subqueries, params)
+            lo = this.compileExpr(expr.right as Expr, subqueries, params)
+            hi = this.compileExpr(expr.extra as Expr, subqueries, params)
+            return ls + " BETWEEN " + lo + " AND " + hi
+        }
+        if expr.kind == ExprKind.Like {
+            ls = this.compileExpr(expr.left as Expr, subqueries, params)
+            rs = this.compileExpr(expr.right as Expr, subqueries, params)
+            return ls + " LIKE " + rs
+        }
+        if expr.kind == ExprKind.ILike {
+            ls = this.compileExpr(expr.left as Expr, subqueries, params)
+            rs = this.compileExpr(expr.right as Expr, subqueries, params)
+            if this.supportsILike() {
+                return ls + " ILIKE " + rs
+            }
+            return "LOWER(" + ls + ") LIKE LOWER(" + rs + ")"
+        }
+        if expr.kind == ExprKind.Cast {
+            ls = this.compileExpr(expr.left as Expr, subqueries, params)
+            return "CAST(" + ls + " AS " + expr.castType + ")"
+        }
+        if expr.kind == ExprKind.CaseWhen {
+            condSql = this.compileExpr(expr.left as Expr, subqueries, params)
+            thenSql = this.compileExpr(expr.right as Expr, subqueries, params)
+            elseSql = this.compileExpr(expr.extra as Expr, subqueries, params)
+            return "CASE WHEN " + condSql + " THEN " + thenSql + " ELSE " + elseSql + " END"
+        }
+        if expr.kind == ExprKind.Func || expr.kind == ExprKind.FuncDistinct {
+            upName = expr.op.toUpper()
+            if upName == "STRING_AGG" && len(expr.args) >= 2 {
+                eSql = this.compileExpr(expr.args[0], subqueries, params)
+                sSql = this.compileExpr(expr.args[1], subqueries, params)
+                return this.stringAggSql(eSql, sSql)
+            }
+            sb = StrBuf()
+            sb.append(upName)
+            sb.append("(")
+            if expr.kind == ExprKind.FuncDistinct {
+                sb.append("DISTINCT ")
+            }
+            for i in range(len(expr.args)) {
+                if i > 0 { sb.append(", ") }
+                sb.append(this.compileExpr(expr.args[i], subqueries, params))
+            }
+            sb.append(")")
+            return sb.str()
+        }
+        if expr.kind == ExprKind.Window {
+            sb = StrBuf()
+            sb.append(expr.op.toUpper())
+            sb.append("(")
+            for i in range(len(expr.args)) {
+                if i > 0 { sb.append(", ") }
+                sb.append(this.compileExpr(expr.args[i], subqueries, params))
+            }
+            sb.append(") OVER (")
+            hasPart = false
+            if len(expr.partBy) > 0 {
+                sb.append("PARTITION BY ")
+                for i in range(len(expr.partBy)) {
+                    if i > 0 { sb.append(", ") }
+                    sb.append(this.compileExpr(expr.partBy[i], subqueries, params))
+                }
+                hasPart = true
+            }
+            if len(expr.winOrderCols) > 0 {
+                if hasPart { sb.append(" ") }
+                sb.append("ORDER BY ")
+                for i in range(len(expr.winOrderCols)) {
+                    if i > 0 { sb.append(", ") }
+                    sb.append(this.compileExpr(expr.winOrderCols[i], subqueries, params))
+                    if i < len(expr.winOrderDirs) && expr.winOrderDirs[i] == SortDir.Desc {
+                        sb.append(" DESC")
+                    } else {
+                        sb.append(" ASC")
+                    }
+                }
+            }
+            sb.append(")")
+            return sb.str()
+        }
+        throw ormErr(OrmErrorKind.Syntax, "unsupported expression kind: " + str(expr.kind))
+    }
+
+    ## Compile a QuerySpec into SQL appending parameters to `params` (supports recursive nested queries).
+    func compileSelectInto(spec: QuerySpec, params: List<SqlValue>) -> str {
+        sb = StrBuf()
+        # 1. CTEs (WITH / WITH RECURSIVE)
+        if len(spec.ctes) > 0 {
+            hasRec = false
+            for i in range(len(spec.ctes)) {
+                if spec.ctes[i].recursive { hasRec = true }
+            }
+            sb.append("WITH ")
+            if hasRec { sb.append("RECURSIVE ") }
+            for i in range(len(spec.ctes)) {
+                if i > 0 { sb.append(", ") }
+                cte = spec.ctes[i]
+                sb.append(this.quoteIdent(cte.name))
+                if len(cte.columns) > 0 {
+                    sb.append(" (")
+                    for ci in range(len(cte.columns)) {
+                        if ci > 0 { sb.append(", ") }
+                        sb.append(this.quoteIdent(cte.columns[ci]))
+                    }
+                    sb.append(")")
+                }
+                sb.append(" AS (")
+                if cte.subqueryIdx >= 0 {
+                    sb.append(this.compileSelectInto(spec.subqueries[cte.subqueryIdx], params))
+                } else {
+                    sb.append(this.rewriteRawSql(cte.rawSql, cte.rawParams, params))
+                }
+                sb.append(")")
+            }
+            sb.append(" ")
+        }
+
+        # 2. SELECT + DISTINCT / DISTINCT ON / MSSQL TOP
+        sb.append("SELECT ")
+        if spec.distinct {
+            if len(spec.distinctOn) > 0 && this.supportsDistinctOn() {
+                sb.append("DISTINCT ON (")
+                for i in range(len(spec.distinctOn)) {
+                    if i > 0 { sb.append(", ") }
+                    sb.append(this.compileExpr(spec.distinctOn[i], spec.subqueries, params))
+                }
+                sb.append(") ")
+            } else {
+                sb.append("DISTINCT ")
+            }
+        }
+        if this.usesFetchNextPagination() && spec.limitVal >= 0 && spec.offsetVal < 0 && len(spec.orderBy) == 0 {
+            sb.append("TOP (" + str(spec.limitVal) + ") ")
+        }
+
+        if len(spec.selects) == 0 {
+            sb.append("*")
+        } else {
+            for i in range(len(spec.selects)) {
+                if i > 0 { sb.append(", ") }
+                se = spec.selects[i]
+                sb.append(this.compileExpr(se, spec.subqueries, params))
+                if len(se.alias) > 0 {
+                    sb.append(" AS ")
+                    sb.append(this.quoteIdent(se.alias))
+                }
+            }
+        }
+
+        # 3. FROM
+        sb.append(" FROM ")
+        sb.append(this.quoteIdent(spec.table))
+        if len(spec.tableAlias) > 0 {
+            sb.append(" AS ")
+            sb.append(this.quoteIdent(spec.tableAlias))
+        }
+        hint = this.tableHintClause(spec.lockMode)
+        if len(hint) > 0 {
+            sb.append(hint)
+        }
+
+        # 4. JOINs
+        for i in range(len(spec.joins)) {
+            jn = spec.joins[i]
+            if jn.kind == JoinKind.Inner { sb.append(" INNER JOIN ") }
+            else if jn.kind == JoinKind.Left { sb.append(" LEFT JOIN ") }
+            else if jn.kind == JoinKind.Right { sb.append(" RIGHT JOIN ") }
+            else if jn.kind == JoinKind.FullOuter { sb.append(" FULL OUTER JOIN ") }
+            else if jn.kind == JoinKind.Cross { sb.append(" CROSS JOIN ") }
+            else if jn.kind == JoinKind.Lateral { sb.append(" LEFT JOIN LATERAL ") }
+
+            if jn.kind == JoinKind.Lateral && jn.subqueryIdx >= 0 {
+                sb.append("(")
+                sb.append(this.compileSelectInto(spec.subqueries[jn.subqueryIdx], params))
+                sb.append(") AS ")
+                sb.append(this.quoteIdent(jn.alias))
+                sb.append(" ON 1 = 1")
+            } else {
+                sb.append(this.quoteIdent(jn.table))
+                if len(jn.alias) > 0 {
+                    sb.append(" AS ")
+                    sb.append(this.quoteIdent(jn.alias))
+                }
+                if jn.kind != JoinKind.Cross && jn.onExpr != nil {
+                    sb.append(" ON ")
+                    sb.append(this.compileExpr(jn.onExpr as Expr, spec.subqueries, params))
+                }
+            }
+        }
+
+        # 5. WHERE
+        if len(spec.wheres) > 0 {
+            sb.append(" WHERE ")
+            for i in range(len(spec.wheres)) {
+                if i > 0 { sb.append(" AND ") }
+                sb.append(this.compileExpr(spec.wheres[i], spec.subqueries, params))
+            }
+        }
+
+        # 6. GROUP BY
+        if len(spec.groupBy) > 0 {
+            sb.append(" GROUP BY ")
+            for i in range(len(spec.groupBy)) {
+                if i > 0 { sb.append(", ") }
+                sb.append(this.compileExpr(spec.groupBy[i], spec.subqueries, params))
+            }
+        }
+
+        # 7. HAVING
+        if len(spec.havings) > 0 {
+            sb.append(" HAVING ")
+            for i in range(len(spec.havings)) {
+                if i > 0 { sb.append(" AND ") }
+                sb.append(this.compileExpr(spec.havings[i], spec.subqueries, params))
+            }
+        }
+
+        # 8. ORDER BY
+        if len(spec.orderBy) > 0 {
+            sb.append(" ORDER BY ")
+            for i in range(len(spec.orderBy)) {
+                if i > 0 { sb.append(", ") }
+                ord = spec.orderBy[i]
+                sb.append(this.compileExpr(ord.expr, spec.subqueries, params))
+                if ord.dir == SortDir.Desc {
+                    sb.append(" DESC")
+                } else {
+                    sb.append(" ASC")
+                }
+                if ord.hasNullsOrder {
+                    if ord.nullsFirst { sb.append(" NULLS FIRST") }
+                    else { sb.append(" NULLS LAST") }
+                }
+            }
+        }
+
+        # 9. Pagination (LIMIT / OFFSET / FETCH NEXT / FETCH FIRST)
+        if this.usesFetchNextPagination() {
+            if spec.offsetVal >= 0 || (spec.limitVal >= 0 && len(spec.orderBy) > 0) {
+                if len(spec.orderBy) == 0 {
+                    sb.append(" ORDER BY (SELECT NULL)")
+                }
+                off = spec.offsetVal
+                if off < 0 { off = 0 }
+                sb.append(" OFFSET " + str(off) + " ROWS")
+                if spec.limitVal >= 0 {
+                    sb.append(" FETCH NEXT " + str(spec.limitVal) + " ROWS ONLY")
+                }
+            }
+        } else if this.usesOraclePagination() {
+            if spec.offsetVal >= 0 {
+                sb.append(" OFFSET " + str(spec.offsetVal) + " ROWS")
+                if spec.limitVal >= 0 {
+                    sb.append(" FETCH NEXT " + str(spec.limitVal) + " ROWS ONLY")
+                }
+            } else if spec.limitVal >= 0 {
+                sb.append(" FETCH FIRST " + str(spec.limitVal) + " ROWS ONLY")
+            }
+        } else {
+            if spec.limitVal >= 0 {
+                sb.append(" LIMIT " + str(spec.limitVal))
+            }
+            if spec.offsetVal >= 0 {
+                if spec.limitVal < 0 && (this.kind() == DialectKind.Sqlite || this.kind() == DialectKind.Mysql || this.kind() == DialectKind.MariaDb) {
+                    sb.append(" LIMIT -1")
+                }
+                sb.append(" OFFSET " + str(spec.offsetVal))
+            }
+        }
+
+        # 10. Row-level locking
+        lk = this.lockClause(spec.lockMode)
+        if len(lk) > 0 {
+            sb.append(lk)
+        }
+        return sb.str()
+    }
+
+    ## Compile a SELECT QuerySpec into a CompiledSql statement.
+    ##
+    ## @param spec QuerySpec IR.
+    ## @return CompiledSql with SQL text and bound parameters.
+    func compileSelect(spec: QuerySpec) -> CompiledSql {
+        params = List<SqlValue>()
+        sql = this.compileSelectInto(spec, params)
+        return CompiledSql(sql, params, this.kind())
+    }
+
+    ## Compile a single-row INSERT statement with optional RETURNING / OUTPUT clause.
+    ##
+    ## @param table Target table name.
+    ## @param cols Ordered column names.
+    ## @param values Ordered SqlValue payloads matching cols.
+    ## @param returningCols Optional columns to return.
+    ## @return CompiledSql statement.
+    func compileInsert(table: str, cols: List<str>, values: List<SqlValue>, returningCols: List<str> = List<str>()) -> CompiledSql {
+        return this.compileInsertMany(table, cols, [values], returningCols)
+    }
+
+    ## Compile a multi-row batched INSERT statement.
+    ##
+    ## @param table Target table name.
+    ## @param cols Ordered column names.
+    ## @param rows Matrix of SqlValue lists (one per inserted row).
+    ## @param returningCols Optional columns to return.
+    ## @return CompiledSql statement.
+    func compileInsertMany(table: str, cols: List<str>, rows: List<List<SqlValue>>, returningCols: List<str> = List<str>()) -> CompiledSql {
+        if len(cols) == 0 || len(rows) == 0 {
+            throw ormErr(OrmErrorKind.Syntax, "INSERT requires at least one column and one row")
+        }
+        params = List<SqlValue>()
+        sb = StrBuf()
+        sb.append("INSERT INTO ")
+        sb.append(this.quoteIdent(table))
+        sb.append(" (")
+        for i in range(len(cols)) {
+            if i > 0 { sb.append(", ") }
+            sb.append(this.quoteIdent(cols[i]))
+        }
+        sb.append(")")
+        if len(returningCols) > 0 && this.supportsOutputInserted() {
+            sb.append(" OUTPUT ")
+            for i in range(len(returningCols)) {
+                if i > 0 { sb.append(", ") }
+                if returningCols[i] == "*" {
+                    sb.append("INSERTED.*")
+                } else {
+                    sb.append("INSERTED.")
+                    sb.append(this.quoteIdent(returningCols[i]))
+                }
+            }
+        }
+        sb.append(" VALUES ")
+        for ri in range(len(rows)) {
+            if ri > 0 { sb.append(", ") }
+            rowVals = rows[ri]
+            sb.append("(")
+            for ci in range(len(cols)) {
+                if ci > 0 { sb.append(", ") }
+                sb.append(this.bindParam(rowVals[ci], params))
+            }
+            sb.append(")")
+        }
+        if len(returningCols) > 0 && this.supportsReturning() {
+            sb.append(" RETURNING ")
+            for i in range(len(returningCols)) {
+                if i > 0 { sb.append(", ") }
+                if returningCols[i] == "*" {
+                    sb.append("*")
+                } else {
+                    sb.append(this.quoteIdent(returningCols[i]))
+                }
+            }
+        }
+        return CompiledSql(sb.str(), params, this.kind())
+    }
+
+    ## Compile a portable UPSERT statement (`ON CONFLICT`, `ON DUPLICATE KEY UPDATE`, or `MERGE INTO`).
+    ##
+    ## @param table Target table name.
+    ## @param cols Ordered column names.
+    ## @param values Ordered SqlValues matching cols.
+    ## @param conflictCols Unique/PK columns defining conflict identity.
+    ## @param updateCols Columns to update on conflict (if empty, DO NOTHING).
+    ## @param returningCols Optional RETURNING columns.
+    ## @return CompiledSql statement.
+    func compileUpsert(
+        table: str,
+        cols: List<str>,
+        values: List<SqlValue>,
+        conflictCols: List<str>,
+        updateCols: List<str>,
+        returningCols: List<str> = List<str>()
+    ) -> CompiledSql {
+        if this.supportsMergeUpsert() {
+            return this.compileMergeUpsert(table, cols, values, conflictCols, updateCols)
+        }
+        params = List<SqlValue>()
+        sb = StrBuf()
+        sb.append("INSERT INTO ")
+        sb.append(this.quoteIdent(table))
+        sb.append(" (")
+        for i in range(len(cols)) {
+            if i > 0 { sb.append(", ") }
+            sb.append(this.quoteIdent(cols[i]))
+        }
+        sb.append(") VALUES (")
+        for i in range(len(cols)) {
+            if i > 0 { sb.append(", ") }
+            sb.append(this.bindParam(values[i], params))
+        }
+        sb.append(")")
+
+        if this.supportsOnDuplicateKey() {
+            sb.append(" ON DUPLICATE KEY UPDATE ")
+            if len(updateCols) == 0 {
+                c0 = this.quoteIdent(cols[0])
+                sb.append(c0 + " = " + c0)
+            } else {
+                for i in range(len(updateCols)) {
+                    if i > 0 { sb.append(", ") }
+                    uc = this.quoteIdent(updateCols[i])
+                    sb.append(uc + " = VALUES(" + uc + ")")
+                }
+            }
+        } else {
+            sb.append(" ON CONFLICT (")
+            for i in range(len(conflictCols)) {
+                if i > 0 { sb.append(", ") }
+                sb.append(this.quoteIdent(conflictCols[i]))
+            }
+            sb.append(")")
+            if len(updateCols) == 0 {
+                sb.append(" DO NOTHING")
+            } else {
+                sb.append(" DO UPDATE SET ")
+                for i in range(len(updateCols)) {
+                    if i > 0 { sb.append(", ") }
+                    uc = this.quoteIdent(updateCols[i])
+                    sb.append(uc + " = EXCLUDED." + uc)
+                }
+            }
+        }
+
+        if len(returningCols) > 0 && this.supportsReturning() {
+            sb.append(" RETURNING ")
+            for i in range(len(returningCols)) {
+                if i > 0 { sb.append(", ") }
+                if returningCols[i] == "*" { sb.append("*") }
+                else { sb.append(this.quoteIdent(returningCols[i])) }
+            }
+        }
+        return CompiledSql(sb.str(), params, this.kind())
+    }
+
+    ## Compile ANSI/MSSQL/Oracle `MERGE INTO` upsert statement.
+    func compileMergeUpsert(
+        table: str,
+        cols: List<str>,
+        values: List<SqlValue>,
+        conflictCols: List<str>,
+        updateCols: List<str>
+    ) -> CompiledSql {
+        params = List<SqlValue>()
+        sb = StrBuf()
+        sb.append("MERGE INTO ")
+        sb.append(this.quoteIdent(table))
+        sb.append(" AS t USING (SELECT ")
+        for i in range(len(cols)) {
+            if i > 0 { sb.append(", ") }
+            sb.append(this.bindParam(values[i], params))
+            sb.append(" AS ")
+            sb.append(this.quoteIdent(cols[i]))
+        }
+        if this.kind() == DialectKind.Oracle {
+            sb.append(" FROM DUAL")
+        }
+        sb.append(") AS s ON (")
+        for i in range(len(conflictCols)) {
+            if i > 0 { sb.append(" AND ") }
+            cc = this.quoteIdent(conflictCols[i])
+            sb.append("t." + cc + " = s." + cc)
+        }
+        sb.append(")")
+        if len(updateCols) > 0 {
+            sb.append(" WHEN MATCHED THEN UPDATE SET ")
+            for i in range(len(updateCols)) {
+                if i > 0 { sb.append(", ") }
+                uc = this.quoteIdent(updateCols[i])
+                sb.append("t." + uc + " = s." + uc)
+            }
+        }
+        sb.append(" WHEN NOT MATCHED THEN INSERT (")
+        for i in range(len(cols)) {
+            if i > 0 { sb.append(", ") }
+            sb.append(this.quoteIdent(cols[i]))
+        }
+        sb.append(") VALUES (")
+        for i in range(len(cols)) {
+            if i > 0 { sb.append(", ") }
+            sb.append("s." + this.quoteIdent(cols[i]))
+        }
+        sb.append(");")
+        return CompiledSql(sb.str(), params, this.kind())
+    }
+
+    ## Compile a parameterized UPDATE statement with optional WHERE and RETURNING clauses.
+    ##
+    ## @param table Target table name.
+    ## @param cols Columns to update.
+    ## @param values Parameter values matching cols.
+    ## @param wheres WHERE predicate expressions.
+    ## @param returningCols Optional RETURNING columns.
+    ## @return CompiledSql statement.
+    func compileUpdate(
+        table: str,
+        cols: List<str>,
+        values: List<SqlValue>,
+        wheres: List<Expr>,
+        returningCols: List<str> = List<str>()
+    ) -> CompiledSql {
+        if len(cols) == 0 {
+            throw ormErr(OrmErrorKind.Syntax, "UPDATE requires at least one column assignment")
+        }
+        params = List<SqlValue>()
+        emptySubs = List<QuerySpec>()
+        sb = StrBuf()
+        sb.append("UPDATE ")
+        sb.append(this.quoteIdent(table))
+        sb.append(" SET ")
+        for i in range(len(cols)) {
+            if i > 0 { sb.append(", ") }
+            sb.append(this.quoteIdent(cols[i]))
+            sb.append(" = ")
+            sb.append(this.bindParam(values[i], params))
+        }
+        if len(returningCols) > 0 && this.supportsOutputInserted() {
+            sb.append(" OUTPUT ")
+            for i in range(len(returningCols)) {
+                if i > 0 { sb.append(", ") }
+                if returningCols[i] == "*" { sb.append("INSERTED.*") }
+                else { sb.append("INSERTED." + this.quoteIdent(returningCols[i])) }
+            }
+        }
+        if len(wheres) > 0 {
+            sb.append(" WHERE ")
+            for i in range(len(wheres)) {
+                if i > 0 { sb.append(" AND ") }
+                sb.append(this.compileExpr(wheres[i], emptySubs, params))
+            }
+        }
+        if len(returningCols) > 0 && this.supportsReturning() {
+            sb.append(" RETURNING ")
+            for i in range(len(returningCols)) {
+                if i > 0 { sb.append(", ") }
+                if returningCols[i] == "*" { sb.append("*") }
+                else { sb.append(this.quoteIdent(returningCols[i])) }
+            }
+        }
+        return CompiledSql(sb.str(), params, this.kind())
+    }
+
+    ## Compile a parameterized DELETE statement with optional WHERE and RETURNING clauses.
+    ##
+    ## @param table Target table name.
+    ## @param wheres WHERE predicate expressions.
+    ## @param returningCols Optional RETURNING columns.
+    ## @return CompiledSql statement.
+    func compileDelete(table: str, wheres: List<Expr>, returningCols: List<str> = List<str>()) -> CompiledSql {
+        params = List<SqlValue>()
+        emptySubs = List<QuerySpec>()
+        sb = StrBuf()
+        sb.append("DELETE FROM ")
+        sb.append(this.quoteIdent(table))
+        if len(wheres) > 0 {
+            sb.append(" WHERE ")
+            for i in range(len(wheres)) {
+                if i > 0 { sb.append(" AND ") }
+                sb.append(this.compileExpr(wheres[i], emptySubs, params))
+            }
+        }
+        if len(returningCols) > 0 && this.supportsReturning() {
+            sb.append(" RETURNING ")
+            for i in range(len(returningCols)) {
+                if i > 0 { sb.append(", ") }
+                if returningCols[i] == "*" { sb.append("*") }
+                else { sb.append(this.quoteIdent(returningCols[i])) }
+            }
+        }
+        return CompiledSql(sb.str(), params, this.kind())
+    }
+
+    ## Compile a CREATE TABLE DDL statement from TableMeta.
+    ##
+    ## @param meta Table schema metadata.
+    ## @param ifNotExists Emit `IF NOT EXISTS` when supported.
+    ## @return DDL SQL string.
+    virtual func compileCreateTable(meta: TableMeta, ifNotExists: bool = true) -> str {
+        sb = StrBuf()
+        sb.append("CREATE TABLE ")
+        if ifNotExists { sb.append("IF NOT EXISTS ") }
+        sb.append(this.quoteIdent(meta.tableName))
+        sb.append(" (")
+        for i in range(len(meta.columns)) {
+            if i > 0 { sb.append(", ") }
+            sb.append(this.columnDefSql(meta.columns[i]))
+        }
+        for i in range(len(meta.foreignKeys)) {
+            fk = meta.foreignKeys[i]
+            sb.append(", FOREIGN KEY (")
+            sb.append(this.quoteIdent(fk.column))
+            sb.append(") REFERENCES ")
+            sb.append(this.quoteIdent(fk.refTable))
+            sb.append(" (")
+            sb.append(this.quoteIdent(fk.refColumn))
+            sb.append(") ON DELETE ")
+            sb.append(fk.onDelete)
+            sb.append(" ON UPDATE ")
+            sb.append(fk.onUpdate)
+        }
+        for i in range(len(meta.checks)) {
+            chk = meta.checks[i]
+            sb.append(", CONSTRAINT ")
+            sb.append(this.quoteIdent(chk.name))
+            sb.append(" CHECK (")
+            sb.append(chk.expr)
+            sb.append(")")
+        }
+        sb.append(")")
+        return sb.str()
+    }
+
+    ## Compile a CREATE [UNIQUE] INDEX DDL statement.
+    ##
+    ## @param table Table name.
+    ## @param idx Index metadata.
+    ## @param ifNotExists Emit `IF NOT EXISTS` when supported.
+    ## @return DDL SQL string.
+    virtual func compileCreateIndex(table: str, idx: IndexMeta, ifNotExists: bool = true) -> str {
+        sb = StrBuf()
+        sb.append("CREATE ")
+        if idx.unique { sb.append("UNIQUE ") }
+        sb.append("INDEX ")
+        if ifNotExists { sb.append("IF NOT EXISTS ") }
+        sb.append(this.quoteIdent(idx.name))
+        sb.append(" ON ")
+        sb.append(this.quoteIdent(table))
+        sb.append(" (")
+        for i in range(len(idx.columns)) {
+            if i > 0 { sb.append(", ") }
+            sb.append(this.quoteIdent(idx.columns[i]))
+        }
+        sb.append(")")
+        if len(idx.whereClause) > 0 {
+            sb.append(" WHERE ")
+            sb.append(idx.whereClause)
+        }
+        return sb.str()
+    }
+
+    ## Compile a DROP TABLE DDL statement.
+    ##
+    ## @param table Table name.
+    ## @param ifExists Emit `IF EXISTS` when supported.
+    ## @return DDL SQL string.
+    virtual func compileDropTable(table: str, ifExists: bool = true) -> str {
+        if ifExists {
+            return "DROP TABLE IF EXISTS " + this.quoteIdent(table)
+        }
+        return "DROP TABLE " + this.quoteIdent(table)
+    }
+}

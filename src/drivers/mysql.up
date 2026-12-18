@@ -1,0 +1,638 @@
+# up.orm: Pure-up MySQL 8 and MariaDB Wire Protocol driver (Handshake v10, mysql_native_password / caching_sha2_password, COM_QUERY, COM_STMT_PREPARE/EXECUTE)
+
+import bytes
+import crypto
+import encoding
+import tcp
+import {
+    DialectKind,
+    ExecResult,
+    OrmErrorKind,
+    ResultSet,
+    SqlType,
+    SqlValue,
+    emptyResultSet,
+    ormErr,
+    sqlInt,
+    sqlNull,
+    sqlStr
+} from types
+import { DbDriver, DsnConfig, parseDsn } from driver
+
+## MySQL client capability flags (CLIENT_PROTOCOL_41 | CLIENT_SECURE_CONNECTION | CLIENT_PLUGIN_AUTH | CLIENT_CONNECT_WITH_DB | CLIENT_DEPRECATE_EOF).
+const MYSQL_CAP_DEFAULT: int = 17309704
+
+## MySQL command byte constants.
+const MYSQL_COM_QUIT: int = 1
+## MySQL COM_QUERY command byte.
+const MYSQL_COM_QUERY: int = 3
+## MySQL COM_PING command byte.
+const MYSQL_COM_PING: int = 14
+## MySQL COM_STMT_PREPARE command byte.
+const MYSQL_COM_STMT_PREPARE: int = 22
+## MySQL COM_STMT_EXECUTE command byte.
+const MYSQL_COM_STMT_EXECUTE: int = 23
+## MySQL COM_STMT_CLOSE command byte.
+const MYSQL_COM_STMT_CLOSE: int = 25
+
+## Parsed MySQL Initial Handshake v10 server greeting.
+class MysqlHandshakeV10 {
+    protocolVersion: int
+    serverVersion: str
+    connectionId: int
+    capabilities: int
+    charset: int
+    statusFlags: int
+    authPluginName: str
+    authSalt: Bytes
+
+    ## Create a MysqlHandshakeV10 descriptor.
+    func init() {
+        this.protocolVersion = 10
+        this.serverVersion = ""
+        this.connectionId = 0
+        this.capabilities = 0
+        this.charset = 45
+        this.statusFlags = 0
+        this.authPluginName = "caching_sha2_password"
+        this.authSalt = bytes.alloc(0)
+    }
+}
+
+## Decoded MySQL wire packet (3-byte LE length + 1-byte seqId + payload).
+class MysqlPacket {
+    seqId: int
+    payload: Bytes
+
+    ## Create a MysqlPacket.
+    ##
+    ## @param seqId Packet sequence ID (0..255).
+    ## @param payload Packet body bytes.
+    func init(seqId: int, payload: Bytes) {
+        this.seqId = seqId
+        this.payload = payload
+    }
+}
+
+## Append a little-endian 16-bit integer to a byte list.
+func myPushLe16(buf: List<int>, v: int) {
+    buf.push(v & 255)
+    buf.push((v >> 8) & 255)
+}
+
+## Append a little-endian 32-bit integer to a byte list.
+func myPushLe32(buf: List<int>, v: int) {
+    buf.push(v & 255)
+    buf.push((v >> 8) & 255)
+    buf.push((v >> 16) & 255)
+    buf.push((v >> 24) & 255)
+}
+
+## Append a MySQL length-encoded integer into a byte list.
+func myPushLenEncInt(buf: List<int>, v: int) {
+    if v < 251 {
+        buf.push(v)
+    } else if v < 65536 {
+        buf.push(252)
+        myPushLe16(buf, v)
+    } else if v < 16777216 {
+        buf.push(253)
+        buf.push(v & 255)
+        buf.push((v >> 8) & 255)
+        buf.push((v >> 16) & 255)
+    } else {
+        buf.push(254)
+        myPushLe32(buf, v)
+        myPushLe32(buf, (v >> 32))
+    }
+}
+
+## Read a MySQL length-encoded integer from Bytes at `off`, returning `[value, nextOffset]`.
+func myReadLenEncInt(b: Bytes, off: int) -> List<int> {
+    if off >= b.len() { return [0, off] }
+    first = b.get(off)
+    if first < 251 { return [first, off + 1] }
+    if first == 251 { return [-1, off + 1] }
+    if first == 252 && off + 3 <= b.len() {
+        return [b.get(off + 1) | (b.get(off + 2) << 8), off + 3]
+    }
+    if first == 253 && off + 4 <= b.len() {
+        return [b.get(off + 1) | (b.get(off + 2) << 8) | (b.get(off + 3) << 16), off + 4]
+    }
+    if first == 254 && off + 9 <= b.len() {
+        lo = b.get(off + 1) | (b.get(off + 2) << 8) | (b.get(off + 3) << 16) | (b.get(off + 4) << 24)
+        hi = b.get(off + 5) | (b.get(off + 6) << 8) | (b.get(off + 7) << 16) | (b.get(off + 8) << 24)
+        return [lo | (hi << 32), off + 9]
+    }
+    return [0, off + 1]
+}
+
+## Materialize a byte list into Bytes.
+func myListToBytes(buf: List<int>) -> Bytes {
+    out = bytes.alloc(len(buf))
+    for i in range(len(buf)) {
+        _ = out.set(i, buf[i] & 255)
+    }
+    return out
+}
+
+## Wrap a MySQL packet payload with its 3-byte LE length header and 1-byte sequence ID.
+##
+## @param seqId Packet sequence ID.
+## @param payload Raw packet body bytes.
+## @return Framed MySQL wire packet.
+func mysqlFramePacket(seqId: int, payload: Bytes) -> Bytes {
+    n = payload.len()
+    out = bytes.alloc(4 + n)
+    _ = out.set(0, n & 255)
+    _ = out.set(1, (n >> 8) & 255)
+    _ = out.set(2, (n >> 16) & 255)
+    _ = out.set(3, seqId & 255)
+    for i in range(n) {
+        _ = out.set(4 + i, payload.get(i))
+    }
+    return out
+}
+
+## Decode a hex string into raw Bytes (100% NUL-byte safe).
+func myHexToBytes(h: str) -> Bytes {
+    n = len(h) / 2
+    out = bytes.alloc(n)
+    for i in range(n) {
+        hi = h.byteAt(i * 2)
+        lo = h.byteAt(i * 2 + 1)
+        hv = 0
+        if hi >= 48 && hi <= 57 { hv = hi - 48 }
+        else if hi >= 97 && hi <= 102 { hv = hi - 87 }
+        else if hi >= 65 && hi <= 70 { hv = hi - 55 }
+        lv = 0
+        if lo >= 48 && lo <= 57 { lv = lo - 48 }
+        else if lo >= 97 && lo <= 102 { lv = lo - 87 }
+        else if lo >= 65 && lo <= 70 { lv = lo - 55 }
+        _ = out.set(i, (hv << 4) | lv)
+    }
+    return out
+}
+
+## Decode a base64 string into raw Bytes (100% NUL-byte safe, exact RFC 4648 length).
+func myB64ToBytes(s: str) -> Bytes {
+    return encoding.base64DecodeBytes(s)
+}
+
+## Compute MySQL 8 `caching_sha2_password` auth scramble: `XOR(SHA256(pwd), SHA256(SHA256(SHA256(pwd)) || salt))`.
+##
+## @param password Cleartext password string.
+## @param salt 20-byte server nonce from Handshake v10.
+## @return 32-byte scrambled auth token (empty if password is empty).
+func mysqlCachingSha2Scramble(password: str, salt: Bytes) -> Bytes {
+    if len(password) == 0 { return bytes.alloc(0) }
+    stage1 = myHexToBytes(crypto.sha256(password))
+    stage2 = myHexToBytes(crypto.sha256(stage1.toStr()))
+    combined = bytes.alloc(stage2.len() + salt.len())
+    for i in range(stage2.len()) { _ = combined.set(i, stage2.get(i)) }
+    for i in range(salt.len()) { _ = combined.set(stage2.len() + i, salt.get(i)) }
+    stage3 = myHexToBytes(crypto.sha256(combined.toStr()))
+    out = bytes.alloc(32)
+    for i in range(32) {
+        _ = out.set(i, stage1.get(i) ^ stage3.get(i))
+    }
+    return out
+}
+
+## Compute legacy `mysql_native_password` auth scramble: `XOR(SHA1(pwd), SHA1(salt || SHA1(SHA1(pwd))))`.
+##
+## @param password Cleartext password string.
+## @param salt 20-byte server nonce from Handshake v10.
+## @return 20-byte scrambled auth token.
+func mysqlNativePasswordScramble(password: str, salt: Bytes) -> Bytes {
+    if len(password) == 0 { return bytes.alloc(0) }
+    stage1 = myB64ToBytes(crypto.sha1B64(password))
+    stage2 = myB64ToBytes(crypto.sha1B64(stage1.toStr()))
+    combined = bytes.alloc(salt.len() + stage2.len())
+    for i in range(salt.len()) { _ = combined.set(i, salt.get(i)) }
+    for i in range(stage2.len()) { _ = combined.set(salt.len() + i, stage2.get(i)) }
+    stage3 = myB64ToBytes(crypto.sha1B64(combined.toStr()))
+    n = stage1.len()
+    if stage3.len() < n { n = stage3.len() }
+    out = bytes.alloc(n)
+    for i in range(n) {
+        _ = out.set(i, stage1.get(i) ^ stage3.get(i))
+    }
+    return out
+}
+
+## Parse a MySQL Initial Handshake v10 payload.
+##
+## @param payload Server greeting packet payload.
+## @return Decoded MysqlHandshakeV10 descriptor.
+func mysqlParseHandshakeV10(payload: Bytes) -> MysqlHandshakeV10 {
+    hs = MysqlHandshakeV10()
+    n = payload.len()
+    if n < 15 { return hs }
+    hs.protocolVersion = payload.get(0)
+    off = 1
+    sb = StrBuf()
+    while off < n && payload.get(off) != 0 {
+        sb.append(chr(payload.get(off)))
+        off += 1
+    }
+    hs.serverVersion = sb.str()
+    off += 1
+    if off + 4 <= n {
+        hs.connectionId = payload.get(off) | (payload.get(off + 1) << 8) | (payload.get(off + 2) << 16) | (payload.get(off + 3) << 24)
+        off += 4
+    }
+    salt = List<int>()
+    for i in range(8) {
+        if off + i < n { salt.push(payload.get(off + i)) }
+    }
+    off += 9
+    capLo = 0
+    if off + 2 <= n {
+        capLo = payload.get(off) | (payload.get(off + 1) << 8)
+        off += 2
+    }
+    if off < n {
+        hs.charset = payload.get(off)
+        off += 1
+    }
+    if off + 2 <= n {
+        hs.statusFlags = payload.get(off) | (payload.get(off + 1) << 8)
+        off += 2
+    }
+    capHi = 0
+    if off + 2 <= n {
+        capHi = payload.get(off) | (payload.get(off + 1) << 8)
+        off += 2
+    }
+    hs.capabilities = capLo | (capHi << 16)
+    authLen = 0
+    if off < n {
+        authLen = payload.get(off)
+        off += 1
+    }
+    off += 10
+    part2Len = 12
+    if authLen > 8 { part2Len = authLen - 9 }
+    if part2Len > 12 { part2Len = 12 }
+    for i in range(part2Len) {
+        if off + i < n && payload.get(off + i) != 0 {
+            salt.push(payload.get(off + i))
+        }
+    }
+    off += part2Len + 1
+    if off < n {
+        pb = StrBuf()
+        while off < n && payload.get(off) != 0 {
+            pb.append(chr(payload.get(off)))
+            off += 1
+        }
+        if len(pb.str()) > 0 { hs.authPluginName = pb.str() }
+    }
+    hs.authSalt = myListToBytes(salt)
+    return hs
+}
+
+## Encode a MySQL HandshakeResponse41 packet.
+##
+## @param user Database user.
+## @param authResp Scrambled password token.
+## @param database Target database schema name.
+## @param pluginName Auth plugin name ("caching_sha2_password" or "mysql_native_password").
+## @return Encoded packet body (frame with seqId=1 via `mysqlFramePacket`).
+func mysqlEncodeHandshakeResponse41(user: str, authResp: Bytes, database: str, pluginName: str) -> Bytes {
+    buf = List<int>()
+    myPushLe32(buf, MYSQL_CAP_DEFAULT)
+    myPushLe32(buf, 16777216)
+    buf.push(45)
+    for i in range(23) { buf.push(0) }
+    for i in range(len(user)) { buf.push(user.byteAt(i)) }
+    buf.push(0)
+    buf.push(authResp.len())
+    for i in range(authResp.len()) { buf.push(authResp.get(i)) }
+    for i in range(len(database)) { buf.push(database.byteAt(i)) }
+    buf.push(0)
+    for i in range(len(pluginName)) { buf.push(pluginName.byteAt(i)) }
+    buf.push(0)
+    return myListToBytes(buf)
+}
+
+## Encode a `COM_QUERY` or `COM_STMT_PREPARE` command packet.
+##
+## @param cmd Command byte (MYSQL_COM_QUERY or MYSQL_COM_STMT_PREPARE).
+## @param sql SQL statement text.
+## @return Framed MySQL packet with seqId=0.
+func mysqlEncodeTextCmd(cmd: int, sql: str) -> Bytes {
+    body = bytes.alloc(1 + len(sql))
+    _ = body.set(0, cmd)
+    for i in range(len(sql)) {
+        _ = body.set(1 + i, sql.byteAt(i))
+    }
+    return mysqlFramePacket(0, body)
+}
+
+## Escape a SqlValue literal safely when substituting into a text-protocol statement fallback.
+func mysqlQuoteValue(v: SqlValue) -> str {
+    if v.isNull() { return "NULL" }
+    if v.kind == SqlType.Bool {
+        if v.boolVal { return "1" }
+        return "0"
+    }
+    if v.kind == SqlType.Int64 { return str(v.intVal) }
+    if v.kind == SqlType.Float64 { return str(v.floatVal) }
+    if v.kind == SqlType.Bytes { return "X'" + v.blobVal.toHex() + "'" }
+    esc = v.asStr().replace("\\", "\\\\").replace("'", "\\'")
+    return "'" + esc + "'"
+}
+
+## Bind `?` placeholders for MySQL text protocol fallback while respecting quoted string literals.
+func mysqlBindTextParams(sql: str, params: List<SqlValue>) -> str {
+    if len(params) == 0 { return sql }
+    sb = StrBuf()
+    pIdx = 0
+    inSingle = false
+    n = len(sql)
+    for i in range(n) {
+        b = sql.byteAt(i)
+        if b == 39 {
+            inSingle = !inSingle
+            sb.append("'")
+        } else if b == 63 && !inSingle && pIdx < len(params) {
+            sb.append(mysqlQuoteValue(params[pIdx]))
+            pIdx += 1
+        } else {
+            sb.append(chr(b))
+        }
+    }
+    return sb.str()
+}
+
+## Pure-`up` MySQL 8 / MariaDB native TCP wire protocol driver.
+class MysqlDriver : DbDriver {
+    dsn: DsnConfig
+    isMariaDb: bool
+    stream: TcpStream?
+    opened: bool
+    readBuf: List<int>
+    readPos: int
+    serverVersion: str
+
+    ## Open and authenticate a MySQL 8 or MariaDB wire connection from a DSN URI.
+    ##
+    ## @param dsnUri MySQL URI (`mysql://user:pass@host:3306/dbname`).
+    ## @param isMariaDb Set true to enable MariaDB dialect (`RETURNING` support).
+    ## @param timeoutMs Connection and socket timeout in milliseconds.
+    func init(dsnUri: str, isMariaDb: bool = false, timeoutMs: int = 5000) {
+        this.dsn = parseDsn(dsnUri, 3306)
+        this.isMariaDb = isMariaDb
+        this.stream = nil
+        this.opened = false
+        this.readBuf = List<int>()
+        this.readPos = 0
+        this.serverVersion = ""
+
+        st = tcp.connect(this.dsn.host, this.dsn.port, timeoutMs)
+        if !st.isValid() {
+            throw ormErr(OrmErrorKind.Connection, "failed to connect to MySQL at " + this.dsn.host + ":" + str(this.dsn.port))
+        }
+        _ = st.setNoDelay(true)
+        _ = st.setTimeout(timeoutMs, timeoutMs)
+        this.stream = st
+        this.opened = true
+        this.handshake()
+    }
+
+    ## Return DialectKind.MariaDb or DialectKind.Mysql.
+    override func dialectKind() -> int {
+        if this.isMariaDb { return DialectKind.MariaDb }
+        return DialectKind.Mysql
+    }
+
+    ## Return "mariadb-wire" or "mysql-wire".
+    override func driverName() -> str {
+        if this.isMariaDb { return "mariadb-wire" }
+        return "mysql-wire"
+    }
+
+    ## Return true while socket is open.
+    override func isOpen() -> bool { return this.opened && this.stream != nil }
+
+    ## Send `COM_PING` to verify MySQL server liveness.
+    override func ping() -> bool {
+        if !this.isOpen() { return false }
+        try {
+            body = bytes.alloc(1)
+            _ = body.set(0, MYSQL_COM_PING)
+            this.sendBytes(mysqlFramePacket(0, body))
+            pkt = this.readPacket()
+            return pkt.payload.len() > 0 && pkt.payload.get(0) == 0
+        } catch e {
+            return false
+        }
+    }
+
+    ## Send `COM_QUIT` and close the TCP connection.
+    override func close() {
+        if this.opened && this.stream != nil {
+            st = this.stream as TcpStream
+            try {
+                body = bytes.alloc(1)
+                _ = body.set(0, MYSQL_COM_QUIT)
+                this.sendBytes(mysqlFramePacket(0, body))
+            } catch e {
+                _ = 0
+            }
+            _ = st.close()
+            this.stream = nil
+            this.opened = false
+        }
+    }
+
+    ## Write raw bytes to the TCP socket.
+    func sendBytes(data: Bytes) {
+        if !this.isOpen() {
+            throw ormErr(OrmErrorKind.Connection, "MySQL connection is closed")
+        }
+        st = this.stream as TcpStream
+        if st.writeAll(data.toStr()) < 0 {
+            this.opened = false
+            throw ormErr(OrmErrorKind.Connection, "MySQL socket write failed")
+        }
+    }
+
+    ## Read exactly `n` bytes from the buffered stream.
+    func readExact(n: int) -> Bytes {
+        if !this.isOpen() {
+            throw ormErr(OrmErrorKind.Connection, "MySQL connection is closed")
+        }
+        st = this.stream as TcpStream
+        while len(this.readBuf) - this.readPos < n {
+            chunk = st.read(4096)
+            if len(chunk) == 0 {
+                this.opened = false
+                throw ormErr(OrmErrorKind.Connection, "MySQL server closed connection unexpectedly")
+            }
+            for i in range(len(chunk)) {
+                this.readBuf.push(chunk.byteAt(i))
+            }
+        }
+        out = bytes.alloc(n)
+        for i in range(n) {
+            _ = out.set(i, this.readBuf[this.readPos + i])
+        }
+        this.readPos += n
+        if this.readPos >= len(this.readBuf) {
+            this.readBuf = List<int>()
+            this.readPos = 0
+        }
+        return out
+    }
+
+    ## Read the next framed MySQL packet.
+    func readPacket() -> MysqlPacket {
+        hdr = this.readExact(4)
+        plen = hdr.get(0) | (hdr.get(1) << 8) | (hdr.get(2) << 16)
+        seq = hdr.get(3)
+        payload = bytes.alloc(0)
+        if plen > 0 {
+            payload = this.readExact(plen)
+        }
+        return MysqlPacket(seq, payload)
+    }
+
+    ## Decode an ERR packet (`0xFF`) and throw a structured OrmError.
+    func throwErrPacket(payload: Bytes, sql: str = "") {
+        errCode = 0
+        if payload.len() >= 3 {
+            errCode = payload.get(1) | (payload.get(2) << 8)
+        }
+        sqlState = ""
+        msgStart = 3
+        if payload.len() >= 9 && payload.get(3) == 35 {
+            sbSt = StrBuf()
+            for i in range(4, 9) { sbSt.append(chr(payload.get(i))) }
+            sqlState = sbSt.str()
+            msgStart = 9
+        }
+        sbMsg = StrBuf()
+        for i in range(msgStart, payload.len()) {
+            sbMsg.append(chr(payload.get(i)))
+        }
+        kind = OrmErrorKind.Query
+        if sqlState.startsWith("23") { kind = OrmErrorKind.Constraint }
+        else if sqlState.startsWith("42") { kind = OrmErrorKind.Syntax }
+        throw ormErr(kind, "MySQL(" + str(errCode) + "): " + sbMsg.str(), sqlState, sql)
+    }
+
+    ## Execute MySQL Handshake v10 + authentication negotiation.
+    func handshake() {
+        greeting = this.readPacket()
+        if greeting.payload.len() > 0 && greeting.payload.get(0) == 255 {
+            this.throwErrPacket(greeting.payload)
+        }
+        hs = mysqlParseHandshakeV10(greeting.payload)
+        this.serverVersion = hs.serverVersion
+        if hs.serverVersion.toLower().contains("mariadb") {
+            this.isMariaDb = true
+        }
+        authTok = bytes.alloc(0)
+        if hs.authPluginName == "mysql_native_password" {
+            authTok = mysqlNativePasswordScramble(this.dsn.password, hs.authSalt)
+        } else {
+            authTok = mysqlCachingSha2Scramble(this.dsn.password, hs.authSalt)
+        }
+        user = this.dsn.user
+        if len(user) == 0 { user = "root" }
+        resp = mysqlEncodeHandshakeResponse41(user, authTok, this.dsn.database, hs.authPluginName)
+        this.sendBytes(mysqlFramePacket(1, resp))
+
+        reply = this.readPacket()
+        if reply.payload.len() > 0 && reply.payload.get(0) == 255 {
+            this.throwErrPacket(reply.payload)
+        }
+    }
+
+    ## Execute a query via `COM_QUERY` and decode OK or ResultSet packets.
+    override func query(sql: str, params: List<SqlValue>) -> ResultSet {
+        boundSql = mysqlBindTextParams(sql, params)
+        this.sendBytes(mysqlEncodeTextCmd(MYSQL_COM_QUERY, boundSql))
+        first = this.readPacket()
+        if first.payload.len() == 0 { return emptyResultSet() }
+        tag = first.payload.get(0)
+        if tag == 255 {
+            this.throwErrPacket(first.payload, sql)
+        }
+        if tag == 0 {
+            affPair = myReadLenEncInt(first.payload, 1)
+            lidPair = myReadLenEncInt(first.payload, affPair[1])
+            return ResultSet(List<str>(), List<List<SqlValue>>(), affPair[0], lidPair[0])
+        }
+        colCountPair = myReadLenEncInt(first.payload, 0)
+        colCount = colCountPair[0]
+        cols = List<str>()
+        for ci in range(colCount) {
+            colPkt = this.readPacket()
+            # ColumnDefinition41: catalog, schema, table, org_table, name
+            off = 0
+            colName = "col_" + str(ci)
+            for fieldIdx in range(5) {
+                lp = myReadLenEncInt(colPkt.payload, off)
+                flen = lp[0]
+                off = lp[1]
+                if flen > 0 {
+                    if fieldIdx == 4 {
+                        sb = StrBuf()
+                        for k in range(flen) {
+                            if off + k < colPkt.payload.len() {
+                                sb.append(chr(colPkt.payload.get(off + k)))
+                            }
+                        }
+                        colName = sb.str()
+                    }
+                    off += flen
+                }
+            }
+            cols.push(colName)
+        }
+        rawRows = List<List<SqlValue>>()
+        while true {
+            rp = this.readPacket()
+            if rp.payload.len() == 0 { break }
+            b0 = rp.payload.get(0)
+            if b0 == 254 && rp.payload.len() < 9 { break }
+            if b0 == 255 { this.throwErrPacket(rp.payload, sql) }
+            rowVals = List<SqlValue>()
+            off = 0
+            for ci in range(colCount) {
+                if off >= rp.payload.len() {
+                    rowVals.push(sqlNull())
+                    continue
+                }
+                if rp.payload.get(off) == 251 {
+                    rowVals.push(sqlNull())
+                    off += 1
+                    continue
+                }
+                lp = myReadLenEncInt(rp.payload, off)
+                flen = lp[0]
+                off = lp[1]
+                sb = StrBuf()
+                for k in range(flen) {
+                    if off + k < rp.payload.len() {
+                        sb.append(chr(rp.payload.get(off + k)))
+                    }
+                }
+                rowVals.push(sqlStr(sb.str()))
+                off += flen
+            }
+            rawRows.push(rowVals)
+        }
+        return ResultSet(cols, rawRows, 0, 0)
+    }
+
+    ## Execute a DML/DDL statement returning affected rows and `LAST_INSERT_ID()`.
+    override func execute(sql: str, params: List<SqlValue>) -> ExecResult {
+        rs = this.query(sql, params)
+        return ExecResult(rs.affectedRows, rs.lastInsertId, rs)
+    }
+}

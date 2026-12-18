@@ -1,0 +1,125 @@
+# up.orm Quickstart: Declarative models, SQLite/Memory execution, upquery SQL pushdown, RAII transactions, and relation preloading
+
+import reflect
+import {
+    ColumnMeta,
+    IsolationLevel,
+    SqlValue,
+    col,
+    dbMemory,
+    dbSqlite,
+    fnCount,
+    fnSum,
+    schemaFromTypeInfo,
+    sqlBool,
+    sqlFloat,
+    sqlInt,
+    sqlStr,
+    sqliteIsAvailable
+} from src.mod
+
+@table("users")
+class User {
+    @id(auto = true)
+    id: int
+
+    @column("user_name", type = "varchar(120)", nullable = false)
+    userName: str
+
+    @unique
+    email: str
+
+    active: bool
+
+    @version
+    version: int
+
+    @createdAt
+    createdAt: str
+
+    @updatedAt
+    updatedAt: str
+
+    @softDelete
+    deletedAt: str?
+
+    @relation(kind = "hasMany", target = "Order", table = "orders", foreignKey = "userId")
+    orders: str?
+
+    func init() {
+        this.id = 0
+        this.userName = ""
+        this.email = ""
+        this.active = true
+        this.version = 1
+        this.createdAt = ""
+        this.updatedAt = ""
+    }
+}
+
+@table("orders")
+class Order {
+    @id(auto = true)
+    id: int
+
+    @foreignKey(ref = "users.id", onDelete = "CASCADE")
+    userId: int
+
+    total: float
+
+    func init() {
+        this.id = 0
+        this.userId = 0
+        this.total = 0.0
+    }
+}
+
+func main() {
+    db = if sqliteIsAvailable() { dbSqlite(":memory:") } else { dbMemory() }
+    db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<User>()))
+    db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<Order>()))
+    db.syncSchema()
+
+    # RAII Transaction: automatically rolls back on error or uncommitted scope exit
+    with db.tx(IsolationLevel.ReadCommitted) as tx {
+        u = Map<str, SqlValue>()
+        u["userName"] = sqlStr("Alice")
+        u["email"] = sqlStr("alice@uplang.dev")
+        u["active"] = sqlBool(true)
+        res = tx.insert("users", u, ["id"])
+        uid = res.lastInsertId
+
+        o1 = Map<str, SqlValue>()
+        o1["userId"] = sqlInt(uid)
+        o1["total"] = sqlFloat(750.0)
+        _ = tx.insert("orders", o1)
+
+        o2 = Map<str, SqlValue>()
+        o2["userId"] = sqlInt(uid)
+        o2["total"] = sqlFloat(500.0)
+        _ = tx.insert("orders", o2)
+        tx.commit()
+    }
+
+    # First-class upquery SQL pushdown pipeline
+    qt = db.table("users", "u")
+        .queryJoin("orders", "o", "u.id", "o.user_id")
+        .queryWhere(col("u.active").eqBool(true))
+        .queryGroupBy(["u.id", "u.user_name"])
+        .queryHaving(fnSum(col("o.total")).gtFloat(1000.0))
+        .queryOrderBy(fnSum(col("o.total")), true)
+        .querySelect([
+            col("u.user_name").asAlias("name"),
+            fnSum(col("o.total")).asAlias("total_spend"),
+            fnCount(col("o.id")).asAlias("order_count")
+        ])
+
+    rs = db.execQueryable(qt)
+    top = rs.one()
+    print("Driver:", db.driverName(), "| Top customer:", top.getStr("name"), "| Spend:", top.getFloat("total_spend"), "| Orders:", top.getInt("order_count"))
+
+    # Eager relation preloading (0 N+1 queries)
+    hydrated = db.query("users").preload("orders").allWithRelations()
+    print("Preloaded orders for", hydrated[0].row.getStr("user_name"), "=", len(hydrated[0].relation("orders")))
+    db.close()
+}

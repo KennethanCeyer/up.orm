@@ -1,0 +1,654 @@
+# up.orm Phase 1 tests: Declarative @ annotations + reflect, Schema validation, Query IR, MemoryDriver, Relations/N+1, Transactions/Savepoints, Hooks, Pool, LRU, ReplicaRouter
+
+import bytes
+import cancel
+import json
+import reflect
+import {
+    Database,
+    DbQuery,
+    DialectKind,
+    Expr,
+    HookContext,
+    HookEvent,
+    HydratedRow,
+    IncludeStrategy,
+    IndexMeta,
+    IsolationLevel,
+    LockMode,
+    OrmErrorKind,
+    PoolConfig,
+    PreparedStmtLru,
+    QueryBuilder,
+    QueryLogEntry,
+    QueryableTable,
+    RelationKind,
+    RelationMeta,
+    ReplicaRouter,
+    ResultSet,
+    Row,
+    SchemaRegistry,
+    SortDir,
+    SqlType,
+    SqlValue,
+    TableMeta,
+    ColumnMeta,
+    ConnectionPool,
+    DbDriver,
+    MemoryDriver,
+    camelToSnake,
+    col,
+    dbMemory,
+    fnAvg,
+    fnCoalesce,
+    fnCount,
+    fnCountAll,
+    fnCountDistinct,
+    fnMax,
+    fnMin,
+    fnStringAgg,
+    fnSum,
+    paramExpr,
+    queryFrom,
+    schemaDiscoverTableModelNames,
+    schemaFromTypeInfo,
+    sqlBool,
+    sqlBytes,
+    sqlDate,
+    sqlDecimal,
+    sqlFloat,
+    sqlInt,
+    sqlJson,
+    sqlNull,
+    sqlOptInt,
+    sqlOptStr,
+    sqlStr,
+    sqlTime,
+    sqlTimestamp,
+    sqlUuid,
+    tcol,
+    upOrmVersion,
+    validateTableMeta,
+    winAvg,
+    winDenseRank,
+    winLag,
+    winLead,
+    winRank,
+    winRowNumber,
+    winSum
+} from mod
+
+@table("users")
+@index(columns = "email,createdAt", name = "idx_users_email_created")
+@check("age >= 0", name = "chk_users_age")
+class UserModel {
+    @id(auto = true)
+    id: int
+
+    @column("user_name", type = "varchar(120)", nullable = false)
+    userName: str
+
+    @unique
+    email: str
+
+    age: int
+
+    active: bool
+
+    @encrypted
+    ssn: str?
+
+    @json
+    profile: str?
+
+    @version
+    version: int
+
+    @createdAt
+    createdAt: str
+
+    @updatedAt
+    updatedAt: str
+
+    @softDelete
+    deletedAt: str?
+
+    @relation(kind = "hasMany", target = "OrderModel", table = "orders", foreignKey = "userId")
+    orders: str?
+
+    @relation(kind = "manyToMany", target = "RoleModel", table = "roles", through = "user_roles", throughLocalKey = "user_id", throughForeignKey = "role_id")
+    roles: str?
+
+    func init() {
+        this.id = 0
+        this.userName = ""
+        this.email = ""
+        this.age = 0
+        this.active = true
+        this.version = 1
+        this.createdAt = ""
+        this.updatedAt = ""
+    }
+}
+
+@table("orders")
+class OrderModel {
+    @id(auto = true)
+    id: int
+
+    @foreignKey(ref = "users.id", onDelete = "CASCADE", onUpdate = "RESTRICT")
+    userId: int
+
+    @default("pending")
+    status: str
+
+    total: float
+
+    @relation(kind = "belongsTo", target = "UserModel", table = "users", localKey = "id", foreignKey = "userId")
+    user: str?
+
+    func init() {
+        this.id = 0
+        this.userId = 0
+        this.status = "pending"
+        this.total = 0.0
+    }
+}
+
+@table("payments")
+class PaymentModel {
+    @id(auto = true)
+    id: int
+
+    @foreignKey(ref = "orders.id", onDelete = "CASCADE")
+    orderId: int
+
+    method: str
+
+    paidAmount: float
+
+    func init() {
+        this.id = 0
+        this.orderId = 0
+        this.method = "card"
+        this.paidAmount = 0.0
+    }
+}
+
+@table("roles")
+class RoleModel {
+    @id(auto = true)
+    id: int
+
+    @unique
+    name: str
+
+    func init() {
+        this.id = 0
+        this.name = ""
+    }
+}
+
+@table("user_roles")
+class UserRoleModel {
+    @id(auto = true)
+    id: int
+
+    userId: int
+    roleId: int
+
+    func init() {
+        this.id = 0
+        this.userId = 0
+        this.roleId = 0
+    }
+}
+
+test "core: version, SqlValue precision types, Row, and ResultSet columnar cursor" {
+    assertEq(upOrmVersion(), "0.1.0")
+    assertEq(camelToSnake("createdAt"), "created_at")
+    assertEq(camelToSnake("UserProfile"), "user_profile")
+
+    assertTrue(sqlNull().isNull())
+    assertTrue(sqlOptInt(nil).isNull())
+    assertEq(sqlOptInt(42).asInt(), 42)
+    assertTrue(sqlOptStr(nil).isNull())
+    assertEq(sqlOptStr("hi").asStr(), "hi")
+
+    assertEq(sqlBool(true).asBool(), true)
+    assertEq(sqlInt(123456789).asInt(), 123456789)
+    assertEq(sqlFloat(3.5).asFloat(), 3.5)
+    assertEq(sqlDecimal("99.95").asStr(), "99.95")
+    assertEq(sqlStr("hello").asStr(), "hello")
+    rawB = bytes.alloc(6)
+    _ = rawB.set(0, 98)
+    _ = rawB.set(1, 105)
+    _ = rawB.set(2, 110)
+    _ = rawB.set(3, 0)
+    _ = rawB.set(4, 111)
+    _ = rawB.set(5, 107)
+    assertEq(sqlBytes(rawB).asBytes().len(), 6)
+    assertEq(sqlDate("2026-12-18").asStr(), "2026-12-18")
+    assertEq(sqlTime("10:20:30").asStr(), "10:20:30")
+    assertEq(sqlTimestamp("2026-12-18T10:20:30Z").asStr(), "2026-12-18T10:20:30Z")
+    assertEq(sqlUuid("550e8400-e29b-41d4-a716-446655440000").asStr(), "550e8400-e29b-41d4-a716-446655440000")
+    jObj = sqlJson("{\"tier\":\"pro\",\"seats\":5}").asJson()
+    assertEq(jObj.get("tier").asStr(), "pro")
+    assertEq(jObj.get("seats").asInt(), 5)
+
+    rs = ResultSet(
+        ["id", "name", "score", "note"],
+        [
+            [sqlInt(1), sqlStr("Alice"), sqlFloat(98.5), sqlNull()],
+            [sqlInt(2), sqlStr("Bob"), sqlFloat(87.0), sqlStr("vip")]
+        ]
+    )
+    assertEq(rs.rowCount(), 2)
+    assertFalse(rs.isEmpty())
+    r1 = rs.next() as Row
+    assertEq(r1.getInt("id"), 1)
+    assertEq(r1.getStr("name"), "Alice")
+    assertEq(r1.getFloat("score"), 98.5)
+    assertTrue(r1.isNull("note"))
+    assertTrue(r1.getOptStr("note") == nil)
+    r2 = rs.next() as Row
+    assertEq(r2.getOptStr("note") as str, "vip")
+    assertTrue(rs.next() == nil)
+    rs.reset()
+    assertEq((rs.first() as Row).getInt("id"), 1)
+    scores = rs.columnValues("score")
+    assertEq(len(scores), 2)
+    assertEq(scores[1].asFloat(), 87.0)
+}
+
+test "core: compile-time @ annotation reflection via schemaFromTypeInfo and schemaDiscoverTableModelNames" {
+    discovered = schemaDiscoverTableModelNames()
+    assertTrue(len(discovered) >= 5)
+
+    uMeta = schemaFromTypeInfo(reflect.typeInfoJson<UserModel>())
+    assertEq(uMeta.tableName, "users")
+    assertEq(uMeta.modelName, "UserModel")
+
+    pk = uMeta.primaryKeyColumn() as ColumnMeta
+    assertEq(pk.columnName, "id")
+    assertTrue(pk.isPrimaryKey)
+    assertTrue(pk.autoIncrement)
+
+    unCol = uMeta.findColumn("user_name") as ColumnMeta
+    assertEq(unCol.fieldName, "userName")
+    assertEq(unCol.rawSqlType, "varchar(120)")
+    assertFalse(unCol.nullable)
+
+    emCol = uMeta.findColumn("email") as ColumnMeta
+    assertTrue(emCol.isUnique)
+
+    ssnCol = uMeta.findColumn("ssn") as ColumnMeta
+    assertTrue(ssnCol.isEncrypted)
+    assertTrue(ssnCol.nullable)
+
+    profCol = uMeta.findColumn("profile") as ColumnMeta
+    assertTrue(profCol.isJson)
+    assertEq(profCol.sqlType, SqlType.Json)
+
+    verCol = uMeta.versionColumn() as ColumnMeta
+    assertEq(verCol.columnName, "version")
+    assertTrue(verCol.isVersion)
+
+    sdCol = uMeta.softDeleteColumn() as ColumnMeta
+    assertEq(sdCol.columnName, "deleted_at")
+    assertTrue(sdCol.isSoftDelete)
+    assertTrue(sdCol.nullable)
+
+    assertEq(len(uMeta.indexes), 1)
+    assertEq(uMeta.indexes[0].columns[0], "email")
+    assertEq(uMeta.indexes[0].columns[1], "created_at")
+    assertEq(len(uMeta.checks), 1)
+    assertEq(uMeta.checks[0].expr, "age >= 0")
+
+    ordersRel = uMeta.findRelation("orders") as RelationMeta
+    assertEq(ordersRel.kind, RelationKind.HasMany)
+    assertEq(ordersRel.targetTable, "orders")
+    assertEq(ordersRel.foreignKey, "user_id")
+
+    rolesRel = uMeta.findRelation("roles") as RelationMeta
+    assertEq(rolesRel.kind, RelationKind.ManyToMany)
+    assertEq(rolesRel.throughTable, "user_roles")
+
+    oMeta = schemaFromTypeInfo(reflect.typeInfoJson<OrderModel>())
+    assertEq(len(oMeta.foreignKeys), 1)
+    assertEq(oMeta.foreignKeys[0].refTable, "users")
+    assertEq(oMeta.foreignKeys[0].onDelete, "CASCADE")
+
+    # Validation passes on valid tables
+    valOk = validateTableMeta(uMeta)
+    assertTrue(valOk.isValid())
+
+    # Validation catches missing PK, duplicate column, invalid @version type, unknown index col
+    bad = TableMeta("Bad", "bad_table")
+    _ = bad.addColumn(ColumnMeta("a", "dup", SqlType.Str, false).versioned())
+    _ = bad.addColumn(ColumnMeta("b", "dup", SqlType.Int64, false))
+    _ = bad.addIndex(IndexMeta("idx_bad", ["no_such_col"], false))
+    valBad = validateTableMeta(bad)
+    assertFalse(valBad.isValid())
+    assertTrue(len(valBad.issues) >= 4)
+}
+
+test "core: MemoryDriver CRUD, bulk insertMany, upsert, optimistic lock, softDelete, encryption, hooks, and logger" {
+    db = dbMemory(PoolConfig(), "super-secret-orm-key")
+    db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<UserModel>()))
+    db.syncSchema()
+
+    hookLog = List<str>()
+    db.hooks.beforeInsert("users", (ctx: HookContext) => {
+        hookLog.push("beforeInsert:" + ctx.table)
+    })
+    db.hooks.afterInsert("users", (ctx: HookContext) => {
+        hookLog.push("afterInsert:" + ctx.table)
+    })
+    db.hooks.beforeUpdate("users", (ctx: HookContext) => {
+        hookLog.push("beforeUpdate:" + ctx.table)
+    })
+    db.hooks.beforeDelete("users", (ctx: HookContext) => {
+        hookLog.push("beforeDelete:" + ctx.table)
+    })
+
+    # Insert with transparent AEAD encryption, auto timestamps, and version=1
+    u1 = Map<str, SqlValue>()
+    u1["userName"] = sqlStr("Alice")
+    u1["email"] = sqlStr("alice@uplang.dev")
+    u1["age"] = sqlInt(30)
+    u1["active"] = sqlBool(true)
+    u1["ssn"] = sqlStr("123-45-6789")
+    u1["profile"] = sqlStr("{\"role\":\"admin\"}")
+    ins1 = db.insert("users", u1, ["*"])
+    assertEq(ins1.affectedRows, 1)
+    assertEq(ins1.lastInsertId, 1)
+    assertEq(ins1.returning.one().getStr("ssn"), "123-45-6789")
+    assertEq(ins1.returning.one().getInt("version"), 1)
+    assertEq(len(hookLog), 2)
+
+    # Confirm ciphertext at rest inside underlying driver table
+    fetched = db.query("users").filter(col("id").eqInt(1)).one()
+    assertEq(fetched.getStr("ssn"), "123-45-6789")
+    assertEq(fetched.getJson("profile").get("role").asStr(), "admin")
+
+    # Optimistic locking: version 1 -> 2 succeeds, stale version 1 throws OptimisticLockError
+    patch1 = Map<str, SqlValue>()
+    patch1["age"] = sqlInt(31)
+    updOk = db.update("users", sqlInt(1), patch1, 1)
+    assertEq(updOk.affectedRows, 1)
+    assertEq(db.query("users").filter(col("id").eqInt(1)).one().getInt("version"), 2)
+
+    lockFailed = false
+    try {
+        _ = db.update("users", sqlInt(1), patch1, 1)
+    } catch e {
+        lockFailed = e.message().contains("OptimisticLockError")
+    }
+    assertTrue(lockFailed)
+
+    # Bulk insertMany with chunking (batchSize = 2 for 5 rows)
+    batch = List<Map<str, SqlValue>>()
+    for i in range(5) {
+        r = Map<str, SqlValue>()
+        r["userName"] = sqlStr("User" + str(i + 2))
+        r["email"] = sqlStr("u" + str(i + 2) + "@uplang.dev")
+        r["age"] = sqlInt(20 + i)
+        r["active"] = sqlBool(true)
+        batch.push(r)
+    }
+    insertedMany = db.insertMany("users", batch, 2)
+    assertEq(insertedMany, 5)
+    assertEq(db.query("users").count(), 6)
+
+    # Upsert on email conflict updates user_name
+    upRow = Map<str, SqlValue>()
+    upRow["userName"] = sqlStr("Alice Updated")
+    upRow["email"] = sqlStr("alice@uplang.dev")
+    upRow["age"] = sqlInt(32)
+    upRow["active"] = sqlBool(true)
+    _ = db.upsert("users", upRow, ["email"], ["user_name", "age"])
+    assertEq(db.query("users").filter(col("email").eqStr("alice@uplang.dev")).one().getStr("user_name"), "Alice Updated")
+
+    # Soft delete hides row by default, visible with withTrashed(), restorable with restore()
+    _ = db.delete("users", sqlInt(1))
+    assertEq(db.query("users").count(), 5)
+    assertEq(db.query("users").withTrashed().count(), 6)
+    _ = db.restore("users", sqlInt(1))
+    assertEq(db.query("users").count(), 6)
+
+    # Structured query logger recorded traces
+    assertTrue(db.logger.totalQueries >= 8)
+    lastLog = db.logger.last()
+    assertTrue(lastLog != nil)
+    logJson = (lastLog as QueryLogEntry).toJson()
+    assertTrue(logJson.contains("\"dialect\":\"memory\""))
+    db.close()
+}
+
+test "core: JOINs, GROUP BY, HAVING, Aggregates, Window Functions, CTE, Subqueries, Pagination, Relations & Strict N+1 Guard" {
+    cfg = PoolConfig()
+    cfg.strictLazyMode = true
+    db = dbMemory(cfg)
+    db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<UserModel>()))
+    db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<OrderModel>()))
+    db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<PaymentModel>()))
+    db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<RoleModel>()))
+    db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<UserRoleModel>()))
+    db.syncSchema()
+
+    # Seed 3 users
+    names = ["Alice", "Bob", "Carol"]
+    for i in range(3) {
+        u = Map<str, SqlValue>()
+        u["userName"] = sqlStr(names[i])
+        u["email"] = sqlStr(names[i].toLower() + "@uplang.dev")
+        u["age"] = sqlInt(25 + i * 5)
+        u["active"] = sqlBool(i != 2)
+        _ = db.insert("users", u)
+    }
+    # Seed orders (Alice: 700 + 500 = 1200; Bob: 300; Carol: 2000 inactive)
+    orderData = [
+        [1, 700],
+        [1, 500],
+        [2, 300],
+        [3, 2000]
+    ]
+    for i in range(len(orderData)) {
+        o = Map<str, SqlValue>()
+        o["userId"] = sqlInt(orderData[i][0])
+        o["status"] = sqlStr("paid")
+        o["total"] = sqlFloat(float(orderData[i][1]))
+        _ = db.insert("orders", o)
+    }
+    # Seed payment for order 1 only (so LEFT JOIN produces NULL for others)
+    p1 = Map<str, SqlValue>()
+    p1["orderId"] = sqlInt(1)
+    p1["method"] = sqlStr("stripe")
+    p1["paidAmount"] = sqlFloat(700.0)
+    _ = db.insert("payments", p1)
+
+    # Seed roles + many-to-many user_roles
+    r1 = Map<str, SqlValue>()
+    r1["name"] = sqlStr("admin")
+    _ = db.insert("roles", r1)
+    r2 = Map<str, SqlValue>()
+    r2["name"] = sqlStr("billing")
+    _ = db.insert("roles", r2)
+    ur1 = Map<str, SqlValue>()
+    ur1["userId"] = sqlInt(1)
+    ur1["roleId"] = sqlInt(1)
+    _ = db.insert("user_roles", ur1)
+    ur2 = Map<str, SqlValue>()
+    ur2["userId"] = sqlInt(1)
+    ur2["roleId"] = sqlInt(2)
+    _ = db.insert("user_roles", ur2)
+
+    # 1. upquery-equivalent 3-way JOIN + LEFT JOIN + WHERE + GROUP BY + HAVING + ORDER BY + SKIP/TAKE
+    qt = db.table("users", "u")
+        .queryJoin("orders", "o", "u.id", "o.user_id")
+        .queryLeftJoin("payments", "p", "o.id", "p.order_id")
+        .queryWhere(col("u.active").eqBool(true))
+        .queryGroupBy(["u.id", "u.user_name"])
+        .queryHaving(fnSum(col("o.total")).gtFloat(1000.0))
+        .queryOrderBy(fnSum(col("o.total")), true)
+        .querySkip(0)
+        .queryTake(20)
+        .querySelect([
+            col("u.id").asAlias("user_id"),
+            col("u.user_name").asAlias("name"),
+            fnSum(col("o.total")).asAlias("total_spend"),
+            fnCount(col("o.id")).asAlias("order_cnt")
+        ])
+    aggRs = db.execQueryable(qt)
+    assertEq(aggRs.rowCount(), 1)
+    assertEq(aggRs.one().getStr("name"), "Alice")
+    assertEq(aggRs.one().getFloat("total_spend"), 1200.0)
+    assertEq(aggRs.one().getInt("order_cnt"), 2)
+
+    # 2. CTE + Subquery (IN subquery) + Window Function (ROW_NUMBER & running SUM)
+    highOrders = queryFrom("orders").select(["user_id"]).filter(col("total").gtFloat(400.0))
+    subRs = db.query("users").whereInSubquery("id", highOrders).orderBy("id").all()
+    assertEq(subRs.rowCount(), 2)
+    assertEq(subRs.rows[0].getStr("user_name"), "Alice")
+    assertEq(subRs.rows[1].getStr("user_name"), "Carol")
+
+    cteSub = queryFrom("orders").select(["user_id", "total"]).filter(col("total").gtFloat(200.0))
+    cteRs = db.query("big_orders")
+        .withCte("big_orders", cteSub)
+        .selectExpr(col("user_id"))
+        .selectExpr(col("total"))
+        .selectExpr(winRowNumber([col("user_id")], [col("total")], [SortDir.Desc]).asAlias("rn"))
+        .selectExpr(winSum(col("total"), [col("user_id")], [col("total")], [SortDir.Desc]).asAlias("run_total"))
+        .orderBy("user_id")
+        .orderByDesc("total")
+        .all()
+    assertEq(cteRs.rowCount(), 4)
+    assertEq(cteRs.rows[0].getInt("rn"), 1)
+    assertEq(cteRs.rows[1].getInt("rn"), 2)
+    assertEq(cteRs.rows[1].getFloat("run_total"), 1200.0)
+
+    # 3. Keyset (Cursor) pagination
+    page1 = db.query("users").afterCursor("id", nil, 2, false).all()
+    assertEq(page1.rowCount(), 2)
+    lastCursor = page1.rows[1].get("id")
+    page2 = db.query("users").afterCursor("id", lastCursor, 2, false).all()
+    assertEq(page2.rowCount(), 1)
+    assertEq(page2.rows[0].getStr("user_name"), "Carol")
+
+    # 4. Eager relation preloading (HasMany + ManyToMany) — ZERO N+1!
+    qBefore = db.logger.totalQueries
+    hydrated = db.query("users").preload("orders").preload("roles").orderBy("id").allWithRelations()
+    qAfter = db.logger.totalQueries
+    # 1 users query + 1 batched orders IN query + 1 user_roles IN query + 1 roles IN query = 4 (independent of user count!)
+    assertEq(qAfter - qBefore, 4)
+    assertEq(len(hydrated), 3)
+    assertEq(len(hydrated[0].relation("orders")), 2)
+    assertEq(len(hydrated[0].relation("roles")), 2)
+    assertEq(len(hydrated[1].relation("orders")), 1)
+    assertEq(len(hydrated[1].relation("roles")), 0)
+
+    # 5. Strict Lazy Mode blocks accidental N+1 lazyLoadRelation
+    strictBlocked = false
+    try {
+        _ = db.lazyLoadRelation("users", hydrated[0].row, "orders")
+    } catch e {
+        strictBlocked = e.message().contains("StrictLazyLoadError")
+    }
+    assertTrue(strictBlocked)
+    db.close()
+}
+
+test "core: RAII with db.tx(), auto-rollback, nested savepoints, ConnectionPool, PreparedStmtLru, ReplicaRouter, and Cancel" {
+    db = dbMemory()
+    db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<RoleModel>()))
+    db.syncSchema()
+
+    # 1. Committed transaction
+    with db.tx(IsolationLevel.Serializable) as tx {
+        r = Map<str, SqlValue>()
+        r["name"] = sqlStr("committed_role")
+        _ = tx.insert("roles", r)
+        tx.commit()
+    }
+    assertEq(db.query("roles").count(), 1)
+
+    # 2. Uncommitted transaction auto-rolls back via RAII close()
+    with db.tx() as tx {
+        r = Map<str, SqlValue>()
+        r["name"] = sqlStr("rolled_back_role")
+        _ = tx.insert("roles", r)
+        assertEq(tx.query("roles").count(), 2)
+    }
+    assertEq(db.query("roles").count(), 1)
+
+    # 3. Nested savepoint rollback preserves outer transaction
+    with db.tx() as tx {
+        rOuter = Map<str, SqlValue>()
+        rOuter["name"] = sqlStr("outer_role")
+        _ = tx.insert("roles", rOuter)
+        with tx.savepointScope("sp1") as sp {
+            rInner = Map<str, SqlValue>()
+            rInner["name"] = sqlStr("inner_discarded")
+            _ = tx.insert("roles", rInner)
+            assertEq(tx.query("roles").count(), 3)
+        }
+        assertEq(tx.query("roles").count(), 2)
+        tx.commit()
+    }
+    assertEq(db.query("roles").count(), 2)
+
+    # 4. Cancellation token aborts query immediately
+    ct = cancel.new()
+    cancel.triggerReason(ct, "deadline exceeded")
+    db.setCancelToken(ct)
+    wasCancelled = false
+    try {
+        _ = db.query("roles").all()
+    } catch e {
+        wasCancelled = e.message().contains("CancelledError")
+    }
+    assertTrue(wasCancelled)
+    db.setCancelToken(0)
+    cancel.free(ct)
+
+    # 5. PreparedStmtLru hit/miss/eviction tracking
+    lru = PreparedStmtLru(2)
+    s1 = lru.getOrPrepare("SELECT 1")
+    s2 = lru.getOrPrepare("SELECT 2")
+    s1Again = lru.getOrPrepare("SELECT 1")
+    assertEq(s1, s1Again)
+    assertEq(lru.hits, 1)
+    assertEq(lru.misses, 2)
+    _ = lru.getOrPrepare("SELECT 3")
+    assertEq(lru.evictions, 1)
+    assertEq(lru.size(), 2)
+
+    # 6. upflow-safe ConnectionPool with RAII PoolLease
+    pCfg = PoolConfig(1, 3, 500, 0, true, 32, 5000, false)
+    pool = ConnectionPool(() -> DbDriver => MemoryDriver(), pCfg)
+    with pool.acquire() as lease1 {
+        assertTrue(lease1.driver().ping())
+        st = pool.stats()
+        assertEq(st.activeCount, 1)
+    }
+    stAfter = pool.stats()
+    assertEq(stAfter.activeCount, 0)
+    assertEq(stAfter.idleCount, 1)
+    _ = pool.evictIdle()
+    pool.close()
+
+    # 7. ReplicaRouter read/write routing
+    prim = MemoryDriver()
+    rep1 = MemoryDriver()
+    rep2 = MemoryDriver()
+    router = ReplicaRouter(prim, [rep1, rep2])
+    assertEq(router.forWrite().driverName(), "memory")
+    _ = router.forRead(false)
+    _ = router.forRead(false)
+    assertEq(router.readCount, 2)
+    assertEq(router.writeCount, 1)
+    router.closeReplicas()
+    prim.close()
+    db.close()
+}

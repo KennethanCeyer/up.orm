@@ -1,0 +1,782 @@
+# up.orm: Pure-up PostgreSQL Wire Protocol v3 driver (Startup, SCRAM-SHA-256 / MD5 / Cleartext auth, Extended Query Parse/Bind/Execute, COPY, LISTEN/NOTIFY)
+
+import bytes
+import crypto
+import encoding
+import tcp
+import {
+    DialectKind,
+    ExecResult,
+    OrmErrorKind,
+    ResultSet,
+    SqlType,
+    SqlValue,
+    emptyResultSet,
+    ormErr,
+    sqlBool,
+    sqlBytes,
+    sqlFloat,
+    sqlInt,
+    sqlJson,
+    sqlNull,
+    sqlStr
+} from types
+import { DbDriver, DsnConfig, parseDsn } from driver
+
+## PostgreSQL protocol v3.0 magic number (3 << 16).
+const PG_PROTO_V3: int = 196608
+
+## PostgreSQL SSLRequest magic code (80877103).
+const PG_SSL_CODE: int = 80877103
+
+## PostgreSQL asynchronous LISTEN/NOTIFY message payload.
+class PgNotification {
+    backendPid: int
+    channel: str
+    payload: str
+
+    ## Create a PgNotification record.
+    ##
+    ## @param backendPid PostgreSQL server process ID.
+    ## @param channel Notification channel name.
+    ## @param payload Notification text payload.
+    func init(backendPid: int, channel: str, payload: str) {
+        this.backendPid = backendPid
+        this.channel = channel
+        this.payload = payload
+    }
+}
+
+## Decoded PostgreSQL backend wire protocol frame (`1-byte type` + `4-byte BE length` + payload).
+class PgFrame {
+    msgType: int
+    payload: Bytes
+
+    ## Create a PgFrame.
+    ##
+    ## @param msgType Single ASCII message-type byte (for example 82='R', 84='T', 68='D', 67='C', 90='Z', 69='E').
+    ## @param payload Frame body bytes excluding type and 4-byte length header.
+    func init(msgType: int, payload: Bytes) {
+        this.msgType = msgType
+        this.payload = payload
+    }
+}
+
+## Append a big-endian 16-bit integer into a byte list.
+func pgPushBe16(buf: List<int>, v: int) {
+    buf.push((v >> 8) & 255)
+    buf.push(v & 255)
+}
+
+## Append a big-endian 32-bit integer into a byte list.
+func pgPushBe32(buf: List<int>, v: int) {
+    buf.push((v >> 24) & 255)
+    buf.push((v >> 16) & 255)
+    buf.push((v >> 8) & 255)
+    buf.push(v & 255)
+}
+
+## Append raw UTF-8 string bytes into a byte list.
+func pgPushStr(buf: List<int>, s: str) {
+    for i in range(len(s)) {
+        buf.push(s.byteAt(i))
+    }
+}
+
+## Append a NUL-terminated C string into a byte list.
+func pgPushCStr(buf: List<int>, s: str) {
+    pgPushStr(buf, s)
+    buf.push(0)
+}
+
+## Materialize a List<int> byte array into a compact Bytes buffer.
+func pgListToBytes(buf: List<int>) -> Bytes {
+    out = bytes.alloc(len(buf))
+    for i in range(len(buf)) {
+        _ = out.set(i, buf[i] & 255)
+    }
+    return out
+}
+
+## Read a big-endian signed 32-bit integer from a Bytes buffer at offset `off`.
+func pgReadBe32(b: Bytes, off: int) -> int {
+    b0 = b.get(off)
+    b1 = b.get(off + 1)
+    b2 = b.get(off + 2)
+    b3 = b.get(off + 3)
+    u = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
+    if u >= 2147483648 { return u - 4294967296 }
+    return u
+}
+
+## Read a big-endian unsigned 16-bit integer from a Bytes buffer at offset `off`.
+func pgReadBe16(b: Bytes, off: int) -> int {
+    return (b.get(off) << 8) | b.get(off + 1)
+}
+
+## Read a NUL-terminated string from a Bytes buffer starting at `off` and return `[text, nextOffset]`.
+func pgReadCStr(b: Bytes, off: int) -> List<str> {
+    n = b.len()
+    end = off
+    while end < n && b.get(end) != 0 {
+        end += 1
+    }
+    sb = StrBuf()
+    for i in range(off, end) {
+        sb.append(chr(b.get(i)))
+    }
+    nextOff = end + 1
+    if nextOff > n { nextOff = n }
+    return [sb.str(), str(nextOff)]
+}
+
+## Encode a PostgreSQL v3 StartupMessage frame.
+##
+## @param user Database user name.
+## @param database Target database name.
+## @param appName Optional application_name parameter.
+## @return Encoded StartupMessage Bytes.
+func pgEncodeStartup(user: str, database: str, appName: str = "up.orm") -> Bytes {
+    body = List<int>()
+    pgPushBe32(body, PG_PROTO_V3)
+    pgPushCStr(body, "user")
+    pgPushCStr(body, user)
+    if len(database) > 0 {
+        pgPushCStr(body, "database")
+        pgPushCStr(body, database)
+    }
+    pgPushCStr(body, "client_encoding")
+    pgPushCStr(body, "UTF8")
+    pgPushCStr(body, "application_name")
+    pgPushCStr(body, appName)
+    body.push(0)
+    pkt = List<int>()
+    pgPushBe32(pkt, len(body) + 4)
+    for i in range(len(body)) { pkt.push(body[i]) }
+    return pgListToBytes(pkt)
+}
+
+## Encode a PostgreSQL SSLRequest probe packet.
+##
+## @return 8-byte SSLRequest packet.
+func pgEncodeSslRequest() -> Bytes {
+    pkt = List<int>()
+    pgPushBe32(pkt, 8)
+    pgPushBe32(pkt, PG_SSL_CODE)
+    return pgListToBytes(pkt)
+}
+
+## Wrap a typed PostgreSQL frontend message (`1-byte type` + `4-byte BE length` + `body`).
+func pgWrapMsg(msgType: int, body: List<int>) -> Bytes {
+    pkt = List<int>()
+    pkt.push(msgType)
+    pgPushBe32(pkt, len(body) + 4)
+    for i in range(len(body)) { pkt.push(body[i]) }
+    return pgListToBytes(pkt)
+}
+
+## Encode a PasswordMessage (`'p'`) for cleartext or MD5 authentication.
+##
+## @param secret Cleartext password or `"md5" + hex` hash.
+## @return Encoded wire packet.
+func pgEncodePassword(secret: str) -> Bytes {
+    body = List<int>()
+    pgPushCStr(body, secret)
+    return pgWrapMsg(112, body)
+}
+
+## Encode a SASLInitialResponse (`'p'`) for SCRAM-SHA-256 authentication.
+##
+## @param mechanism SASL mechanism name (for example "SCRAM-SHA-256").
+## @param clientFirst Initial client-first-message text.
+## @return Encoded wire packet.
+func pgEncodeSaslInitial(mechanism: str, clientFirst: str) -> Bytes {
+    body = List<int>()
+    pgPushCStr(body, mechanism)
+    pgPushBe32(body, len(clientFirst))
+    pgPushStr(body, clientFirst)
+    return pgWrapMsg(112, body)
+}
+
+## Encode a SASLResponse (`'p'`) carrying client-final-message for SCRAM-SHA-256.
+##
+## @param clientFinal SCRAM client-final-message text.
+## @return Encoded wire packet.
+func pgEncodeSaslResponse(clientFinal: str) -> Bytes {
+    body = List<int>()
+    pgPushStr(body, clientFinal)
+    return pgWrapMsg(112, body)
+}
+
+## Encode a Simple Query (`'Q'`) packet.
+##
+## @param sql SQL statement text.
+## @return Encoded wire packet.
+func pgEncodeSimpleQuery(sql: str) -> Bytes {
+    body = List<int>()
+    pgPushCStr(body, sql)
+    return pgWrapMsg(81, body)
+}
+
+## Encode a PostgreSQL Extended Query sequence (Parse + Bind + Describe + Execute + Sync).
+##
+## @param stmtName Prepared statement name (empty string for unnamed statement).
+## @param sql Parameterized SQL text (`$1`, `$2`, ...).
+## @param params Ordered SqlValue parameters.
+## @return Concatenated Extended Query wire bytes.
+func pgEncodeExtendedQuery(stmtName: str, sql: str, params: List<SqlValue>) -> Bytes {
+    all = List<int>()
+    # 1. Parse ('P' = 80)
+    pBody = List<int>()
+    pgPushCStr(pBody, stmtName)
+    pgPushCStr(pBody, sql)
+    pgPushBe16(pBody, 0)
+    pMsg = pgWrapMsg(80, pBody)
+    for i in range(pMsg.len()) { all.push(pMsg.get(i)) }
+
+    # 2. Bind ('B' = 66)
+    bBody = List<int>()
+    pgPushCStr(bBody, "")
+    pgPushCStr(bBody, stmtName)
+    pgPushBe16(bBody, 0)
+    pgPushBe16(bBody, len(params))
+    for i in range(len(params)) {
+        v = params[i]
+        if v.isNull() {
+            pgPushBe32(bBody, -1)
+        } else if v.kind == SqlType.Bytes {
+            hexStr = "\\x" + v.blobVal.toHex()
+            pgPushBe32(bBody, len(hexStr))
+            pgPushStr(bBody, hexStr)
+        } else {
+            s = v.asStr()
+            pgPushBe32(bBody, len(s))
+            pgPushStr(bBody, s)
+        }
+    }
+    pgPushBe16(bBody, 0)
+    bMsg = pgWrapMsg(66, bBody)
+    for i in range(bMsg.len()) { all.push(bMsg.get(i)) }
+
+    # 3. Describe portal ('D' = 68, 'P' = 80)
+    dBody = List<int>()
+    dBody.push(80)
+    pgPushCStr(dBody, "")
+    dMsg = pgWrapMsg(68, dBody)
+    for i in range(dMsg.len()) { all.push(dMsg.get(i)) }
+
+    # 4. Execute ('E' = 69)
+    eBody = List<int>()
+    pgPushCStr(eBody, "")
+    pgPushBe32(eBody, 0)
+    eMsg = pgWrapMsg(69, eBody)
+    for i in range(eMsg.len()) { all.push(eMsg.get(i)) }
+
+    # 5. Sync ('S' = 83)
+    sMsg = pgWrapMsg(83, List<int>())
+    for i in range(sMsg.len()) { all.push(sMsg.get(i)) }
+
+    return pgListToBytes(all)
+}
+
+## Encode a COPY data chunk (`'d'`).
+##
+## @param data Raw COPY payload text (for example TSV/CSV lines).
+## @return Encoded CopyData packet.
+func pgEncodeCopyData(data: str) -> Bytes {
+    body = List<int>()
+    pgPushStr(body, data)
+    return pgWrapMsg(100, body)
+}
+
+## Encode a COPY completion packet (`'c'`).
+##
+## @return Encoded CopyDone packet.
+func pgEncodeCopyDone() -> Bytes {
+    return pgWrapMsg(99, List<int>())
+}
+
+## Encode a Terminate (`'X'`) packet.
+##
+## @return Encoded Terminate packet.
+func pgEncodeTerminate() -> Bytes {
+    return pgWrapMsg(88, List<int>())
+}
+
+## XOR two equal-length byte buffers and return a new Bytes buffer.
+func pgXorBytes(a: Bytes, b: Bytes) -> Bytes {
+    n = a.len()
+    out = bytes.alloc(n)
+    for i in range(n) {
+        _ = out.set(i, a.get(i) ^ b.get(i))
+    }
+    return out
+}
+
+## Decode a hex string into raw Bytes (100% NUL-byte safe).
+func pgHexToBytes(h: str) -> Bytes {
+    n = len(h) / 2
+    out = bytes.alloc(n)
+    for i in range(n) {
+        hi = h.byteAt(i * 2)
+        lo = h.byteAt(i * 2 + 1)
+        hv = 0
+        if hi >= 48 && hi <= 57 { hv = hi - 48 }
+        else if hi >= 97 && hi <= 102 { hv = hi - 87 }
+        else if hi >= 65 && hi <= 70 { hv = hi - 55 }
+        lv = 0
+        if lo >= 48 && lo <= 57 { lv = lo - 48 }
+        else if lo >= 97 && lo <= 102 { lv = lo - 87 }
+        else if lo >= 65 && lo <= 70 { lv = lo - 55 }
+        _ = out.set(i, (hv << 4) | lv)
+    }
+    return out
+}
+
+## Compute HMAC-SHA256 returning raw 32-byte Bytes via `crypto.hmacSha256`.
+func pgHmacSha256Raw(key: Bytes, msg: Bytes) -> Bytes {
+    hexOut = crypto.hmacSha256(key.toStr(), msg.toStr())
+    return pgHexToBytes(hexOut)
+}
+
+## Compute PBKDF2-HMAC-SHA256 (32-byte output) for PostgreSQL SCRAM-SHA-256 authentication.
+##
+## @param password User password string.
+## @param salt Raw salt bytes decoded from server-first-message.
+## @param iterations Iteration count from server-first-message.
+## @return 32-byte SaltedPassword Bytes.
+func pgScramPbkdf2Sha256(password: str, salt: Bytes, iterations: int) -> Bytes {
+    pwdBytes = bytes.fromStr(password)
+    saltInt = bytes.alloc(salt.len() + 4)
+    for i in range(salt.len()) {
+        _ = saltInt.set(i, salt.get(i))
+    }
+    _ = saltInt.set(salt.len(), 0)
+    _ = saltInt.set(salt.len() + 1, 0)
+    _ = saltInt.set(salt.len() + 2, 0)
+    _ = saltInt.set(salt.len() + 3, 1)
+    u = pgHmacSha256Raw(pwdBytes, saltInt)
+    acc = u.slice(0, u.len())
+    for iter in range(1, iterations) {
+        u = pgHmacSha256Raw(pwdBytes, u)
+        acc = pgXorBytes(acc, u)
+    }
+    return acc
+}
+
+## Build SCRAM-SHA-256 client-final-message from server-first-message parameters.
+##
+## @param clientFirstBare Client-first-message-bare (`n=...,r=...`).
+## @param serverFirst Server-first-message (`r=...,s=...,i=...`).
+## @param password User password.
+## @return Client-final-message containing computed proof `p=...`.
+func pgScramClientFinal(clientFirstBare: str, serverFirst: str, password: str) -> str {
+    parts = serverFirst.split(",")
+    srvNonce = ""
+    saltB64 = ""
+    iters = 4096
+    for i in range(len(parts)) {
+        p = parts[i]
+        if p.startsWith("r=") { srvNonce = p.readN(2, len(p) - 2).toStr() }
+        else if p.startsWith("s=") { saltB64 = p.readN(2, len(p) - 2).toStr() }
+        else if p.startsWith("i=") { iters = p.readN(2, len(p) - 2).toStr().toInt() }
+    }
+    saltBytes = encoding.base64DecodeBytes(saltB64)
+    saltedPwd = pgScramPbkdf2Sha256(password, saltBytes, iters)
+    clientKey = pgHmacSha256Raw(saltedPwd, bytes.fromStr("Client Key"))
+    storedKey = pgHexToBytes(crypto.sha256(clientKey.toStr()))
+    clientFinalNoProof = "c=biws,r=" + srvNonce
+    authMsg = clientFirstBare + "," + serverFirst + "," + clientFinalNoProof
+    clientSig = pgHmacSha256Raw(storedKey, bytes.fromStr(authMsg))
+    clientProof = pgXorBytes(clientKey, clientSig)
+    proofB64 = crypto.b64Enc(clientProof.toStr())
+    return clientFinalNoProof + ",p=" + proofB64
+}
+
+## Decode a PostgreSQL RowDescription (`'T'`) payload into column names and type OIDs.
+##
+## @param payload RowDescription payload bytes.
+## @return Pair `[colNames, colOidStrs]`.
+func pgDecodeRowDesc(payload: Bytes) -> List<List<str>> {
+    names = List<str>()
+    oids = List<str>()
+    if payload.len() < 2 { return [names, oids] }
+    nCols = pgReadBe16(payload, 0)
+    off = 2
+    for i in range(nCols) {
+        if off >= payload.len() { break }
+        pair = pgReadCStr(payload, off)
+        names.push(pair[0])
+        off = pair[1].toInt()
+        if off + 18 > payload.len() { break }
+        oid = pgReadBe32(payload, off + 6)
+        oids.push(str(oid))
+        off += 18
+    }
+    return [names, oids]
+}
+
+## Decode a PostgreSQL DataRow (`'D'`) payload into typed SqlValues using RowDescription OIDs.
+##
+## @param payload DataRow payload bytes.
+## @param colOids List of stringified PostgreSQL type OIDs.
+## @return Ordered list of SqlValues for one row.
+func pgDecodeDataRow(payload: Bytes, colOids: List<str>) -> List<SqlValue> {
+    out = List<SqlValue>()
+    if payload.len() < 2 { return out }
+    nCols = pgReadBe16(payload, 0)
+    off = 2
+    for i in range(nCols) {
+        if off + 4 > payload.len() { break }
+        flen = pgReadBe32(payload, off)
+        off += 4
+        if flen < 0 {
+            out.push(sqlNull())
+            continue
+        }
+        sb = StrBuf()
+        for k in range(flen) {
+            if off + k < payload.len() {
+                sb.append(chr(payload.get(off + k)))
+            }
+        }
+        txt = sb.str()
+        off += flen
+        oid = 25
+        if i < len(colOids) { oid = colOids[i].toInt() }
+        if oid == 16 {
+            out.push(sqlBool(txt == "t" || txt == "true" || txt == "1"))
+        } else if oid == 20 || oid == 21 || oid == 23 {
+            out.push(sqlInt(txt.toInt()))
+        } else if oid == 700 || oid == 701 {
+            out.push(sqlFloat(txt.toFloat()))
+        } else if oid == 114 || oid == 3802 {
+            out.push(sqlJson(txt))
+        } else if oid == 17 && txt.startsWith("\\x") {
+            out.push(sqlBytes(pgHexToBytes(txt.readN(2, len(txt) - 2).toStr())))
+        } else {
+            out.push(sqlStr(txt))
+        }
+    }
+    return out
+}
+
+## Decode a PostgreSQL ErrorResponse (`'E'`) or NoticeResponse (`'N'`) payload into field map.
+##
+## @param payload ErrorResponse payload bytes.
+## @return Map keyed by PostgreSQL field codes (`S`, `C`, `M`, `D`).
+func pgDecodeErrorFields(payload: Bytes) -> Map<str, str> {
+    fields = Map<str, str>()
+    off = 0
+    n = payload.len()
+    while off < n {
+        code = payload.get(off)
+        off += 1
+        if code == 0 { break }
+        pair = pgReadCStr(payload, off)
+        fields[chr(code)] = pair[0]
+        off = pair[1].toInt()
+    }
+    return fields
+}
+
+## Decode a PostgreSQL NotificationResponse (`'A'`) payload into a PgNotification.
+##
+## @param payload NotificationResponse payload bytes.
+## @return Decoded PgNotification.
+func pgDecodeNotification(payload: Bytes) -> PgNotification {
+    if payload.len() < 4 { return PgNotification(0, "", "") }
+    pid = pgReadBe32(payload, 0)
+    p1 = pgReadCStr(payload, 4)
+    p2 = pgReadCStr(payload, p1[1].toInt())
+    return PgNotification(pid, p1[0], p2[0])
+}
+
+## Parse affected row count from a PostgreSQL CommandComplete tag (for example "INSERT 0 3" -> 3).
+##
+## @param tag CommandComplete tag string.
+## @return Parsed integer row count (0 if non-DML).
+func pgParseCommandTag(tag: str) -> int {
+    parts = tag.trim().split(" ")
+    if len(parts) == 0 { return 0 }
+    last = parts[len(parts) - 1]
+    if len(last) == 0 { return 0 }
+    first = last.byteAt(0)
+    if first >= 48 && first <= 57 {
+        return last.toInt()
+    }
+    return 0
+}
+
+## Pure-`up` PostgreSQL Wire Protocol v3 driver over native TCP sockets.
+class PostgresDriver : DbDriver {
+    dsn: DsnConfig
+    stream: TcpStream?
+    opened: bool
+    readBuf: List<int>
+    readPos: int
+    backendPid: int
+    backendSecret: int
+    txStatus: int
+    serverParams: Map<str, str>
+    notifications: List<PgNotification>
+
+    ## Open and authenticate a native PostgreSQL v3 wire connection from a DSN URI.
+    ##
+    ## @param dsnUri PostgreSQL URI (`postgres://user:pass@host:5432/dbname`).
+    ## @param timeoutMs Connection and socket read/write timeout in milliseconds.
+    func init(dsnUri: str, timeoutMs: int = 5000) {
+        this.dsn = parseDsn(dsnUri, 5432)
+        this.stream = nil
+        this.opened = false
+        this.readBuf = List<int>()
+        this.readPos = 0
+        this.backendPid = 0
+        this.backendSecret = 0
+        this.txStatus = 73
+        this.serverParams = Map<str, str>()
+        this.notifications = List<PgNotification>()
+
+        st = tcp.connect(this.dsn.host, this.dsn.port, timeoutMs)
+        if !st.isValid() {
+            throw ormErr(OrmErrorKind.Connection, "failed to connect to PostgreSQL at " + this.dsn.host + ":" + str(this.dsn.port))
+        }
+        _ = st.setNoDelay(true)
+        _ = st.setTimeout(timeoutMs, timeoutMs)
+        this.stream = st
+        this.opened = true
+        this.handshake()
+    }
+
+    ## Return DialectKind.Postgres.
+    override func dialectKind() -> int { return DialectKind.Postgres }
+
+    ## Return "postgres-wire".
+    override func driverName() -> str { return "postgres-wire" }
+
+    ## Return true while the TCP wire connection is open.
+    override func isOpen() -> bool { return this.opened && this.stream != nil }
+
+    ## Send `SELECT 1` over the wire to verify liveness.
+    override func ping() -> bool {
+        if !this.isOpen() { return false }
+        try {
+            rs = this.query("SELECT 1", List<SqlValue>())
+            return rs.rowCount() >= 1
+        } catch e {
+            return false
+        }
+    }
+
+    ## Send a Terminate (`'X'`) frame and close the TCP socket cleanly.
+    override func close() {
+        if this.opened && this.stream != nil {
+            st = this.stream as TcpStream
+            try {
+                this.sendBytes(pgEncodeTerminate())
+            } catch e {
+                _ = 0
+            }
+            _ = st.close()
+            this.stream = nil
+            this.opened = false
+        }
+    }
+
+    ## Write raw Bytes completely to the active TCP socket.
+    func sendBytes(data: Bytes) {
+        if !this.isOpen() {
+            throw ormErr(OrmErrorKind.Connection, "PostgreSQL connection is closed")
+        }
+        st = this.stream as TcpStream
+        written = st.writeAll(data.toStr())
+        if written < 0 {
+            this.opened = false
+            throw ormErr(OrmErrorKind.Connection, "PostgreSQL socket write failed")
+        }
+    }
+
+    ## Read exactly `n` bytes from the buffered TCP stream.
+    func readExact(n: int) -> Bytes {
+        if !this.isOpen() {
+            throw ormErr(OrmErrorKind.Connection, "PostgreSQL connection is closed")
+        }
+        st = this.stream as TcpStream
+        while len(this.readBuf) - this.readPos < n {
+            chunk = st.read(4096)
+            if len(chunk) == 0 {
+                this.opened = false
+                throw ormErr(OrmErrorKind.Connection, "PostgreSQL server closed connection unexpectedly")
+            }
+            for i in range(len(chunk)) {
+                this.readBuf.push(chunk.byteAt(i))
+            }
+        }
+        out = bytes.alloc(n)
+        for i in range(n) {
+            _ = out.set(i, this.readBuf[this.readPos + i])
+        }
+        this.readPos += n
+        if this.readPos >= len(this.readBuf) {
+            this.readBuf = List<int>()
+            this.readPos = 0
+        }
+        return out
+    }
+
+    ## Read the next framed PostgreSQL backend message (`type` + `len` + `payload`).
+    func readFrame() -> PgFrame {
+        hdr = this.readExact(5)
+        mType = hdr.get(0)
+        mLen = pgReadBe32(hdr, 1)
+        bodyLen = mLen - 4
+        if bodyLen < 0 {
+            throw ormErr(OrmErrorKind.Connection, "invalid PostgreSQL frame length: " + str(mLen))
+        }
+        body = bytes.alloc(0)
+        if bodyLen > 0 {
+            body = this.readExact(bodyLen)
+        }
+        return PgFrame(mType, body)
+    }
+
+    ## Perform PostgreSQL Startup + Authentication (Trust, Cleartext, SCRAM-SHA-256) until ReadyForQuery.
+    func handshake() {
+        user = this.dsn.user
+        if len(user) == 0 { user = "postgres" }
+        this.sendBytes(pgEncodeStartup(user, this.dsn.database))
+        clientNonce = crypto.randomHex(16)
+        clientFirstBare = "n=,r=" + clientNonce
+
+        while true {
+            f = this.readFrame()
+            if f.msgType == 82 {
+                # Authentication ('R')
+                authCode = pgReadBe32(f.payload, 0)
+                if authCode == 0 {
+                    _ = 0
+                } else if authCode == 3 {
+                    this.sendBytes(pgEncodePassword(this.dsn.password))
+                } else if authCode == 10 {
+                    # AuthenticationSASL -> SCRAM-SHA-256
+                    this.sendBytes(pgEncodeSaslInitial("SCRAM-SHA-256", "n,," + clientFirstBare))
+                } else if authCode == 11 {
+                    # AuthenticationSASLContinue
+                    sbSf = StrBuf()
+                    for bi in range(4, f.payload.len()) {
+                        sbSf.append(chr(f.payload.get(bi)))
+                    }
+                    srvFirst = sbSf.str()
+                    cFinal = pgScramClientFinal(clientFirstBare, srvFirst, this.dsn.password)
+                    this.sendBytes(pgEncodeSaslResponse(cFinal))
+                } else if authCode == 12 {
+                    # AuthenticationSASLFinal
+                    _ = 0
+                } else {
+                    throw ormErr(OrmErrorKind.Connection, "unsupported PostgreSQL authentication method code: " + str(authCode))
+                }
+            } else if f.msgType == 83 {
+                # ParameterStatus ('S')
+                p1 = pgReadCStr(f.payload, 0)
+                p2 = pgReadCStr(f.payload, p1[1].toInt())
+                this.serverParams[p1[0]] = p2[0]
+            } else if f.msgType == 75 {
+                # BackendKeyData ('K')
+                if f.payload.len() >= 8 {
+                    this.backendPid = pgReadBe32(f.payload, 0)
+                    this.backendSecret = pgReadBe32(f.payload, 4)
+                }
+            } else if f.msgType == 90 {
+                # ReadyForQuery ('Z')
+                if f.payload.len() >= 1 { this.txStatus = f.payload.get(0) }
+                return
+            } else if f.msgType == 69 {
+                # ErrorResponse ('E')
+                ef = pgDecodeErrorFields(f.payload)
+                msg = "PostgreSQL handshake error"
+                stCode = ""
+                if ef.has("M") { msg = ef["M"] }
+                if ef.has("C") { stCode = ef["C"] }
+                throw ormErr(OrmErrorKind.Connection, msg, stCode)
+            }
+        }
+    }
+
+    ## Execute a query using Simple Query (when 0 params) or Extended Query Protocol (Parse/Bind/Execute/Sync).
+    override func query(sql: str, params: List<SqlValue>) -> ResultSet {
+        if len(params) == 0 {
+            this.sendBytes(pgEncodeSimpleQuery(sql))
+        } else {
+            this.sendBytes(pgEncodeExtendedQuery("", sql, params))
+        }
+        cols = List<str>()
+        colOids = List<str>()
+        rawRows = List<List<SqlValue>>()
+        affected = 0
+        pendingErr = ""
+        pendingState = ""
+
+        while true {
+            f = this.readFrame()
+            if f.msgType == 84 {
+                # RowDescription ('T')
+                desc = pgDecodeRowDesc(f.payload)
+                cols = desc[0]
+                colOids = desc[1]
+            } else if f.msgType == 68 {
+                # DataRow ('D')
+                rawRows.push(pgDecodeDataRow(f.payload, colOids))
+            } else if f.msgType == 67 {
+                # CommandComplete ('C')
+                tag = pgReadCStr(f.payload, 0)[0]
+                affected = pgParseCommandTag(tag)
+            } else if f.msgType == 65 {
+                # NotificationResponse ('A')
+                this.notifications.push(pgDecodeNotification(f.payload))
+            } else if f.msgType == 69 {
+                # ErrorResponse ('E')
+                ef = pgDecodeErrorFields(f.payload)
+                if ef.has("M") { pendingErr = ef["M"] }
+                if ef.has("C") { pendingState = ef["C"] }
+            } else if f.msgType == 90 {
+                # ReadyForQuery ('Z')
+                if f.payload.len() >= 1 { this.txStatus = f.payload.get(0) }
+                break
+            }
+        }
+
+        if len(pendingErr) > 0 {
+            kind = OrmErrorKind.Query
+            if pendingState.startsWith("23") { kind = OrmErrorKind.Constraint }
+            else if pendingState.startsWith("42") { kind = OrmErrorKind.Syntax }
+            throw ormErr(kind, pendingErr, pendingState, sql)
+        }
+        return ResultSet(cols, rawRows, affected, 0)
+    }
+
+    ## Execute a DML/DDL statement and return affected row metadata.
+    override func execute(sql: str, params: List<SqlValue>) -> ExecResult {
+        rs = this.query(sql, params)
+        lid = 0
+        if rs.rowCount() > 0 && rs.rows[0].has("id") && !rs.rows[0].isNull("id") {
+            lid = rs.rows[0].getInt("id")
+        }
+        return ExecResult(rs.affectedRows, lid, rs)
+    }
+
+    ## Subscribe to a PostgreSQL LISTEN channel.
+    ##
+    ## @param channel Notification channel name.
+    func listen(channel: str) {
+        _ = this.execute("LISTEN " + this.dialect().quoteIdent(channel), List<SqlValue>())
+    }
+
+    ## Drain and return any queued asynchronous LISTEN/NOTIFY notifications.
+    ##
+    ## @return List of received PgNotification messages.
+    func drainNotifications() -> List<PgNotification> {
+        out = this.notifications
+        this.notifications = List<PgNotification>()
+        return out
+    }
+}

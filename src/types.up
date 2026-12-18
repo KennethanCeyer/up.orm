@@ -1,0 +1,943 @@
+# up.orm: Core SQL types, typed values, error taxonomy, transaction isolation, lock modes, and row/columnar cursors
+
+import bytes
+import json
+
+## Discriminant for SQL column and parameter value types supported across all dialects.
+enum SqlType {
+    Null,
+    Bool,
+    Int64,
+    Float64,
+    Decimal,
+    Str,
+    Bytes,
+    Date,
+    Time,
+    TimestampTz,
+    Uuid,
+    Json
+}
+
+## Return the canonical name of a SqlType variant.
+##
+## @param kind SqlType enum value.
+## @return Human-readable type name string.
+func sqlTypeName(kind: int) -> str {
+    match kind {
+        SqlType.Null => return "null"
+        SqlType.Bool => return "bool"
+        SqlType.Int64 => return "int64"
+        SqlType.Float64 => return "float64"
+        SqlType.Decimal => return "decimal"
+        SqlType.Str => return "str"
+        SqlType.Bytes => return "bytes"
+        SqlType.Date => return "date"
+        SqlType.Time => return "time"
+        SqlType.TimestampTz => return "timestamptz"
+        SqlType.Uuid => return "uuid"
+        SqlType.Json => return "json"
+        _ => return "unknown"
+    }
+}
+
+## Structured ORM error category codes.
+enum OrmErrorKind {
+    Connection,
+    Query,
+    Syntax,
+    Constraint,
+    NotFound,
+    OptimisticLock,
+    StrictLazyLoad,
+    Transaction,
+    PoolTimeout,
+    Unsupported,
+    SchemaValidation,
+    DriverMissing,
+    Cancelled
+}
+
+## Return the numeric exit/error code for an OrmErrorKind variant.
+##
+## @param kind OrmErrorKind enum value.
+## @return Stable error code starting at 1000.
+func ormErrorCode(kind: int) -> int {
+    return 1000 + kind
+}
+
+## Return a human-readable label for an OrmErrorKind variant.
+##
+## @param kind OrmErrorKind enum value.
+## @return Canonical error category label.
+func ormErrorKindName(kind: int) -> str {
+    match kind {
+        OrmErrorKind.Connection => return "ConnectionError"
+        OrmErrorKind.Query => return "QueryError"
+        OrmErrorKind.Syntax => return "SyntaxError"
+        OrmErrorKind.Constraint => return "ConstraintError"
+        OrmErrorKind.NotFound => return "NotFoundError"
+        OrmErrorKind.OptimisticLock => return "OptimisticLockError"
+        OrmErrorKind.StrictLazyLoad => return "StrictLazyLoadError"
+        OrmErrorKind.Transaction => return "TransactionError"
+        OrmErrorKind.PoolTimeout => return "PoolTimeoutError"
+        OrmErrorKind.Unsupported => return "UnsupportedError"
+        OrmErrorKind.SchemaValidation => return "SchemaValidationError"
+        OrmErrorKind.DriverMissing => return "DriverMissingError"
+        OrmErrorKind.Cancelled => return "CancelledError"
+        _ => return "OrmError"
+    }
+}
+
+## Rich structured error context produced by ORM operations.
+class OrmError {
+    kind: int
+    message: str
+    sqlState: str
+    sql: str
+    detail: str
+
+    ## Create a new OrmError descriptor.
+    ##
+    ## @param kind OrmErrorKind variant.
+    ## @param message Primary human-readable error message.
+    ## @param sqlState Optional ANSI SQLSTATE code (for example "23505" or "40001").
+    ## @param sql Optional SQL statement associated with the failure.
+    ## @param detail Optional additional diagnostic detail.
+    func init(kind: int, message: str, sqlState: str = "", sql: str = "", detail: str = "") {
+        this.kind = kind
+        this.message = message
+        this.sqlState = sqlState
+        this.sql = sql
+        this.detail = detail
+    }
+
+    ## Format the error into a single diagnostic string.
+    ##
+    ## @return Formatted error string including category, SQLSTATE, and detail.
+    func format() -> str {
+        out = ormErrorKindName(this.kind) + ": " + this.message
+        if len(this.sqlState) > 0 {
+            out = out + " [SQLSTATE " + this.sqlState + "]"
+        }
+        if len(this.detail) > 0 {
+            out = out + " (" + this.detail + ")"
+        }
+        return out
+    }
+
+    ## Convert this OrmError into a throwable runtime Error.
+    ##
+    ## @return Runtime Error carrying the formatted message and stable code.
+    func toError() -> Error {
+        return Error(ormErrorCode(this.kind), this.format())
+    }
+}
+
+## Build a throwable runtime Error from an OrmErrorKind and message.
+##
+## @param kind OrmErrorKind variant.
+## @param message Primary error message.
+## @param sqlState Optional ANSI SQLSTATE code.
+## @param sql Optional SQL text for diagnostics.
+## @return Runtime Error ready to be thrown.
+func ormErr(kind: int, message: str, sqlState: str = "", sql: str = "") -> Error {
+    oe = OrmError(kind, message, sqlState, sql, "")
+    return oe.toError()
+}
+
+## SQL transaction isolation levels supported across dialects.
+enum IsolationLevel {
+    ReadUncommitted,
+    ReadCommitted,
+    RepeatableRead,
+    Serializable
+}
+
+## Return the ANSI SQL isolation level clause string.
+##
+## @param level IsolationLevel enum value.
+## @return Standard SQL isolation level keyword phrase.
+func isolationLevelSql(level: int) -> str {
+    match level {
+        IsolationLevel.ReadUncommitted => return "READ UNCOMMITTED"
+        IsolationLevel.ReadCommitted => return "READ COMMITTED"
+        IsolationLevel.RepeatableRead => return "REPEATABLE READ"
+        IsolationLevel.Serializable => return "SERIALIZABLE"
+        _ => return "READ COMMITTED"
+    }
+}
+
+## Row-level pessimistic locking modes for SELECT statements.
+enum LockMode {
+    None,
+    ForUpdate,
+    ForShare,
+    ForUpdateSkipLocked,
+    ForUpdateNoWait,
+    ForShareSkipLocked,
+    ForShareNoWait
+}
+
+## Supported SQL dialect identifiers.
+enum DialectKind {
+    Sqlite,
+    Postgres,
+    Mysql,
+    MariaDb,
+    Mssql,
+    Oracle,
+    DuckDb,
+    CockroachDb,
+    LibSql,
+    Memory
+}
+
+## Return the lowercase canonical name of a DialectKind.
+##
+## @param kind DialectKind enum value.
+## @return Lowercase dialect name string.
+func dialectKindName(kind: int) -> str {
+    match kind {
+        DialectKind.Sqlite => return "sqlite"
+        DialectKind.Postgres => return "postgres"
+        DialectKind.Mysql => return "mysql"
+        DialectKind.MariaDb => return "mariadb"
+        DialectKind.Mssql => return "mssql"
+        DialectKind.Oracle => return "oracle"
+        DialectKind.DuckDb => return "duckdb"
+        DialectKind.CockroachDb => return "cockroachdb"
+        DialectKind.LibSql => return "libsql"
+        DialectKind.Memory => return "memory"
+        _ => return "unknown"
+    }
+}
+
+## Zero-GC discriminated SQL value container for safe parameter binding and row hydration.
+class SqlValue {
+    kind: int
+    boolVal: bool
+    intVal: int
+    floatVal: float
+    strVal: str
+    blobVal: Bytes
+
+    ## Construct a SqlValue with explicit storage slots (prefer sqlNull/sqlInt/sqlStr factories).
+    ##
+    ## @param kind SqlType enum discriminant.
+    ## @param boolVal Boolean payload when kind == SqlType.Bool.
+    ## @param intVal Integer payload when kind == SqlType.Int64.
+    ## @param floatVal Float payload when kind == SqlType.Float64.
+    ## @param strVal String payload for text, decimal, temporal, uuid, or json values.
+    ## @param blobVal Binary payload when kind == SqlType.Bytes.
+    func init(kind: int, boolVal: bool, intVal: int, floatVal: float, strVal: str, blobVal: Bytes) {
+        this.kind = kind
+        this.boolVal = boolVal
+        this.intVal = intVal
+        this.floatVal = floatVal
+        this.strVal = strVal
+        this.blobVal = blobVal
+    }
+
+    ## Return true when this value represents SQL NULL.
+    ##
+    ## @return True if kind == SqlType.Null.
+    func isNull() -> bool {
+        return this.kind == SqlType.Null
+    }
+
+    ## Extract an integer value, coercing booleans or numeric strings when possible.
+    ##
+    ## @return 64-bit integer value.
+    func asInt() -> int {
+        if this.kind == SqlType.Int64 { return this.intVal }
+        if this.kind == SqlType.Bool {
+            if this.boolVal { return 1 }
+            return 0
+        }
+        if this.kind == SqlType.Float64 { return int(this.floatVal) }
+        if this.kind == SqlType.Str || this.kind == SqlType.Decimal {
+            return this.strVal.toInt()
+        }
+        throw ormErr(OrmErrorKind.Query, "cannot read SqlValue of kind " + sqlTypeName(this.kind) + " as int")
+    }
+
+    ## Extract an optional integer value, returning nil for SQL NULL.
+    ##
+    ## @return Optional 64-bit integer.
+    func asOptInt() -> int? {
+        if this.kind == SqlType.Null { return nil }
+        return this.asInt()
+    }
+
+    ## Extract a 64-bit floating-point value, coercing integers or numeric strings.
+    ##
+    ## @return 64-bit floating-point value.
+    func asFloat() -> float {
+        if this.kind == SqlType.Float64 { return this.floatVal }
+        if this.kind == SqlType.Int64 { return float(this.intVal) }
+        if this.kind == SqlType.Bool {
+            if this.boolVal { return 1.0 }
+            return 0.0
+        }
+        if this.kind == SqlType.Str || this.kind == SqlType.Decimal {
+            return this.strVal.toFloat()
+        }
+        throw ormErr(OrmErrorKind.Query, "cannot read SqlValue of kind " + sqlTypeName(this.kind) + " as float")
+    }
+
+    ## Extract an optional floating-point value, returning nil for SQL NULL.
+    ##
+    ## @return Optional 64-bit float.
+    func asOptFloat() -> float? {
+        if this.kind == SqlType.Null { return nil }
+        return this.asFloat()
+    }
+
+    ## Extract a boolean value, accepting SQL booleans, integer 0/1, or "true"/"false"/"t"/"f".
+    ##
+    ## @return Boolean value.
+    func asBool() -> bool {
+        if this.kind == SqlType.Bool { return this.boolVal }
+        if this.kind == SqlType.Int64 { return this.intVal != 0 }
+        if this.kind == SqlType.Str {
+            low = this.strVal.toLower()
+            if low == "true" || low == "t" || low == "1" || low == "yes" { return true }
+            if low == "false" || low == "f" || low == "0" || low == "no" { return false }
+        }
+        throw ormErr(OrmErrorKind.Query, "cannot read SqlValue of kind " + sqlTypeName(this.kind) + " as bool")
+    }
+
+    ## Extract an optional boolean value, returning nil for SQL NULL.
+    ##
+    ## @return Optional boolean.
+    func asOptBool() -> bool? {
+        if this.kind == SqlType.Null { return nil }
+        return this.asBool()
+    }
+
+    ## Extract a UTF-8 string representation of any non-NULL SQL value.
+    ##
+    ## @return String value.
+    func asStr() -> str {
+        if this.kind == SqlType.Str || this.kind == SqlType.Decimal || this.kind == SqlType.Date || this.kind == SqlType.Time || this.kind == SqlType.TimestampTz || this.kind == SqlType.Uuid || this.kind == SqlType.Json {
+            return this.strVal
+        }
+        if this.kind == SqlType.Int64 { return str(this.intVal) }
+        if this.kind == SqlType.Float64 { return str(this.floatVal) }
+        if this.kind == SqlType.Bool {
+            if this.boolVal { return "true" }
+            return "false"
+        }
+        if this.kind == SqlType.Bytes { return this.blobVal.toStr() }
+        throw ormErr(OrmErrorKind.Query, "cannot read SQL NULL as non-optional str")
+    }
+
+    ## Extract an optional string value, returning nil for SQL NULL.
+    ##
+    ## @return Optional string.
+    func asOptStr() -> str? {
+        if this.kind == SqlType.Null { return nil }
+        return this.asStr()
+    }
+
+    ## Extract raw binary bytes for BLOB/BYTEA values (or UTF-8 bytes for strings).
+    ##
+    ## @return Bytes buffer.
+    func asBytes() -> Bytes {
+        if this.kind == SqlType.Bytes { return this.blobVal }
+        if this.kind == SqlType.Str || this.kind == SqlType.Json { return bytes.fromStr(this.strVal) }
+        throw ormErr(OrmErrorKind.Query, "cannot read SqlValue of kind " + sqlTypeName(this.kind) + " as Bytes")
+    }
+
+    ## Extract an optional Bytes buffer, returning nil for SQL NULL.
+    ##
+    ## @return Optional Bytes buffer.
+    func asOptBytes() -> Bytes? {
+        if this.kind == SqlType.Null { return nil }
+        return this.asBytes()
+    }
+
+    ## Parse and return the JSON DOM representation of a JSON or string SQL value.
+    ##
+    ## @return Parsed Json value.
+    func asJson() -> Json {
+        if this.kind == SqlType.Json || this.kind == SqlType.Str {
+            return json.parse(this.strVal)
+        }
+        throw ormErr(OrmErrorKind.Query, "cannot read SqlValue of kind " + sqlTypeName(this.kind) + " as Json")
+    }
+
+    ## Format this value for debug display and structured query logging.
+    ##
+    ## @return Human-readable representation of the value.
+    func toDisplay() -> str {
+        if this.kind == SqlType.Null { return "NULL" }
+        if this.kind == SqlType.Bool {
+            if this.boolVal { return "true" }
+            return "false"
+        }
+        if this.kind == SqlType.Int64 { return str(this.intVal) }
+        if this.kind == SqlType.Float64 { return str(this.floatVal) }
+        if this.kind == SqlType.Bytes { return "0x" + this.blobVal.toHex() }
+        return this.strVal
+    }
+
+    ## Return a stable hash/grouping key string that preserves type identity.
+    ##
+    ## @return Canonical grouping key string.
+    func keyStr() -> str {
+        if this.kind == SqlType.Null { return "N:" }
+        if this.kind == SqlType.Bool {
+            if this.boolVal { return "B:1" }
+            return "B:0"
+        }
+        if this.kind == SqlType.Int64 { return "I:" + str(this.intVal) }
+        if this.kind == SqlType.Float64 { return "F:" + str(this.floatVal) }
+        if this.kind == SqlType.Bytes { return "X:" + this.blobVal.toHex() }
+        return "S:" + this.strVal
+    }
+
+    ## Return true when two SqlValues are equal (with int/float numeric compatibility).
+    ##
+    ## @param other Value to compare against.
+    ## @return True when equal.
+    func equals(other: SqlValue) -> bool {
+        if this.kind == SqlType.Null && other.kind == SqlType.Null { return true }
+        if this.kind == SqlType.Null || other.kind == SqlType.Null { return false }
+        if this.kind == SqlType.Int64 && other.kind == SqlType.Int64 {
+            return this.intVal == other.intVal
+        }
+        if (this.kind == SqlType.Int64 || this.kind == SqlType.Float64) && (other.kind == SqlType.Int64 || other.kind == SqlType.Float64) {
+            return this.asFloat() == other.asFloat()
+        }
+        if this.kind == SqlType.Bool && other.kind == SqlType.Bool {
+            return this.boolVal == other.boolVal
+        }
+        if this.kind == SqlType.Bool && other.kind == SqlType.Int64 {
+            return this.asInt() == other.intVal
+        }
+        if this.kind == SqlType.Int64 && other.kind == SqlType.Bool {
+            return this.intVal == other.asInt()
+        }
+        if this.kind == SqlType.Bytes && other.kind == SqlType.Bytes {
+            return this.blobVal.toHex() == other.blobVal.toHex()
+        }
+        return this.asStr() == other.asStr()
+    }
+
+    ## Compare two SqlValues for ordering (-1, 0, or 1; NULL sorts last).
+    ##
+    ## @param other Value to compare against.
+    ## @return -1 if this < other, 0 if equal, 1 if this > other.
+    func compare(other: SqlValue) -> int {
+        if this.kind == SqlType.Null && other.kind == SqlType.Null { return 0 }
+        if this.kind == SqlType.Null { return 1 }
+        if other.kind == SqlType.Null { return -1 }
+        if this.kind == SqlType.Int64 && other.kind == SqlType.Int64 {
+            if this.intVal < other.intVal { return -1 }
+            if this.intVal > other.intVal { return 1 }
+            return 0
+        }
+        if (this.kind == SqlType.Int64 || this.kind == SqlType.Float64) && (other.kind == SqlType.Int64 || other.kind == SqlType.Float64) {
+            a = this.asFloat()
+            b = other.asFloat()
+            if a < b { return -1 }
+            if a > b { return 1 }
+            return 0
+        }
+        if this.kind == SqlType.Bool && other.kind == SqlType.Bool {
+            ai = this.asInt()
+            bi = other.asInt()
+            if ai < bi { return -1 }
+            if ai > bi { return 1 }
+            return 0
+        }
+        sa = this.asStr()
+        sb = other.asStr()
+        if sa < sb { return -1 }
+        if sa > sb { return 1 }
+        return 0
+    }
+}
+
+## Construct a SQL NULL value.
+##
+## @return SqlValue of kind SqlType.Null.
+func sqlNull() -> SqlValue {
+    return SqlValue(SqlType.Null, false, 0, 0.0, "", bytes.alloc(0))
+}
+
+## Construct a SQL boolean value.
+##
+## @param v Boolean payload.
+## @return SqlValue of kind SqlType.Bool.
+func sqlBool(v: bool) -> SqlValue {
+    return SqlValue(SqlType.Bool, v, 0, 0.0, "", bytes.alloc(0))
+}
+
+## Construct a SQL 64-bit integer value.
+##
+## @param v Integer payload.
+## @return SqlValue of kind SqlType.Int64.
+func sqlInt(v: int) -> SqlValue {
+    return SqlValue(SqlType.Int64, false, v, 0.0, "", bytes.alloc(0))
+}
+
+## Construct a SQL 64-bit floating-point value.
+##
+## @param v Floating-point payload.
+## @return SqlValue of kind SqlType.Float64.
+func sqlFloat(v: float) -> SqlValue {
+    return SqlValue(SqlType.Float64, false, 0, v, "", bytes.alloc(0))
+}
+
+## Construct an arbitrary-precision SQL decimal value stored as a normalized string.
+##
+## @param v Decimal string representation (for example "1234.56").
+## @return SqlValue of kind SqlType.Decimal.
+func sqlDecimal(v: str) -> SqlValue {
+    return SqlValue(SqlType.Decimal, false, 0, 0.0, v, bytes.alloc(0))
+}
+
+## Construct a SQL UTF-8 text value.
+##
+## @param v String payload.
+## @return SqlValue of kind SqlType.Str.
+func sqlStr(v: str) -> SqlValue {
+    return SqlValue(SqlType.Str, false, 0, 0.0, v, bytes.alloc(0))
+}
+
+## Construct a SQL binary BLOB/BYTEA value.
+##
+## @param v Bytes payload.
+## @return SqlValue of kind SqlType.Bytes.
+func sqlBytes(v: Bytes) -> SqlValue {
+    return SqlValue(SqlType.Bytes, false, 0, 0.0, "", v)
+}
+
+## Construct a SQL ISO-8601 date value ("YYYY-MM-DD").
+##
+## @param v ISO-8601 date string.
+## @return SqlValue of kind SqlType.Date.
+func sqlDate(v: str) -> SqlValue {
+    return SqlValue(SqlType.Date, false, 0, 0.0, v, bytes.alloc(0))
+}
+
+## Construct a SQL ISO-8601 time value ("HH:MM:SS").
+##
+## @param v ISO-8601 time string.
+## @return SqlValue of kind SqlType.Time.
+func sqlTime(v: str) -> SqlValue {
+    return SqlValue(SqlType.Time, false, 0, 0.0, v, bytes.alloc(0))
+}
+
+## Construct a SQL timezone-aware timestamp value (RFC 3339 / ISO-8601).
+##
+## @param v ISO-8601 timestamp string.
+## @return SqlValue of kind SqlType.TimestampTz.
+func sqlTimestamp(v: str) -> SqlValue {
+    return SqlValue(SqlType.TimestampTz, false, 0, 0.0, v, bytes.alloc(0))
+}
+
+## Construct a SQL UUID value.
+##
+## @param v Canonical UUID string.
+## @return SqlValue of kind SqlType.Uuid.
+func sqlUuid(v: str) -> SqlValue {
+    return SqlValue(SqlType.Uuid, false, 0, 0.0, v, bytes.alloc(0))
+}
+
+## Construct a SQL JSON/JSONB value from serialized JSON text.
+##
+## @param v Valid JSON text string.
+## @return SqlValue of kind SqlType.Json.
+func sqlJson(v: str) -> SqlValue {
+    return SqlValue(SqlType.Json, false, 0, 0.0, v, bytes.alloc(0))
+}
+
+## Construct a SQL value from an optional int (nil becomes SQL NULL).
+##
+## @param v Optional integer.
+## @return SqlValue of kind Int64 or Null.
+func sqlOptInt(v: int?) -> SqlValue {
+    if v == nil { return sqlNull() }
+    return sqlInt(v as int)
+}
+
+## Construct a SQL value from an optional float (nil becomes SQL NULL).
+##
+## @param v Optional float.
+## @return SqlValue of kind Float64 or Null.
+func sqlOptFloat(v: float?) -> SqlValue {
+    if v == nil { return sqlNull() }
+    return sqlFloat(v as float)
+}
+
+## Construct a SQL value from an optional string (nil becomes SQL NULL).
+##
+## @param v Optional string.
+## @return SqlValue of kind Str or Null.
+func sqlOptStr(v: str?) -> SqlValue {
+    if v == nil { return sqlNull() }
+    return sqlStr(v as str)
+}
+
+## Construct a SQL value from an optional boolean (nil becomes SQL NULL).
+##
+## @param v Optional boolean.
+## @return SqlValue of kind Bool or Null.
+func sqlOptBool(v: bool?) -> SqlValue {
+    if v == nil { return sqlNull() }
+    return sqlBool(v as bool)
+}
+
+## Zero-copy indexed database row sharing column offsets across a ResultSet.
+class Row {
+    columns: List<str>
+    colIndex: Map<str, int>
+    values: List<SqlValue>
+
+    ## Create a new Row bound to column metadata and value list.
+    ##
+    ## @param columns Ordered column names.
+    ## @param colIndex Mapping from column name (and lowercase alias) to column offset.
+    ## @param values Ordered SqlValue slots matching columns.
+    func init(columns: List<str>, colIndex: Map<str, int>, values: List<SqlValue>) {
+        this.columns = columns
+        this.colIndex = colIndex
+        this.values = values
+    }
+
+    ## Return the number of columns in this row.
+    ##
+    ## @return Column count.
+    func len() -> int {
+        return len(this.values)
+    }
+
+    ## Check whether a column name exists in this row (case-insensitive fallback).
+    ##
+    ## @param col Column name.
+    ## @return True if present.
+    func has(col: str) -> bool {
+        if this.colIndex.has(col) { return true }
+        return this.colIndex.has(col.toLower())
+    }
+
+    ## Resolve the zero-based offset for a column name, or -1 if absent.
+    ##
+    ## @param col Column name.
+    ## @return Column offset or -1.
+    func offsetOf(col: str) -> int {
+        if this.colIndex.has(col) { return this.colIndex[col] }
+        low = col.toLower()
+        if this.colIndex.has(low) { return this.colIndex[low] }
+        return -1
+    }
+
+    ## Read a SqlValue by zero-based column position.
+    ##
+    ## @param idx Zero-based column index.
+    ## @return SqlValue at the given index.
+    func at(idx: int) -> SqlValue {
+        if idx < 0 || idx >= len(this.values) {
+            throw ormErr(OrmErrorKind.Query, "column index out of range: " + str(idx))
+        }
+        return this.values[idx]
+    }
+
+    ## Read a SqlValue by column name.
+    ##
+    ## @param col Column name.
+    ## @return SqlValue for the named column.
+    func get(col: str) -> SqlValue {
+        idx = this.offsetOf(col)
+        if idx < 0 {
+            throw ormErr(OrmErrorKind.Query, "column '" + col + "' not found in row")
+        }
+        return this.values[idx]
+    }
+
+    ## Check whether the named column is SQL NULL.
+    ##
+    ## @param col Column name.
+    ## @return True when column value is NULL.
+    func isNull(col: str) -> bool {
+        return this.get(col).isNull()
+    }
+
+    ## Read a non-null integer column.
+    ##
+    ## @param col Column name.
+    ## @return 64-bit integer value.
+    func getInt(col: str) -> int {
+        return this.get(col).asInt()
+    }
+
+    ## Read an optional integer column.
+    ##
+    ## @param col Column name.
+    ## @return Optional 64-bit integer.
+    func getOptInt(col: str) -> int? {
+        return this.get(col).asOptInt()
+    }
+
+    ## Read a non-null floating-point column.
+    ##
+    ## @param col Column name.
+    ## @return 64-bit float value.
+    func getFloat(col: str) -> float {
+        return this.get(col).asFloat()
+    }
+
+    ## Read an optional floating-point column.
+    ##
+    ## @param col Column name.
+    ## @return Optional 64-bit float.
+    func getOptFloat(col: str) -> float? {
+        return this.get(col).asOptFloat()
+    }
+
+    ## Read a non-null boolean column.
+    ##
+    ## @param col Column name.
+    ## @return Boolean value.
+    func getBool(col: str) -> bool {
+        return this.get(col).asBool()
+    }
+
+    ## Read an optional boolean column.
+    ##
+    ## @param col Column name.
+    ## @return Optional boolean.
+    func getOptBool(col: str) -> bool? {
+        return this.get(col).asOptBool()
+    }
+
+    ## Read a non-null string column.
+    ##
+    ## @param col Column name.
+    ## @return String value.
+    func getStr(col: str) -> str {
+        return this.get(col).asStr()
+    }
+
+    ## Read an optional string column.
+    ##
+    ## @param col Column name.
+    ## @return Optional string.
+    func getOptStr(col: str) -> str? {
+        return this.get(col).asOptStr()
+    }
+
+    ## Read a non-null binary Bytes column.
+    ##
+    ## @param col Column name.
+    ## @return Bytes payload.
+    func getBytes(col: str) -> Bytes {
+        return this.get(col).asBytes()
+    }
+
+    ## Read an optional binary Bytes column.
+    ##
+    ## @param col Column name.
+    ## @return Optional Bytes payload.
+    func getOptBytes(col: str) -> Bytes? {
+        return this.get(col).asOptBytes()
+    }
+
+    ## Read and parse a JSON column.
+    ##
+    ## @param col Column name.
+    ## @return Parsed Json DOM.
+    func getJson(col: str) -> Json {
+        return this.get(col).asJson()
+    }
+
+    ## Materialize this row into a Map<str, SqlValue>.
+    ##
+    ## @return Map keyed by column name.
+    func toMap() -> Map<str, SqlValue> {
+        out = Map<str, SqlValue>()
+        for i in range(len(this.columns)) {
+            if i < len(this.values) {
+                out[this.columns[i]] = this.values[i]
+            }
+        }
+        return out
+    }
+}
+
+## Build a shared column-offset lookup table from an ordered column list.
+##
+## @param columns Ordered column names.
+## @return Map from exact and lowercase column names to zero-based indices.
+func buildColIndex(columns: List<str>) -> Map<str, int> {
+    idx = Map<str, int>()
+    for i in range(len(columns)) {
+        c = columns[i]
+        idx[c] = i
+        low = c.toLower()
+        if !idx.has(low) {
+            idx[low] = i
+        }
+    }
+    return idx
+}
+
+## Row and columnar cursor over the output of a SQL query.
+class ResultSet {
+    columns: List<str>
+    colIndex: Map<str, int>
+    rows: List<Row>
+    affectedRows: int
+    lastInsertId: int
+    cursorIndex: int
+
+    ## Construct a ResultSet from column names and raw row value lists.
+    ##
+    ## @param columns Ordered column names.
+    ## @param rawRows Matrix of SqlValue lists (one per row).
+    ## @param affectedRows Affected row count when returned by DML.
+    ## @param lastInsertId Last generated auto-increment ID if applicable.
+    func init(columns: List<str>, rawRows: List<List<SqlValue>>, affectedRows: int = 0, lastInsertId: int = 0) {
+        this.columns = columns
+        this.colIndex = buildColIndex(columns)
+        this.rows = List<Row>()
+        for i in range(len(rawRows)) {
+            this.rows.push(Row(this.columns, this.colIndex, rawRows[i]))
+        }
+        this.affectedRows = affectedRows
+        this.lastInsertId = lastInsertId
+        this.cursorIndex = 0
+    }
+
+    ## Return the number of rows in this ResultSet.
+    ##
+    ## @return Row count.
+    func rowCount() -> int {
+        return len(this.rows)
+    }
+
+    ## Return true when the ResultSet contains no rows.
+    ##
+    ## @return True if empty.
+    func isEmpty() -> bool {
+        return len(this.rows) == 0
+    }
+
+    ## Advance the row cursor and return the next Row, or nil at end.
+    ##
+    ## @return Next Row or nil.
+    func next() -> Row? {
+        if this.cursorIndex >= len(this.rows) {
+            return nil
+        }
+        r = this.rows[this.cursorIndex]
+        this.cursorIndex += 1
+        return r
+    }
+
+    ## Reset the row cursor back to the first row.
+    func reset() {
+        this.cursorIndex = 0
+    }
+
+    ## Return the first row or nil if the ResultSet is empty.
+    ##
+    ## @return First Row or nil.
+    func first() -> Row? {
+        if len(this.rows) == 0 { return nil }
+        return this.rows[0]
+    }
+
+    ## Return the single row in this ResultSet, throwing NotFoundError if empty.
+    ##
+    ## @return First and expected only Row.
+    func one() -> Row {
+        if len(this.rows) == 0 {
+            throw ormErr(OrmErrorKind.NotFound, "expected one row, got 0 rows")
+        }
+        return this.rows[0]
+    }
+
+    ## Extract an entire column as a contiguous list of SqlValues (columnar view).
+    ##
+    ## @param col Column name.
+    ## @return List of SqlValues across all rows for that column.
+    func columnValues(col: str) -> List<SqlValue> {
+        out = List<SqlValue>()
+        if !this.colIndex.has(col) && !this.colIndex.has(col.toLower()) {
+            throw ormErr(OrmErrorKind.Query, "column '" + col + "' not found in ResultSet")
+        }
+        idx = 0
+        if this.colIndex.has(col) {
+            idx = this.colIndex[col]
+        } else {
+            idx = this.colIndex[col.toLower()]
+        }
+        for i in range(len(this.rows)) {
+            out.push(this.rows[i].values[idx])
+        }
+        return out
+    }
+}
+
+## Construct an empty ResultSet.
+##
+## @return Empty ResultSet with zero columns and zero rows.
+func emptyResultSet() -> ResultSet {
+    return ResultSet(List<str>(), List<List<SqlValue>>(), 0, 0)
+}
+
+## Result metadata from a DML execution (INSERT, UPDATE, DELETE, DDL).
+class ExecResult {
+    affectedRows: int
+    lastInsertId: int
+    returning: ResultSet
+
+    ## Create an ExecResult summary.
+    ##
+    ## @param affectedRows Number of rows modified.
+    ## @param lastInsertId Last generated integer primary key (0 if unavailable).
+    ## @param returning Optional ResultSet from RETURNING / OUTPUT clauses.
+    func init(affectedRows: int, lastInsertId: int, returning: ResultSet) {
+        this.affectedRows = affectedRows
+        this.lastInsertId = lastInsertId
+        this.returning = returning
+    }
+}
+
+## Parent row hydrated together with eagerly loaded relation rows.
+class HydratedRow {
+    row: Row
+    relations: Map<str, List<Row>>
+
+    ## Construct a HydratedRow wrapping a parent Row.
+    ##
+    ## @param row Primary entity row.
+    func init(row: Row) {
+        this.row = row
+        this.relations = Map<str, List<Row>>()
+    }
+
+    ## Attach a list of related child rows under a relation name.
+    ##
+    ## @param name Relation name.
+    ## @param children Related rows.
+    func setRelation(name: str, children: List<Row>) {
+        this.relations[name] = children
+    }
+
+    ## Fetch eagerly loaded related rows by relation name (empty list if none).
+    ##
+    ## @param name Relation name.
+    ## @return List of related rows.
+    func relation(name: str) -> List<Row> {
+        if this.relations.has(name) {
+            return this.relations[name]
+        }
+        return List<Row>()
+    }
+}

@@ -1,0 +1,283 @@
+# up.orm: Database driver interface, DSN parser, and shared wire/FFI utilities
+
+import {
+    DialectKind,
+    ExecResult,
+    IsolationLevel,
+    OrmErrorKind,
+    ResultSet,
+    SqlValue,
+    emptyResultSet,
+    ormErr
+} from types
+import { TableMeta } from schema
+import { Expr, QuerySpec } from query
+import { SqlDialect } from dialect
+import { dialectFor } from dialects.extras
+
+## Parsed database connection URI / DSN components.
+class DsnConfig {
+    scheme: str
+    user: str
+    password: str
+    host: str
+    port: int
+    database: str
+    options: Map<str, str>
+
+    ## Create a DsnConfig with explicit fields.
+    ##
+    ## @param scheme URI scheme ("postgres", "mysql", "mssql", "oracle", "sqlite", "duckdb", "libsql").
+    ## @param user Username.
+    ## @param password Password.
+    ## @param host Hostname or IP address.
+    ## @param port TCP port number (0 for default).
+    ## @param database Database name or file path.
+    func init(scheme: str, user: str, password: str, host: str, port: int, database: str) {
+        this.scheme = scheme
+        this.user = user
+        this.password = password
+        this.host = host
+        this.port = port
+        this.database = database
+        this.options = Map<str, str>()
+    }
+
+    ## Look up a DSN query option with a fallback default.
+    ##
+    ## @param key Option key (for example "sslmode" or "timeout").
+    ## @param defaultVal Fallback string.
+    ## @return Option value or defaultVal.
+    func option(key: str, defaultVal: str = "") -> str {
+        if this.options.has(key) { return this.options[key] }
+        return defaultVal
+    }
+}
+
+## Parse a database connection URI (`scheme://[user[:pass]@]host[:port][/database][?k=v&...]`).
+##
+## @param dsn Connection URI string.
+## @param defaultPort Default TCP port when omitted from URI.
+## @return Populated DsnConfig.
+func parseDsn(dsn: str, defaultPort: int = 0) -> DsnConfig {
+    scheme = ""
+    rest = dsn
+    sep = dsn.indexOf("://")
+    if sep >= 0 {
+        scheme = dsn.readN(0, sep).toStr().toLower()
+        rest = dsn.readN(sep + 3, len(dsn) - sep - 3).toStr()
+    }
+    opts = Map<str, str>()
+    qPos = rest.indexOf("?")
+    if qPos >= 0 {
+        qStr = rest.readN(qPos + 1, len(rest) - qPos - 1).toStr()
+        rest = rest.readN(0, qPos).toStr()
+        pairs = qStr.split("&")
+        for i in range(len(pairs)) {
+            kv = pairs[i]
+            eqPos = kv.indexOf("=")
+            if eqPos > 0 {
+                k = kv.readN(0, eqPos).toStr()
+                v = kv.readN(eqPos + 1, len(kv) - eqPos - 1).toStr()
+                opts[k] = v
+            }
+        }
+    }
+    user = ""
+    password = ""
+    slashFirst = rest.indexOf("/")
+    authLimit = len(rest)
+    if slashFirst >= 0 { authLimit = slashFirst }
+    authorityPart = rest.readN(0, authLimit).toStr()
+    atPos = authorityPart.lastIndexOf("@")
+    if atPos >= 0 {
+        auth = rest.readN(0, atPos).toStr()
+        rest = rest.readN(atPos + 1, len(rest) - atPos - 1).toStr()
+        cPos = auth.indexOf(":")
+        if cPos >= 0 {
+            user = auth.readN(0, cPos).toStr()
+            password = auth.readN(cPos + 1, len(auth) - cPos - 1).toStr()
+        } else {
+            user = auth
+        }
+    }
+    hostPort = rest
+    dbName = ""
+    slashPos = rest.indexOf("/")
+    if slashPos >= 0 {
+        hostPort = rest.readN(0, slashPos).toStr()
+        dbName = rest.readN(slashPos + 1, len(rest) - slashPos - 1).toStr()
+    }
+    host = hostPort
+    port = defaultPort
+    colPos = hostPort.lastIndexOf(":")
+    if colPos >= 0 {
+        host = hostPort.readN(0, colPos).toStr()
+        pStr = hostPort.readN(colPos + 1, len(hostPort) - colPos - 1).toStr()
+        if len(pStr) > 0 {
+            port = pStr.toInt()
+        }
+    }
+    if len(host) == 0 && scheme != "sqlite" && scheme != "duckdb" {
+        host = "127.0.0.1"
+    }
+    cfg = DsnConfig(scheme, user, password, host, port, dbName)
+    cfg.options = opts
+    return cfg
+}
+
+## Abstract base contract implemented by every `up.orm` database driver.
+abstract class DbDriver {
+    ## Return the DialectKind associated with this driver.
+    abstract func dialectKind() -> int
+
+    ## Return a short human-readable driver name (for example "sqlite3", "postgres-wire", "memory").
+    abstract func driverName() -> str
+
+    ## Return true while the underlying connection or handle is open and usable.
+    abstract func isOpen() -> bool
+
+    ## Perform a lightweight health check against the database connection.
+    abstract func ping() -> bool
+
+    ## Execute a parameterized SQL query returning rows.
+    abstract func query(sql: str, params: List<SqlValue>) -> ResultSet
+
+    ## Execute a parameterized DML/DDL SQL statement returning affected row metadata.
+    abstract func execute(sql: str, params: List<SqlValue>) -> ExecResult
+
+    ## Close the underlying connection and release native/OS resources deterministically.
+    abstract func close() -> nil
+
+    ## Return the SqlDialect instance paired with this driver.
+    virtual func dialect() -> SqlDialect {
+        return dialectFor(this.dialectKind())
+    }
+
+    ## Begin a database transaction at the requested IsolationLevel.
+    virtual func begin(isolation: int = IsolationLevel.ReadCommitted) {
+        stmts = this.dialect().compileBeginTx(isolation)
+        for i in range(len(stmts)) {
+            _ = this.execute(stmts[i], List<SqlValue>())
+        }
+    }
+
+    ## Commit the active database transaction.
+    virtual func commit() {
+        _ = this.execute("COMMIT", List<SqlValue>())
+    }
+
+    ## Roll back the active database transaction.
+    virtual func rollback() {
+        _ = this.execute("ROLLBACK", List<SqlValue>())
+    }
+
+    ## Create a nested transaction savepoint.
+    virtual func savepoint(name: str) {
+        _ = this.execute(this.dialect().compileSavepoint(name), List<SqlValue>())
+    }
+
+    ## Release a nested transaction savepoint.
+    virtual func releaseSavepoint(name: str) {
+        _ = this.execute(this.dialect().compileReleaseSavepoint(name), List<SqlValue>())
+    }
+
+    ## Roll back to a nested transaction savepoint.
+    virtual func rollbackToSavepoint(name: str) {
+        _ = this.execute(this.dialect().compileRollbackToSavepoint(name), List<SqlValue>())
+    }
+
+    ## Return true if this driver natively evaluates QuerySpec IR directly (used by MemoryDriver).
+    virtual func supportsStructuredExec() -> bool { return false }
+
+    ## Structured CREATE TABLE hook (defaults to compiling DDL via SqlDialect).
+    virtual func execCreateTable(meta: TableMeta, ifNotExists: bool = true) {
+        sql = this.dialect().compileCreateTable(meta, ifNotExists)
+        _ = this.execute(sql, List<SqlValue>())
+        for i in range(len(meta.indexes)) {
+            idxSql = this.dialect().compileCreateIndex(meta.tableName, meta.indexes[i], ifNotExists)
+            _ = this.execute(idxSql, List<SqlValue>())
+        }
+    }
+
+    ## Structured DROP TABLE hook (defaults to compiling DDL via SqlDialect).
+    virtual func execDropTable(table: str, ifExists: bool = true) {
+        sql = this.dialect().compileDropTable(table, ifExists)
+        _ = this.execute(sql, List<SqlValue>())
+    }
+
+    ## Structured QuerySpec SELECT execution hook (defaults to compiling SQL via SqlDialect).
+    virtual func execQuerySpec(spec: QuerySpec) -> ResultSet {
+        c = this.dialect().compileSelect(spec)
+        return this.query(c.sql, c.params)
+    }
+
+    ## Structured INSERT execution hook (defaults to compiling SQL via SqlDialect).
+    virtual func execInsertRows(table: str, cols: List<str>, rows: List<List<SqlValue>>, returningCols: List<str> = List<str>()) -> ExecResult {
+        c = this.dialect().compileInsertMany(table, cols, rows, returningCols)
+        if len(returningCols) > 0 && (this.dialect().supportsReturning() || this.dialect().supportsOutputInserted()) {
+            rs = this.query(c.sql, c.params)
+            lid = 0
+            if rs.rowCount() > 0 && rs.rows[0].has("id") && !rs.rows[0].isNull("id") {
+                lid = rs.rows[0].getInt("id")
+            }
+            return ExecResult(rs.rowCount(), lid, rs)
+        }
+        return this.execute(c.sql, c.params)
+    }
+
+    ## Structured UPSERT execution hook (defaults to compiling SQL via SqlDialect).
+    virtual func execUpsertRow(
+        table: str,
+        cols: List<str>,
+        values: List<SqlValue>,
+        conflictCols: List<str>,
+        updateCols: List<str>,
+        returningCols: List<str> = List<str>()
+    ) -> ExecResult {
+        c = this.dialect().compileUpsert(table, cols, values, conflictCols, updateCols, returningCols)
+        if len(returningCols) > 0 && this.dialect().supportsReturning() {
+            rs = this.query(c.sql, c.params)
+            return ExecResult(rs.rowCount(), 0, rs)
+        }
+        return this.execute(c.sql, c.params)
+    }
+
+    ## Structured UPDATE execution hook (defaults to compiling SQL via SqlDialect).
+    virtual func execUpdateRows(
+        table: str,
+        cols: List<str>,
+        values: List<SqlValue>,
+        wheres: List<Expr>,
+        returningCols: List<str> = List<str>()
+    ) -> ExecResult {
+        c = this.dialect().compileUpdate(table, cols, values, wheres, returningCols)
+        if len(returningCols) > 0 && (this.dialect().supportsReturning() || this.dialect().supportsOutputInserted()) {
+            rs = this.query(c.sql, c.params)
+            return ExecResult(rs.rowCount(), 0, rs)
+        }
+        return this.execute(c.sql, c.params)
+    }
+
+    ## Structured DELETE execution hook (defaults to compiling SQL via SqlDialect).
+    virtual func execDeleteRows(table: str, wheres: List<Expr>, returningCols: List<str> = List<str>()) -> ExecResult {
+        c = this.dialect().compileDelete(table, wheres, returningCols)
+        if len(returningCols) > 0 && this.dialect().supportsReturning() {
+            rs = this.query(c.sql, c.params)
+            return ExecResult(rs.rowCount(), 0, rs)
+        }
+        return this.execute(c.sql, c.params)
+    }
+}
+
+## Helper creating a uniform DriverMissingError when an optional native C library is absent.
+##
+## @param driverLabel Driver display name.
+## @param libNames Pipe-separated candidate shared library names.
+## @return Throwable OrmError(DriverMissing).
+func driverMissingErr(driverLabel: str, libNames: str) -> Error {
+    return ormErr(
+        OrmErrorKind.DriverMissing,
+        driverLabel + " native library not found on this host (searched: " + libNames + ")"
+    )
+}

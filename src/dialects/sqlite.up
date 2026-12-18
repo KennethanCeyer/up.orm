@@ -1,0 +1,96 @@
+# up.orm: SQLite 3 SQL Dialect (RETURNING, ON CONFLICT, JSON1, WAL pragmas, AUTOINCREMENT)
+
+import { DialectKind, IsolationLevel, LockMode, SqlType } from types
+import { ColumnMeta } from schema
+import { SqlDialect, quoteDoubleIdent } from dialect
+
+## SQLite 3 dialect supporting `?` placeholders, `"ident"` quoting, RETURNING, ON CONFLICT, and JSON1.
+class SqliteDialect : SqlDialect {
+    ## Create a SqliteDialect instance.
+    func init() {
+        _ = 0
+    }
+
+    ## Return DialectKind.Sqlite.
+    override func kind() -> int { return DialectKind.Sqlite }
+
+    ## Quote an identifier with double quotes.
+    override func quoteIdent(ident: str) -> str { return quoteDoubleIdent(ident) }
+
+    ## Return SQLite positional placeholder `?`.
+    override func placeholder(index: int) -> str { return "?" }
+
+    ## Map SqlType to SQLite affinity column types.
+    override func columnTypeSql(col: ColumnMeta) -> str {
+        if len(col.rawSqlType) > 0 { return col.rawSqlType }
+        match col.sqlType {
+            SqlType.Bool => return "INTEGER"
+            SqlType.Int64 => return "INTEGER"
+            SqlType.Float64 => return "REAL"
+            SqlType.Decimal => return "TEXT"
+            SqlType.Str => return "TEXT"
+            SqlType.Bytes => return "BLOB"
+            SqlType.Date => return "TEXT"
+            SqlType.Time => return "TEXT"
+            SqlType.TimestampTz => return "TEXT"
+            SqlType.Uuid => return "TEXT"
+            SqlType.Json => return "TEXT"
+            _ => return "TEXT"
+        }
+    }
+
+    ## Emit SQLite column definition including `INTEGER PRIMARY KEY AUTOINCREMENT`.
+    override func columnDefSql(col: ColumnMeta) -> str {
+        sb = StrBuf()
+        sb.append(this.quoteIdent(col.columnName))
+        sb.append(" ")
+        sb.append(this.columnTypeSql(col))
+        if col.isPrimaryKey {
+            sb.append(" PRIMARY KEY")
+            if col.autoIncrement && col.sqlType == SqlType.Int64 {
+                sb.append(" AUTOINCREMENT")
+            }
+        }
+        if !col.nullable && !col.isPrimaryKey {
+            sb.append(" NOT NULL")
+        }
+        if col.isUnique && !col.isPrimaryKey {
+            sb.append(" UNIQUE")
+        }
+        if len(col.defaultExpr) > 0 {
+            sb.append(" DEFAULT ")
+            sb.append(col.defaultExpr)
+        }
+        if len(col.checkExpr) > 0 {
+            sb.append(" CHECK (")
+            sb.append(col.checkExpr)
+            sb.append(")")
+        }
+        return sb.str()
+    }
+
+    ## SQLite 3.35+ supports RETURNING.
+    override func supportsReturning() -> bool { return true }
+
+    ## SQLite 3.24+ supports ON CONFLICT DO UPDATE.
+    override func supportsOnConflict() -> bool { return true }
+
+    ## SQLite uses `GROUP_CONCAT(expr, sep)`.
+    override func stringAggSql(exprSql: str, sepSql: str) -> str {
+        return "GROUP_CONCAT(" + exprSql + ", " + sepSql + ")"
+    }
+
+    ## SQLite manages concurrency via database-level locks; omit SELECT FOR UPDATE suffix.
+    override func lockClause(lockMode: int) -> str { return "" }
+
+    ## Map IsolationLevel to SQLite BEGIN DEFERRED / IMMEDIATE / EXCLUSIVE.
+    override func compileBeginTx(isolation: int) -> List<str> {
+        if isolation == IsolationLevel.Serializable {
+            return ["BEGIN EXCLUSIVE"]
+        }
+        if isolation == IsolationLevel.RepeatableRead {
+            return ["BEGIN IMMEDIATE"]
+        }
+        return ["BEGIN"]
+    }
+}

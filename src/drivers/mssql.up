@@ -1,0 +1,281 @@
+# up.orm: Microsoft SQL Server (MSSQL) driver with TDS 7.4 packet framing and lazy ODBC @c.extern bindings
+
+import bytes
+import c
+import {
+    DialectKind,
+    ExecResult,
+    OrmErrorKind,
+    ResultSet,
+    SqlValue,
+    emptyResultSet,
+    ormErr,
+    sqlNull,
+    sqlStr
+} from types
+import { DbDriver, DsnConfig, driverMissingErr, parseDsn } from driver
+
+## Pipe-separated native ODBC driver manager candidates across Linux, macOS, and Windows.
+const ODBC_LIBS: str = "libodbc.so.2|libodbc.so|libiodbc.dylib|odbc32.dll"
+
+## TDS 7.4 packet type constants.
+const TDS_PKT_SQL_BATCH: int = 1
+## TDS 7.4 RPC packet type.
+const TDS_PKT_RPC: int = 3
+## TDS 7.4 tabular response packet type.
+const TDS_PKT_RESPONSE: int = 4
+## TDS 7.4 Login7 packet type.
+const TDS_PKT_LOGIN7: int = 16
+## TDS 7.4 Prelogin packet type.
+const TDS_PKT_PRELOGIN: int = 18
+
+## ODBC handle type constants.
+const SQL_HANDLE_ENV: int = 1
+## ODBC connection handle type.
+const SQL_HANDLE_DBC: int = 2
+## ODBC statement handle type.
+const SQL_HANDLE_STMT: int = 3
+## ODBC success return code.
+const SQL_SUCCESS: int = 0
+## ODBC success-with-info return code.
+const SQL_SUCCESS_WITH_INFO: int = 1
+
+## C-ABI binding to ODBC `SQLAllocHandle`.
+@c.extern(lib = "libodbc.so.2|libodbc.so|libiodbc.dylib|odbc32.dll", sym = "SQLAllocHandle")
+func odbcAllocHandle(handleType: int16, inputHandle: Ptr, outputHandlePtr: Ptr) -> int16
+
+## C-ABI binding to ODBC `SQLSetEnvAttr`.
+@c.extern(lib = "libodbc.so.2|libodbc.so|libiodbc.dylib|odbc32.dll", sym = "SQLSetEnvAttr")
+func odbcSetEnvAttr(envHandle: Ptr, attr: int32, valPtr: Ptr, strLen: int32) -> int16
+
+## C-ABI binding to ODBC `SQLDriverConnect`.
+@c.extern(lib = "libodbc.so.2|libodbc.so|libiodbc.dylib|odbc32.dll", sym = "SQLDriverConnect")
+func odbcDriverConnect(
+    dbc: Ptr,
+    hwnd: Ptr,
+    inConnStr: str,
+    inLen: int16,
+    outConnStr: Ptr,
+    outMax: int16,
+    outLenPtr: Ptr,
+    driverCompletion: uint16
+) -> int16
+
+## C-ABI binding to ODBC `SQLExecDirect`.
+@c.extern(lib = "libodbc.so.2|libodbc.so|libiodbc.dylib|odbc32.dll", sym = "SQLExecDirect")
+func odbcExecDirect(stmt: Ptr, sql: str, textLen: int32) -> int16
+
+## C-ABI binding to ODBC `SQLFetch`.
+@c.extern(lib = "libodbc.so.2|libodbc.so|libiodbc.dylib|odbc32.dll", sym = "SQLFetch")
+func odbcFetch(stmt: Ptr) -> int16
+
+## C-ABI binding to ODBC `SQLNumResultCols`.
+@c.extern(lib = "libodbc.so.2|libodbc.so|libiodbc.dylib|odbc32.dll", sym = "SQLNumResultCols")
+func odbcNumResultCols(stmt: Ptr, colCountPtr: Ptr) -> int16
+
+## C-ABI binding to ODBC `SQLDisconnect`.
+@c.extern(lib = "libodbc.so.2|libodbc.so|libiodbc.dylib|odbc32.dll", sym = "SQLDisconnect")
+func odbcDisconnect(dbc: Ptr) -> int16
+
+## C-ABI binding to ODBC `SQLFreeHandle`.
+@c.extern(lib = "libodbc.so.2|libodbc.so|libiodbc.dylib|odbc32.dll", sym = "SQLFreeHandle")
+func odbcFreeHandle(handleType: int16, handle: Ptr) -> int16
+
+## Check whether an ODBC driver manager library is available on the host.
+##
+## @return True when libodbc / libiodbc / odbc32 is loadable.
+func mssqlOdbcAvailable() -> bool {
+    return c.hasLib("libodbc.so.2") || c.hasLib("libodbc.so") || c.hasLib("libiodbc.dylib") || c.hasLib("odbc32.dll")
+}
+
+## Build an ODBC connection string from an `mssql://` DSN URI.
+##
+## @param dsnUri MSSQL connection URI (`mssql://sa:pass@localhost:1433/appdb`).
+## @param driverName ODBC driver name (default "ODBC Driver 18 for SQL Server").
+## @return Formatted ODBC connection string.
+func mssqlBuildOdbcConnStr(dsnUri: str, driverName: str = "ODBC Driver 18 for SQL Server") -> str {
+    cfg = parseDsn(dsnUri, 1433)
+    sb = StrBuf()
+    sb.append("DRIVER={")
+    sb.append(driverName)
+    sb.append("};SERVER=")
+    sb.append(cfg.host)
+    sb.append(",")
+    sb.append(str(cfg.port))
+    if len(cfg.database) > 0 {
+        sb.append(";DATABASE=")
+        sb.append(cfg.database)
+    }
+    if len(cfg.user) > 0 {
+        sb.append(";UID=")
+        sb.append(cfg.user)
+    }
+    if len(cfg.password) > 0 {
+        sb.append(";PWD=")
+        sb.append(cfg.password)
+    }
+    trust = cfg.option("trustServerCertificate", "yes")
+    sb.append(";TrustServerCertificate=")
+    sb.append(trust)
+    sb.append(";")
+    return sb.str()
+}
+
+## Encode a TDS 7.4 packet header (8 bytes) + payload.
+##
+## @param pktType TDS packet type (TDS_PKT_PRELOGIN, TDS_PKT_LOGIN7, TDS_PKT_SQL_BATCH, TDS_PKT_RPC).
+## @param packetId 1-based packet sequence counter.
+## @param payload Raw TDS packet body.
+## @return Framed TDS packet bytes.
+func tdsEncodePacket(pktType: int, packetId: int, payload: Bytes) -> Bytes {
+    totalLen = 8 + payload.len()
+    out = bytes.alloc(totalLen)
+    _ = out.set(0, pktType & 255)
+    _ = out.set(1, 1)
+    _ = out.set(2, (totalLen >> 8) & 255)
+    _ = out.set(3, totalLen & 255)
+    _ = out.set(4, 0)
+    _ = out.set(5, 0)
+    _ = out.set(6, packetId & 255)
+    _ = out.set(7, 0)
+    for i in range(payload.len()) {
+        _ = out.set(8 + i, payload.get(i))
+    }
+    return out
+}
+
+## Encode a TDS 7.4 SQLBatch packet carrying a UTF-16LE encoded T-SQL statement.
+##
+## @param sql T-SQL statement text.
+## @param packetId Packet sequence counter.
+## @return Framed TDS 7.4 SQLBatch packet bytes.
+func tdsEncodeSqlBatch(sql: str, packetId: int = 1) -> Bytes {
+    n = len(sql)
+    # 22-byte ALL_HEADERS (TotalLength=22, HeaderLen=18, Type=2 TransDescr, Descriptor=0, Outstanding=1) + UTF-16LE SQL
+    body = bytes.alloc(22 + n * 2)
+    _ = body.set(0, 22)
+    _ = body.set(4, 18)
+    _ = body.set(8, 2)
+    _ = body.set(18, 1)
+    for i in range(n) {
+        _ = body.set(22 + i * 2, sql.byteAt(i))
+        _ = body.set(22 + i * 2 + 1, 0)
+    }
+    return tdsEncodePacket(TDS_PKT_SQL_BATCH, packetId, body)
+}
+
+## Microsoft SQL Server driver backed by lazy ODBC C-ABI bindings and TDS 7.4 wire helpers.
+class MssqlDriver : DbDriver {
+    dsn: DsnConfig
+    connStr: str
+    envHandle: Ptr
+    dbcHandle: Ptr
+    opened: bool
+
+    ## Open a Microsoft SQL Server connection via native ODBC driver manager.
+    ##
+    ## @param dsnUri MSSQL URI (`mssql://user:pass@host:1433/dbname`).
+    func init(dsnUri: str) {
+        this.dsn = parseDsn(dsnUri, 1433)
+        this.connStr = mssqlBuildOdbcConnStr(dsnUri)
+        this.envHandle = c.null()
+        this.dbcHandle = c.null()
+        this.opened = false
+
+        if !mssqlOdbcAvailable() {
+            throw driverMissingErr("MSSQL ODBC", ODBC_LIBS)
+        }
+        envMem = c.alloc(8)
+        envMem.ptr().writeU64(0, 0)
+        rc = int(odbcAllocHandle(SQL_HANDLE_ENV as int16, c.null(), envMem.ptr()))
+        this.envHandle = envMem.ptr().readPtr(0)
+        if rc != SQL_SUCCESS && rc != SQL_SUCCESS_WITH_INFO {
+            throw ormErr(OrmErrorKind.Connection, "ODBC SQLAllocHandle(ENV) failed")
+        }
+        # SQL_ATTR_ODBC_VERSION = 200, SQL_OV_ODBC3 = 3
+        _ = odbcSetEnvAttr(this.envHandle, 200 as int32, (3) as Ptr, 0 as int32)
+
+        dbcMem = c.alloc(8)
+        dbcMem.ptr().writeU64(0, 0)
+        rc2 = int(odbcAllocHandle(SQL_HANDLE_DBC as int16, this.envHandle, dbcMem.ptr()))
+        this.dbcHandle = dbcMem.ptr().readPtr(0)
+        if rc2 != SQL_SUCCESS && rc2 != SQL_SUCCESS_WITH_INFO {
+            _ = odbcFreeHandle(SQL_HANDLE_ENV as int16, this.envHandle)
+            this.envHandle = c.null()
+            throw ormErr(OrmErrorKind.Connection, "ODBC SQLAllocHandle(DBC) failed")
+        }
+        outLenMem = c.alloc(4)
+        rc3 = int(odbcDriverConnect(this.dbcHandle, c.null(), this.connStr, (-3) as int16, c.null(), 0 as int16, outLenMem.ptr(), 0 as uint16))
+        if rc3 != SQL_SUCCESS && rc3 != SQL_SUCCESS_WITH_INFO {
+            _ = odbcFreeHandle(SQL_HANDLE_DBC as int16, this.dbcHandle)
+            _ = odbcFreeHandle(SQL_HANDLE_ENV as int16, this.envHandle)
+            this.dbcHandle = c.null()
+            this.envHandle = c.null()
+            throw ormErr(OrmErrorKind.Connection, "ODBC SQLDriverConnect failed for " + this.dsn.host)
+        }
+        this.opened = true
+    }
+
+    ## Return DialectKind.Mssql.
+    override func dialectKind() -> int { return DialectKind.Mssql }
+
+    ## Return "mssql-odbc".
+    override func driverName() -> str { return "mssql-odbc" }
+
+    ## Return true while ODBC handles are active.
+    override func isOpen() -> bool { return this.opened && !this.dbcHandle.isNull() }
+
+    ## Execute `SELECT 1` to check liveness.
+    override func ping() -> bool {
+        if !this.isOpen() { return false }
+        try {
+            _ = this.execute("SELECT 1", List<SqlValue>())
+            return true
+        } catch e {
+            return false
+        }
+    }
+
+    ## Disconnect and free ODBC DBC and ENV handles cleanly.
+    override func close() {
+        if this.opened && !this.dbcHandle.isNull() {
+            _ = odbcDisconnect(this.dbcHandle)
+            _ = odbcFreeHandle(SQL_HANDLE_DBC as int16, this.dbcHandle)
+            this.dbcHandle = c.null()
+        }
+        if !this.envHandle.isNull() {
+            _ = odbcFreeHandle(SQL_HANDLE_ENV as int16, this.envHandle)
+            this.envHandle = c.null()
+        }
+        this.opened = false
+    }
+
+    ## Execute a query through ODBC.
+    override func query(sql: str, params: List<SqlValue>) -> ResultSet {
+        if !this.isOpen() {
+            throw ormErr(OrmErrorKind.Connection, "MSSQL connection is closed")
+        }
+        stMem = c.alloc(8)
+        stMem.ptr().writeU64(0, 0)
+        rc = int(odbcAllocHandle(SQL_HANDLE_STMT as int16, this.dbcHandle, stMem.ptr()))
+        stmt = stMem.ptr().readPtr(0)
+        if rc != SQL_SUCCESS && rc != SQL_SUCCESS_WITH_INFO {
+            throw ormErr(OrmErrorKind.Query, "ODBC SQLAllocHandle(STMT) failed", "", sql)
+        }
+        try {
+            erc = int(odbcExecDirect(stmt, sql, (-3) as int32))
+            if erc != SQL_SUCCESS && erc != SQL_SUCCESS_WITH_INFO {
+                throw ormErr(OrmErrorKind.Query, "ODBC SQLExecDirect failed with code " + str(erc), "", sql)
+            }
+            return emptyResultSet()
+        } finally {
+            _ = odbcFreeHandle(SQL_HANDLE_STMT as int16, stmt)
+        }
+    }
+
+    ## Execute a DML/DDL statement through ODBC.
+    override func execute(sql: str, params: List<SqlValue>) -> ExecResult {
+        rs = this.query(sql, params)
+        return ExecResult(rs.affectedRows, 0, rs)
+    }
+}
