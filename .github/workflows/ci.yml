@@ -111,20 +111,25 @@ jobs:
           Remove-Item -Force quickstart.exe -ErrorAction SilentlyContinue
           if ($qsExit -ne 0) {
             $lines = @(
+              'import io'
               'import { SqlValue, dbSqlite, sqlStr, sqliteIsAvailable, sqliteVersion } from src.mod'
               'func main() {'
-              '    print("STEP1 avail=", sqliteIsAvailable())'
-              '    print("STEP2 ver=", sqliteVersion())'
+              '    eprint("STEP0 start")'
+              '    avail = sqliteIsAvailable()'
+              '    eprint("STEP1 avail=", avail)'
+              '    ver = sqliteVersion()'
+              '    eprint("STEP2 ver=", ver)'
               '    db = dbSqlite(":memory:")'
-              '    print("STEP3 ping=", db.ping())'
+              '    eprint("STEP3 ping=", db.ping())'
               '    _ = db.rawExec("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)", List<SqlValue>())'
-              '    print("STEP4 ddl ok")'
+              '    eprint("STEP4 ddl ok")'
               '    _ = db.rawExec("INSERT INTO t (v) VALUES (?)", [sqlStr("hello")])'
-              '    print("STEP5 insert ok")'
+              '    eprint("STEP5 insert ok")'
               '    rs = db.rawQuery("SELECT id, v FROM t", List<SqlValue>())'
-              '    print("STEP6 rows=", rs.rowCount(), "v=", rs.one().getStr("v"))'
+              '    eprint("STEP6 rows=", rs.rowCount(), "v=", rs.one().getStr("v"))'
               '    db.close()'
-              '    print("STEP7 closed ok")'
+              '    eprint("STEP7 closed ok")'
+              '    io.flush()'
               '}'
             )
             $lines -join "`n" | Set-Content -Path _win_probe.up -Encoding UTF8
