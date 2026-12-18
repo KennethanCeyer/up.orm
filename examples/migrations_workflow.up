@@ -1,0 +1,85 @@
+# Use Case 4: Schema Migrations, Destructive Guard, Multi-Dialect DDL, Live Introspection, and ERD Export
+
+import {
+    ColumnMeta,
+    DdlOptions,
+    DialectKind,
+    Migrator,
+    SchemaGraph,
+    SqlType,
+    TableMeta,
+    compileDiffDdl,
+    dbMemory,
+    dbSqlite,
+    diffSchemaGraphs,
+    exportErdDot,
+    exportErdMermaid,
+    generateUpModels,
+    introspectDatabase,
+    migrationFromPlan,
+    sqliteIsAvailable
+} from src.mod
+
+func pk(fieldName: str, colName: str) -> ColumnMeta {
+    return ColumnMeta(fieldName, colName, SqlType.Int64, false).primaryKey(true)
+}
+
+func main() {
+    db = if sqliteIsAvailable() { dbSqlite(":memory:") } else { dbMemory() }
+
+    # Version 1 schema
+    usersV1 = TableMeta("User", "users")
+        .addColumn(pk("id", "id"))
+        .addColumn(ColumnMeta("email", "email", SqlType.Str, false))
+        .addColumn(ColumnMeta("legacyCode", "legacy_code", SqlType.Str, true))
+    ordersV1 = TableMeta("Order", "orders")
+        .addColumn(pk("id", "id"))
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64, false).references("users", "id", "CASCADE", "RESTRICT"))
+        .addColumn(ColumnMeta("total", "total", SqlType.Float64, false))
+    v1 = SchemaGraph("1", db.dialectKind(), [usersV1, ordersV1])
+
+    # Compile and apply v1 migration
+    initDiff = diffSchemaGraphs(SchemaGraph("0", db.dialectKind()), v1)
+    initPlan = compileDiffDdl(initDiff, db.dialectKind(), DdlOptions())
+    m1 = migrationFromPlan("20260101_001", "create_users_and_orders", initPlan)
+
+    # Version 2 schema: adds nullable column (safe) + drops legacy_code (destructive)
+    usersV2 = TableMeta("User", "users")
+        .addColumn(pk("id", "id"))
+        .addColumn(ColumnMeta("email", "email", SqlType.Str, false))
+        .addColumn(ColumnMeta("plan", "plan", SqlType.Str, true))
+    v2 = SchemaGraph("2", db.dialectKind(), [usersV2, ordersV1])
+
+    v2Diff = diffSchemaGraphs(v1, v2)
+    guardTriggered = false
+    try {
+        v2Diff.assertSafe(false)
+    } catch e {
+        guardTriggered = true
+    }
+    print("Destructive safety guard blocked DROP COLUMN:", guardTriggered)
+
+    # Allow explicitly after Expand-Contract review and compile multi-dialect DDL
+    pgOpts = DdlOptions(true, true)
+    pgPlan = compileDiffDdl(v2Diff, DialectKind.Postgres, pgOpts)
+    sqOpts = DdlOptions(true, false)
+    sqPlan = compileDiffDdl(v2Diff, db.dialectKind(), sqOpts)
+    m2 = migrationFromPlan("20260102_002", "replace_legacy_code_with_plan", sqPlan)
+
+    migrator = Migrator(db, [m1, m2])
+    applied = migrator.migrateUp()
+    migrator.verify()
+    st = migrator.status()
+    print("Applied migrations:", len(applied), "| Total applied:", len(st.applied), "| Pending:", len(st.pending))
+    print("PostgreSQL UP DDL count:", len(pgPlan.upSql), "| SQLite UP DDL count:", len(sqPlan.upSql))
+
+    # Introspect live DB -> generate .up models -> export Mermaid & DOT ERDs
+    liveGraph = introspectDatabase(db)
+    modelsCode = generateUpModels(liveGraph)
+    mermaid = exportErdMermaid(liveGraph)
+    dot = exportErdDot(liveGraph)
+    print("Introspected tables:", len(liveGraph.tables), "| Generated .up lines:", len(modelsCode.split("\n")))
+    print("Mermaid ERD starts with:", mermaid.split("\n")[0], "| DOT starts with:", dot.split("\n")[0])
+
+    db.close()
+}

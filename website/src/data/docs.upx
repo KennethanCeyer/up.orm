@@ -1,0 +1,384 @@
+// Structured documentation chapters for orm.uplang.dev (up.orm).
+
+export const DOC_GROUPS = [
+    "Getting Started",
+    "Core Engine",
+    "Operations & Ecosystem"
+]
+
+export const DOC_CHAPTERS = [
+    {
+        slug: "quick-start",
+        group: "Getting Started",
+        title: "Quick Start",
+        subtitle: "Install up.orm on up v0.4.2 and run your first native upquery pipeline",
+        description: "Add `up.orm` to any `up` project, annotate models with `@table`, run scope-owned RAII transactions, and push native `upquery` expressions down to parameterized SQL.",
+        sections: [
+            {
+                id: "install",
+                heading: "Installation",
+                body: "Requires `up v0.4.2` or newer. Install `up.orm` directly from `upkg.uplang.dev`.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: `up pkg add up.orm
+up pkg install`
+            },
+            {
+                id: "upkg-toml",
+                heading: "Declare in upkg.toml",
+                body: "Pin the `up` toolchain edition and `up.orm` dependency in your project manifest.",
+                codeTitle: "upkg.toml",
+                codeLang: "toml",
+                code: `[toolchain]
+up = "0.4.2"
+
+[dependencies]
+"up.orm" = "0.1.0"`
+            },
+            {
+                id: "first-query",
+                heading: "Models, RAII Transactions, and Native upquery",
+                body: "Define tables once with compile-time `reflect`, write inside `with db.tx()` for automatic rollback safety, and execute native `upquery` SQL pushdown.",
+                codeTitle: "quickstart.up",
+                codeLang: "up",
+                code: `import reflect
+import {
+    DbTable, IsolationLevel, SqlValue,
+    dbMemory, dbSqlite, schemaFromTypeInfo,
+    sqlBool, sqlFloat, sqlInt, sqlStr, sqliteIsAvailable
+} from up.orm
+
+@table("users")
+class User {
+    @id(auto = true)
+    id: int
+    @column("user_name", type = "varchar(120)", nullable = false)
+    userName: str
+    @unique
+    email: str
+    active: bool
+
+    func init() {
+        this.id = 0
+        this.userName = ""
+        this.email = ""
+        this.active = true
+    }
+}
+
+func main() {
+    db = if sqliteIsAvailable() { dbSqlite(":memory:") } else { dbMemory() }
+    db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<User>()))
+    db.syncSchema()
+
+    with db.tx(IsolationLevel.ReadCommitted) as tx {
+        u = Map<str, SqlValue>()
+        u["userName"] = sqlStr("Alice")
+        u["email"] = sqlStr("alice@uplang.dev")
+        u["active"] = sqlBool(true)
+        _ = tx.insert("users", u)
+        tx.commit()
+    }
+
+    users = DbTable<User>(db, "users")
+    active = (from u in users where u.active == true orderby u.id asc select u.userName).all()
+    print("Active users:", active.rowCount())
+    db.close()
+}`
+            }
+        ]
+    },
+    {
+        slug: "models",
+        group: "Getting Started",
+        title: "Declarative Models & Reflect",
+        subtitle: "Compile-time @ annotations, 12 SqlValue types, encryption, and validation",
+        description: "Describe tables, indexes, foreign keys, relations, optimistic locking, soft deletes, and ChaCha20-Poly1305 AEAD encrypted columns using native `@` annotations.",
+        sections: [
+            {
+                id: "annotations",
+                heading: "Supported Annotations",
+                body: "Compile-time `reflect.typeInfoJson<T>()` converts annotated `up` classes into validated `TableMeta` definitions with automatic camelCase-to-snake_case column mapping.",
+                table: {
+                    headers: ["Annotation", "Scope", "Behavior"],
+                    rows: [
+                        ["@table(\"users\")", "Class", "Maps class to physical SQL table"],
+                        ["@column(\"user_name\", type = \"...\", nullable = false)", "Field", "Overrides column name, SQL type, and nullability"],
+                        ["@id(auto = true)", "Field", "Primary key with optional auto-increment"],
+                        ["@unique / @index", "Field", "Generates unique constraints and secondary indexes"],
+                        ["@foreignKey(ref = \"users.id\", onDelete = \"CASCADE\")", "Field", "Foreign key constraint with referential actions"],
+                        ["@relation(kind = \"hasMany\", ...)", "Field", "Configures zero-N+1 batched IN preloading"],
+                        ["@version", "Field", "Optimistic concurrency control with atomic version check"],
+                        ["@softDelete / @createdAt / @updatedAt", "Field", "Automatic audit timestamps and soft-delete filtering"],
+                        ["@encrypted / @json", "Field", "ChaCha20-Poly1305 AEAD field encryption or dialect JSON/JSONB"]
+                    ]
+                }
+            },
+            {
+                id: "sql-values",
+                heading: "12-Kind Precision SqlValue System",
+                body: "`SqlValue` represents `Null`, `Bool`, `Int64`, `Float64`, `Decimal`, `Str`, `Bytes`, `Date`, `Time`, `TimestampTz`, `Uuid`, and `Json` without GC boxing, paired with zero-copy `RowReader` decoding for hot paths."
+            }
+        ]
+    },
+    {
+        slug: "upquery",
+        group: "Core Engine",
+        title: "Native upquery SQL Pushdown",
+        subtitle: "First-class @upqueryProvider lowering with 100% in-memory parity",
+        description: "Write native `up v0.4.2` `from ... join ... left join ... where ... group ... by ... into g having ... orderby ... distinct skip ... take ... select ...` expressions that compile directly into parameterized multi-dialect SQL.",
+        sections: [
+            {
+                id: "pushdown-pipeline",
+                heading: "3-Way JOIN + GROUP BY + HAVING Pushdown",
+                body: "Wrap any registered table in `DbTable<T>(db, tableName)`. Captured variables become typed SQL bind parameters, camelCase fields resolve to snake_case columns automatically, and `q.toSql()` inspects the compiled statement.",
+                codeTitle: "upquery_pushdown.up",
+                codeLang: "up",
+                code: `import { ColumnMeta, DbTable, SqlType, TableMeta, dbMemory } from up.orm
+
+class User {
+    id: int
+    name: str
+    active: bool
+
+    func init(id: int, name: str, active: bool) {
+        this.id = id
+        this.name = name
+        this.active = active
+    }
+}
+
+class Order {
+    id: int
+    userId: int
+    total: int
+
+    func init(id: int, userId: int, total: int) {
+        this.id = id
+        this.userId = userId
+        this.total = total
+    }
+}
+
+func main() {
+    db = dbMemory()
+    db.registerTable(TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("name", "name", SqlType.Str, false))
+        .addColumn(ColumnMeta("active", "active", SqlType.Bool, false)))
+    db.registerTable(TableMeta("Order", "orders")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64, false))
+        .addColumn(ColumnMeta("total", "total", SqlType.Int64, false)))
+    db.syncSchema()
+
+    users = DbTable<User>(db, "users")
+    orders = DbTable<Order>(db, "orders")
+    minSpend = 1000
+
+    q = from u in users
+        join o in orders on u.id == o.userId
+        where u.active == true
+        group o by u.name into g
+        having g.sum(x => x.total) > minSpend
+        orderby g.sum(x => x.total) desc
+        skip 0
+        take 20
+        select (g.key, g.count(), g.sum(x => x.total))
+
+    print(q.toSql().sql)
+    db.close()
+}`
+            },
+            {
+                id: "advanced-sql",
+                heading: "CTEs, Window Functions, Keyset Paging & Zero-N+1 Relations",
+                body: "For recursive CTEs, `LATERAL` joins, `ROW_NUMBER`/`RANK`/`LAG`/`LEAD` window functions, `afterCursor` keyset pagination, and `.preload(\"orders\")` batched `IN` relation hydration, compose left-to-right on `db.query(table)`."
+            }
+        ]
+    },
+    {
+        slug: "transactions-pools",
+        group: "Core Engine",
+        title: "Transactions, Locks & Pools",
+        subtitle: "RAII with db.tx(), nested savepoints, optimistic locking, and upflow pools",
+        description: "Guarantee deterministic cleanup with lexical RAII transaction scopes, handle concurrency with optimistic and pessimistic locks, and route reads across replicas.",
+        sections: [
+            {
+                id: "raii-tx",
+                heading: "Lexical RAII Transactions & Savepoints",
+                body: "Exiting a `with db.tx(...) as tx` scope before `tx.commit()` — whether by exception or early return — rolls back automatically. Use `with tx.savepointScope(\"sp1\") as sp` for nested rollback boundaries.",
+                codeTitle: "transactions.up",
+                codeLang: "up",
+                code: `import { ColumnMeta, IsolationLevel, SqlType, SqlValue, TableMeta, dbMemory, sqlStr } from up.orm
+
+func main() {
+    db = dbMemory()
+    db.registerTable(TableMeta("Account", "accounts")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("owner", "owner", SqlType.Str, false)))
+    db.syncSchema()
+
+    with db.tx(IsolationLevel.Serializable) as tx {
+        row = Map<str, SqlValue>()
+        row["owner"] = sqlStr("Alice")
+        _ = tx.insert("accounts", row)
+        with tx.savepointScope("audit") as sp {
+            sp.release()
+        }
+        tx.commit()
+    }
+    db.close()
+}`
+            },
+            {
+                id: "pools-hooks",
+                heading: "ConnectionPool, ReplicaRouter & Lifecycle Hooks",
+                body: "`ConnectionPool` provides bounded `upflow`-safe leases with health pings and idle eviction, `PreparedStmtLru` caches prepared statements, `ReplicaRouter` splits read traffic from primary writes, and `QueryLogger` emits structured JSON timings."
+            }
+        ]
+    },
+    {
+        slug: "migrations",
+        group: "Core Engine",
+        title: "Schema Migrations & ERD",
+        subtitle: "SchemaGraph AST diff, destructive safety guards, checksums, and introspection",
+        description: "Diff declarative schemas into reversible multi-dialect DDL plans, guard against accidental data loss, introspect live databases into `.up` models, and export Mermaid/DOT ERDs.",
+        sections: [
+            {
+                id: "diff-and-guard",
+                heading: "Declarative Diff & Destructive Change Protection",
+                body: "`diffSchemaGraphs(before, after)` classifies table renames, column mutations, index changes, and foreign keys. `assertSafe(false)` blocks `DROP TABLE`, `DROP COLUMN`, narrowing casts, and non-null additions without defaults, emitting Expand-Contract guidance.",
+                bullets: [
+                    "SQLite 12-step table recreation for ALTER TABLE limitations",
+                    "PostgreSQL CREATE INDEX CONCURRENTLY and USING method support",
+                    "SHA-256 tamper verification in _up_orm_migrations under distributed locks",
+                    "Live DB introspection (introspectDatabase) and .up model generation (generateUpModels)",
+                    "Mermaid (exportErdMermaid) and Graphviz DOT (exportErdDot) ERD exporters"
+                ]
+            },
+            {
+                id: "cli-drift",
+                heading: "CI Schema Drift Check CLI",
+                body: "Run the bundled schema CLI in CI to fail builds on unmigrated drift or export diagrams.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: `up run scripts/uporm-cli.up -- schema check --strict
+up run scripts/uporm-cli.up -- migrate status
+up run scripts/uporm-cli.up -- schema erd --format mermaid`
+            }
+        ]
+    },
+    {
+        slug: "testing-toolkit",
+        group: "Operations & Ecosystem",
+        title: "Testing Toolkit & QuerySpy",
+        subtitle: "Zero-setup inMemoryDb, isolatedTx rollback sandboxes, N+1 detection, and fault injection",
+        description: "Test repositories, queries, and migrations in milliseconds without external database servers using `testing.toolkit`.",
+        sections: [
+            {
+                id: "test-primitives",
+                heading: "Deterministic Database Testing",
+                body: "Combine `inMemoryDb`, `isolatedTx`, seeded `ModelFactory`, `QuerySpy`, and `injectError` to catch N+1 regressions and verify retry paths deterministically.",
+                codeTitle: "toolkit_demo.up",
+                codeLang: "up",
+                code: `import {
+    ColumnMeta, DbErrorKind, ModelFactory, SqlType, TableMeta,
+    col, inMemoryDb, injectError, isolatedTx, spy
+} from up.orm
+
+func main() {
+    userMeta = TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("name", "name", SqlType.Str, false))
+
+    db = inMemoryDb(true, [userMeta])
+    _ = ModelFactory("users", 42).withSequence("name", "User-").createMany(db, 3)
+
+    with spy(db) as s {
+        _ = db.query("users").filter(col("id").gtInt(0)).all()
+        s.expectQueryCount(1)
+        s.expectParameterized()
+        s.expectNoNPlusOne()
+    }
+
+    with isolatedTx(db) as _ {
+        _ = ModelFactory("users", 99).withSequence("name", "Temp-").create(db)
+    }
+
+    injectError(db, DbErrorKind.Deadlock, 1)
+    db.close()
+}`
+            }
+        ]
+    },
+    {
+        slug: "dialects-drivers",
+        group: "Operations & Ecosystem",
+        title: "10 SQL Dialects & 7 Drivers",
+        subtitle: "Switch backends by changing a single constructor",
+        description: "Compile parameterized SQL, quoting, upserts, returning clauses, and row locks cleanly across 10 SQL dialects and 7 native drivers.",
+        sections: [
+            {
+                id: "dialect-matrix",
+                heading: "Supported Database Matrix",
+                body: "Every driver implements the `DbDriver` contract with 100% parameter binding and strict identifier validation.",
+                table: {
+                    headers: ["Database", "Placeholders", "Upsert", "Driver"],
+                    rows: [
+                        ["SQLite 3", "?", "ON CONFLICT DO UPDATE", "Lazy @c.extern libsqlite3 / winsqlite3.dll (WAL, RowReader)"],
+                        ["PostgreSQL", "$1..$n", "ON CONFLICT DO UPDATE", "Pure-up TCP Wire v3 (SCRAM-SHA-256, Extended Query, COPY)"],
+                        ["MySQL 8", "?", "ON DUPLICATE KEY UPDATE", "Pure-up TCP Handshake v10 (caching_sha2_password)"],
+                        ["MariaDB", "?", "ON DUPLICATE KEY UPDATE + RETURNING", "Pure-up TCP MySQL/MariaDB wire driver"],
+                        ["SQL Server", "@p1..@pn", "MERGE INTO + OUTPUT INSERTED", "TDS 7.4 framing + ODBC @c.extern"],
+                        ["Oracle", ":1..:n", "MERGE INTO ... FROM DUAL", "EZConnect + ODPI-C / OCI @c.extern"],
+                        ["DuckDB", "?", "ON CONFLICT DO UPDATE", "Analytical DuckDB @c.extern"],
+                        ["CockroachDB", "$1..$n", "ON CONFLICT DO UPDATE", "Postgres Wire v3 + SQLSTATE 40001 retry"],
+                        ["LibSQL (Turso)", "?", "ON CONFLICT DO UPDATE", "SQLite-compatible driver"],
+                        ["In-Memory", "?", "Full IR execution", "Zero-dependency pure-up relational engine"]
+                    ]
+                }
+            }
+        ]
+    },
+    {
+        slug: "comparison",
+        group: "Operations & Ecosystem",
+        title: "Peer ORM Comparison",
+        subtitle: "How up.orm compares to Diesel, SeaORM, GORM, Drizzle, Prisma, and SQLAlchemy 2.0",
+        description: "Review feature trade-offs, migration tips from peer ORMs, and verified GCP n2-standard-8 SQLite 3 WAL benchmark results.",
+        sections: [
+            {
+                id: "benchmark-summary",
+                heading: "GCP n2-standard-8 Benchmark Highlights",
+                body: "On isolated Intel Ice Lake hardware (5 isolated runs, 6/6 output checksum parity), `up.orm` (-O3) leads all 5 ORMs in Bulk Insert (75.7 ms) and Upsert + Optimistic Lock Churn (65.1 ms), starts cold in 1.89 ms (160x–250x faster than Python/Node), and runs 3.4x–30x faster than GORM, Drizzle, and SQLAlchemy on PK lookups and 1:N eager loading.",
+                callout: {
+                    tone: "info",
+                    title: "Full Interactive Benchmark Dashboard",
+                    body: "Inspect all 8 metrics, percentile spreads, hardware provenance, and reproducible scripts on the Benchmarks page.",
+                    href: "/benchmarks",
+                    linkLabel: "Open Benchmarks"
+                }
+            },
+            {
+                id: "migration-tips",
+                heading: "Switching From Peer ORMs",
+                bullets: [
+                    "From Diesel / SeaORM: replace table! macros with @table/@column annotations and reflect.typeInfoJson<T>(), and use with db.tx() RAII blocks.",
+                    "From GORM: replace string struct tags with typed annotations and replace AutoMigrate with diffSchemaGraphs + Migrator destructive guards.",
+                    "From Drizzle / Prisma: eliminate external codegen/engine binaries and compile directly to a single 1.89 ms cold-start native binary.",
+                    "From SQLAlchemy 2.0: replace Alembic and pytest fixtures with built-in SchemaGraph migrations, isolatedTx, ModelFactory, and QuerySpy."
+                ]
+            }
+        ]
+    }
+]
+
+export func findDocChapter(slug) {
+    for (let i = 0; i < DOC_CHAPTERS.length; i = i + 1) {
+        if DOC_CHAPTERS[i].slug === slug {
+            return DOC_CHAPTERS[i]
+        }
+    }
+    return DOC_CHAPTERS[0]
+}

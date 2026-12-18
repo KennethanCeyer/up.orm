@@ -1,15 +1,12 @@
-# up.orm Quickstart: Declarative models, SQLite/Memory execution, upquery SQL pushdown, RAII transactions, and relation preloading
+# up.orm Quickstart: Declarative models, native upquery SQL pushdown, RAII transactions, and zero-N+1 preloading
 
 import reflect
 import {
-    ColumnMeta,
+    DbTable,
     IsolationLevel,
     SqlValue,
-    col,
     dbMemory,
     dbSqlite,
-    fnCount,
-    fnSum,
     schemaFromTypeInfo,
     sqlBool,
     sqlFloat,
@@ -101,22 +98,24 @@ func main() {
         tx.commit()
     }
 
-    # First-class upquery SQL pushdown pipeline
-    qt = db.table("users", "u")
-        .queryJoin("orders", "o", "u.id", "o.user_id")
-        .queryWhere(col("u.active").eqBool(true))
-        .queryGroupBy(["u.id", "u.user_name"])
-        .queryHaving(fnSum(col("o.total")).gtFloat(1000.0))
-        .queryOrderBy(fnSum(col("o.total")), true)
-        .querySelect([
-            col("u.user_name").asAlias("name"),
-            fnSum(col("o.total")).asAlias("total_spend"),
-            fnCount(col("o.id")).asAlias("order_count")
-        ])
+    # Native up v0.4.2 @upqueryProvider SQL pushdown (100% parameterized)
+    users = DbTable<User>(db, "users")
+    orders = DbTable<Order>(db, "orders")
+    minSpend = 1000.0
 
-    rs = db.execQueryable(qt)
-    top = rs.one()
-    print("Driver:", db.driverName(), "| Top customer:", top.getStr("name"), "| Spend:", top.getFloat("total_spend"), "| Orders:", top.getInt("order_count"))
+    q = from u in users
+        join o in orders on u.id == o.userId
+        where u.active == true
+        group o by u.userName into g
+        having g.sum(x => x.total) > minSpend
+        orderby g.sum(x => x.total) desc
+        take 10
+        select (g.key, g.sum(x => x.total), g.count())
+
+    compiled = q.toSql()
+    top = q.all().one()
+    print("Driver:", db.driverName(), "| Top customer:", top.at(0).asStr(), "| Spend:", top.at(1).asFloat(), "| Orders:", top.at(2).asInt())
+    print("Compiled SQL:", compiled.sql)
 
     # Eager relation preloading (0 N+1 queries)
     hydrated = db.query("users").preload("orders").allWithRelations()

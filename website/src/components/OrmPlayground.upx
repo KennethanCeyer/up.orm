@@ -1,0 +1,461 @@
+import { useState, useMemo } from 'react'
+import { highlightCode } from 'wrapup'
+
+export const DIALECTS = [
+    {
+        id: "postgres",
+        name: "PostgreSQL",
+        enumName: "DialectKind.Postgres",
+        placeholder: "$1..$n",
+        quoting: "\"ident\"",
+        upsert: "ON CONFLICT (...) DO UPDATE",
+        returning: "RETURNING \"id\"",
+        driver: "Pure-up Wire v3 (SCRAM-SHA-256, Extended Query, COPY, LISTEN/NOTIFY)"
+    },
+    {
+        id: "mysql",
+        name: "MySQL 8",
+        enumName: "DialectKind.Mysql",
+        placeholder: "?",
+        quoting: "`ident`",
+        upsert: "ON DUPLICATE KEY UPDATE",
+        returning: "LAST_INSERT_ID()",
+        driver: "Pure-up Handshake v10 (caching_sha2_password, COM_QUERY)"
+    },
+    {
+        id: "mariadb",
+        name: "MariaDB",
+        enumName: "DialectKind.MariaDb",
+        placeholder: "?",
+        quoting: "`ident`",
+        upsert: "ON DUPLICATE KEY UPDATE",
+        returning: "RETURNING `id`",
+        driver: "Pure-up MySQL/MariaDB Wire driver"
+    },
+    {
+        id: "sqlite",
+        name: "SQLite 3",
+        enumName: "DialectKind.Sqlite",
+        placeholder: "?",
+        quoting: "\"ident\"",
+        upsert: "ON CONFLICT (...) DO UPDATE",
+        returning: "RETURNING \"id\"",
+        driver: "Lazy @c.extern libsqlite3 / winsqlite3.dll (WAL, RowReader)"
+    },
+    {
+        id: "mssql",
+        name: "SQL Server",
+        enumName: "DialectKind.Mssql",
+        placeholder: "@p1..@pn",
+        quoting: "[ident]",
+        upsert: "MERGE INTO ... WHEN MATCHED",
+        returning: "OUTPUT INSERTED.[id]",
+        driver: "TDS 7.4 framing + ODBC @c.extern"
+    },
+    {
+        id: "oracle",
+        name: "Oracle",
+        enumName: "DialectKind.Oracle",
+        placeholder: ":1..:n",
+        quoting: "\"IDENT\"",
+        upsert: "MERGE INTO ... FROM DUAL",
+        returning: "RETURNING \"id\" INTO :out",
+        driver: "EZConnect + ODPI-C / OCI @c.extern"
+    },
+    {
+        id: "duckdb",
+        name: "DuckDB",
+        enumName: "DialectKind.DuckDb",
+        placeholder: "?",
+        quoting: "\"ident\"",
+        upsert: "ON CONFLICT (...) DO UPDATE",
+        returning: "RETURNING \"id\"",
+        driver: "Analytical DuckDB @c.extern"
+    },
+    {
+        id: "cockroach",
+        name: "CockroachDB",
+        enumName: "DialectKind.CockroachDb",
+        placeholder: "$1..$n",
+        quoting: "\"ident\"",
+        upsert: "ON CONFLICT (...) DO UPDATE",
+        returning: "RETURNING \"id\"",
+        driver: "Postgres Wire v3 + SQLSTATE 40001 retry"
+    },
+    {
+        id: "libsql",
+        name: "LibSQL",
+        enumName: "DialectKind.LibSql",
+        placeholder: "?",
+        quoting: "\"ident\"",
+        upsert: "ON CONFLICT (...) DO UPDATE",
+        returning: "RETURNING \"id\"",
+        driver: "SQLite / LibSQL compatible driver"
+    }
+]
+
+func quoteIdent(dialectId, ident) {
+    if dialectId === "mysql" || dialectId === "mariadb" {
+        return "`" + ident + "`"
+    }
+    if dialectId === "mssql" {
+        return "[" + ident + "]"
+    }
+    return "\"" + ident + "\""
+}
+
+func quoteCol(dialectId, alias, col) {
+    return quoteIdent(dialectId, alias) + "." + quoteIdent(dialectId, col)
+}
+
+func paramToken(dialectId, index) {
+    if dialectId === "postgres" || dialectId === "cockroach" {
+        return "$" + String(index)
+    }
+    if dialectId === "mssql" {
+        return "@p" + String(index)
+    }
+    if dialectId === "oracle" {
+        return ":" + String(index)
+    }
+    return "?"
+}
+
+func buildSelectSql(dialectId, minSpend, limitNum, offsetNum, activeOnly, lockMode) {
+    const q = (id) => quoteIdent(dialectId, id)
+    const c = (a, col) => quoteCol(dialectId, a, col)
+    let pIdx = 0
+    const nextP = () => {
+        pIdx = pIdx + 1
+        return paramToken(dialectId, pIdx)
+    }
+
+    const params = []
+    const whereParts = []
+    if activeOnly {
+        whereParts.push(c("u", "active") + " = " + nextP())
+        params.push("sqlBool(true)")
+    }
+    whereParts.push(c("u", "deleted_at") + " IS NULL")
+
+    const havingParam = nextP()
+    params.push("sqlFloat(" + String(minSpend) + ".0)")
+
+    const fromAs = dialectId === "oracle"
+        ? "FROM " + q("users") + " " + q("u")
+        : "FROM " + q("users") + " AS " + q("u")
+    const mssqlHint = dialectId === "mssql" && lockMode === "skipLocked"
+        ? " WITH (UPDLOCK, ROWLOCK, READPAST)"
+        : dialectId === "mssql" && lockMode === "forUpdate"
+        ? " WITH (UPDLOCK, ROWLOCK)"
+        : ""
+    const joinOrder = dialectId === "oracle"
+        ? "INNER JOIN " + q("orders") + " " + q("o") + " ON " + c("u", "id") + " = " + c("o", "user_id")
+        : "INNER JOIN " + q("orders") + " AS " + q("o") + " ON " + c("u", "id") + " = " + c("o", "user_id")
+    const leftPay = dialectId === "oracle"
+        ? "LEFT JOIN " + q("payments") + " " + q("p") + " ON " + c("o", "id") + " = " + c("p", "order_id")
+        : "LEFT JOIN " + q("payments") + " AS " + q("p") + " ON " + c("o", "id") + " = " + c("p", "order_id")
+
+    const paging = (dialectId === "mssql" || dialectId === "oracle")
+        ? "OFFSET " + String(offsetNum) + " ROWS FETCH NEXT " + String(limitNum) + " ROWS ONLY"
+        : "LIMIT " + String(limitNum) + " OFFSET " + String(offsetNum)
+
+    let lockClause = ""
+    if lockMode !== "none" && dialectId !== "sqlite" && dialectId !== "libsql" && dialectId !== "duckdb" && dialectId !== "mssql" {
+        lockClause = lockMode === "skipLocked" ? "\nFOR UPDATE SKIP LOCKED" : "\nFOR UPDATE"
+    }
+
+    const sql =
+        "SELECT " + c("u", "user_name") + " AS " + q("name") + ", COUNT(" + c("o", "id") + ") AS " + q("orders") + ", SUM(" + c("o", "total") + ") AS " + q("spend") + "\n" +
+        fromAs + mssqlHint + "\n" +
+        joinOrder + "\n" +
+        leftPay + "\n" +
+        "WHERE " + whereParts.join(" AND ") + "\n" +
+        "GROUP BY " + c("u", "id") + ", " + c("u", "user_name") + "\n" +
+        "HAVING SUM(" + c("o", "total") + ") > " + havingParam + "\n" +
+        "ORDER BY SUM(" + c("o", "total") + ") DESC\n" +
+        paging + lockClause
+
+    return { sql, params: "params = [" + params.join(", ") + "]" }
+}
+
+func buildUpsertSql(dialectId) {
+    const q = (id) => quoteIdent(dialectId, id)
+    const p1 = paramToken(dialectId, 1)
+    const p2 = paramToken(dialectId, 2)
+    const params = "params = [sqlStr(\"alice@uplang.dev\"), sqlStr(\"Alice\")]"
+    if dialectId === "mysql" {
+        return {
+            sql: "INSERT INTO " + q("users") + " (" + q("email") + ", " + q("user_name") + ")\nVALUES (" + p1 + ", " + p2 + ")\nON DUPLICATE KEY UPDATE " + q("user_name") + " = VALUES(" + q("user_name") + ")",
+            params
+        }
+    }
+    if dialectId === "mariadb" {
+        return {
+            sql: "INSERT INTO " + q("users") + " (" + q("email") + ", " + q("user_name") + ")\nVALUES (" + p1 + ", " + p2 + ")\nON DUPLICATE KEY UPDATE " + q("user_name") + " = VALUES(" + q("user_name") + ")\nRETURNING " + q("id"),
+            params
+        }
+    }
+    if dialectId === "mssql" {
+        return {
+            sql: "MERGE INTO " + q("users") + " AS t\nUSING (SELECT " + p1 + " AS " + q("email") + ", " + p2 + " AS " + q("user_name") + ") AS s\nON (t." + q("email") + " = s." + q("email") + ")\nWHEN MATCHED THEN UPDATE SET t." + q("user_name") + " = s." + q("user_name") + "\nWHEN NOT MATCHED THEN INSERT (" + q("email") + ", " + q("user_name") + ") VALUES (s." + q("email") + ", s." + q("user_name") + ");",
+            params
+        }
+    }
+    if dialectId === "oracle" {
+        return {
+            sql: "MERGE INTO " + q("users") + " t\nUSING (SELECT " + p1 + " AS " + q("email") + ", " + p2 + " AS " + q("user_name") + " FROM DUAL) s\nON (t." + q("email") + " = s." + q("email") + ")\nWHEN MATCHED THEN UPDATE SET t." + q("user_name") + " = s." + q("user_name") + "\nWHEN NOT MATCHED THEN INSERT (" + q("email") + ", " + q("user_name") + ") VALUES (s." + q("email") + ", s." + q("user_name") + ");",
+            params
+        }
+    }
+    return {
+        sql: "INSERT INTO " + q("users") + " (" + q("email") + ", " + q("user_name") + ")\nVALUES (" + p1 + ", " + p2 + ")\nON CONFLICT (" + q("email") + ") DO UPDATE\nSET " + q("user_name") + " = EXCLUDED." + q("user_name") + "\nRETURNING " + q("id"),
+        params
+    }
+}
+
+func buildOptLockSql(dialectId) {
+    const q = (id) => quoteIdent(dialectId, id)
+    const p1 = paramToken(dialectId, 1)
+    const p2 = paramToken(dialectId, 2)
+    const p3 = paramToken(dialectId, 3)
+    const p4 = paramToken(dialectId, 4)
+    const params = "params = [sqlStr(\"Alice v2\"), sqlInt(2), sqlInt(101), sqlInt(1)]"
+    const returning = dialectId === "mssql"
+        ? "\nOUTPUT INSERTED." + q("version")
+        : (dialectId === "mysql" ? "" : "\nRETURNING " + q("version"))
+    return {
+        sql: "UPDATE " + q("users") + "\nSET " + q("user_name") + " = " + p1 + ", " + q("version") + " = " + p2 +
+            (dialectId === "mssql" ? returning : "") +
+            "\nWHERE " + q("id") + " = " + p3 + " AND " + q("version") + " = " + p4 +
+            (dialectId === "mssql" ? "" : returning),
+        params
+    }
+}
+
+func buildSchemaDiffDdl(dialectId) {
+    const q = (id) => quoteIdent(dialectId, id)
+    if dialectId === "sqlite" || dialectId === "libsql" {
+        return `-- UP (SQLite safe expand + 12-step table recreation)
+ALTER TABLE ${q("users")} ADD COLUMN ${q("plan")} TEXT DEFAULT 'free';
+CREATE INDEX IF NOT EXISTS ${q("idx_users_plan")} ON ${q("users")} (${q("plan")});
+-- Guarded DROP COLUMN executes under PRAGMA foreign_keys = OFF table rebuild`
+    }
+    if dialectId === "postgres" || dialectId === "cockroach" {
+        return `-- UP (PostgreSQL concurrent index)
+ALTER TABLE ${q("users")} ADD COLUMN ${q("plan")} VARCHAR(32) DEFAULT 'free';
+CREATE INDEX CONCURRENTLY IF NOT EXISTS ${q("idx_users_plan")} ON ${q("users")} USING btree (${q("plan")});`
+    }
+    if dialectId === "mysql" || dialectId === "mariadb" {
+        return `-- UP (MySQL / MariaDB)
+ALTER TABLE ${q("users")} ADD COLUMN ${q("plan")} VARCHAR(32) DEFAULT 'free';
+CREATE INDEX ${q("idx_users_plan")} ON ${q("users")} (${q("plan")});`
+    }
+    if dialectId === "mssql" {
+        return `-- UP (Microsoft SQL Server)
+ALTER TABLE ${q("users")} ADD ${q("plan")} NVARCHAR(32) DEFAULT 'free';
+CREATE INDEX ${q("idx_users_plan")} ON ${q("users")} (${q("plan")});`
+    }
+    if dialectId === "oracle" {
+        return `-- UP (Oracle Database)
+ALTER TABLE ${q("users")} ADD (${q("plan")} VARCHAR2(32) DEFAULT 'free');
+CREATE INDEX ${q("idx_users_plan")} ON ${q("users")} (${q("plan")});`
+    }
+    return `-- UP (DuckDB)
+ALTER TABLE ${q("users")} ADD COLUMN ${q("plan")} VARCHAR DEFAULT 'free';
+CREATE INDEX ${q("idx_users_plan")} ON ${q("users")} (${q("plan")});`
+}
+
+const MERMAID_ERD = `erDiagram
+    users ||--o{ orders : "user_id -> id"
+    orders ||--o{ payments : "order_id -> id"
+    users {
+        BIGINT id PK
+        VARCHAR user_name
+        VARCHAR email UK
+        BOOLEAN active
+        BIGINT version
+        VARCHAR plan
+    }
+    orders {
+        BIGINT id PK
+        BIGINT user_id FK
+        DOUBLE total
+    }
+    payments {
+        BIGINT id PK
+        BIGINT order_id FK
+        DOUBLE paid
+    }`
+
+export func OrmPlayground({ compact = false }) {
+    const [dialectId, setDialectId] = useState("postgres")
+    const [preset, setPreset] = useState("upquery")
+    const [minSpend, setMinSpend] = useState(1000)
+    const [limitNum, setLimitNum] = useState(20)
+    const [offsetNum, setOffsetNum] = useState(0)
+    const [activeOnly, setActiveOnly] = useState(true)
+    const [lockMode, setLockMode] = useState("skipLocked")
+
+    const activeDialect = DIALECTS.find((d) => d.id === dialectId) || DIALECTS[0]
+
+    const upSource = useMemo(() => {
+        if preset === "upsert" {
+            return `compiled = dialectFor(${activeDialect.enumName}).compileUpsert(\n    "users",\n    ["email", "user_name"],\n    [sqlStr("alice@uplang.dev"), sqlStr("Alice")],\n    ["email"],\n    ["user_name"]\n)`
+        }
+        if preset === "optlock" {
+            return `# @version optimistic lock update (throws OptimisticLockError on conflict)\nupd = Map<str, SqlValue>()\nupd["userName"] = sqlStr("Alice v2")\n_ = db.update("users", sqlInt(101), upd, expectedVersion = 1)`
+        }
+        if preset === "migration" {
+            return `diff = diffSchemaGraphs(v1Graph, v2Graph)\ndiff.assertSafe(allowDestructive = false)\nopts = DdlOptions(allowDestructive = false, concurrently = true)\nplan = compileDiffDdl(diff, ${activeDialect.enumName}, opts)\nprint(exportErdMermaid(v2Graph))`
+        }
+        const whereLine = activeOnly ? "\n    where u.active == true" : ""
+        return `minSpend = ${minSpend}.0\nq = from u in users\n    join o in orders on u.id == o.userId\n    left join p in payments on o.id == p.orderId${whereLine}\n    group o by u.userName into g\n    having g.sum(x => x.total) > minSpend\n    orderby g.sum(x => x.total) desc\n    skip ${offsetNum} take ${limitNum}\n    select (g.key, g.count(), g.sum(x => x.total))`
+    }, [preset, activeDialect, minSpend, limitNum, offsetNum, activeOnly])
+
+    const compiled = useMemo(() => {
+        if preset === "upsert" { return buildUpsertSql(dialectId) }
+        if preset === "optlock" { return buildOptLockSql(dialectId) }
+        if preset === "migration" {
+            return { sql: buildSchemaDiffDdl(dialectId), params: "-- 0 destructive operations detected (safe Expand step)" }
+        }
+        return buildSelectSql(dialectId, minSpend, limitNum, offsetNum, activeOnly, lockMode)
+    }, [dialectId, preset, minSpend, limitNum, offsetNum, activeOnly, lockMode])
+
+    return (
+        <div data-testid="orm-playground">
+            <div className="pill-bar" role="tablist" aria-label="SQL dialects">
+                {DIALECTS.map((d) => (
+                    <button
+                        key={d.id}
+                        type="button"
+                        role="tab"
+                        data-dialect={d.id}
+                        aria-selected={d.id === activeDialect.id}
+                        className={d.id === activeDialect.id ? "pill-btn active" : "pill-btn"}
+                        onClick={() => setDialectId(d.id)}
+                    >
+                        {d.name}
+                    </button>
+                ))}
+            </div>
+
+            <div className="pill-bar" role="tablist" aria-label="Query presets">
+                <button
+                    type="button"
+                    data-preset="upquery"
+                    className={preset === "upquery" ? "pill-btn active" : "pill-btn"}
+                    onClick={() => setPreset("upquery")}
+                >
+                    <i className="ri-node-tree" aria-hidden="true" />
+                    Native upquery JOIN + HAVING
+                </button>
+                <button
+                    type="button"
+                    data-preset="upsert"
+                    className={preset === "upsert" ? "pill-btn active" : "pill-btn"}
+                    onClick={() => setPreset("upsert")}
+                >
+                    <i className="ri-git-merge-line" aria-hidden="true" />
+                    Portable UPSERT
+                </button>
+                <button
+                    type="button"
+                    data-preset="optlock"
+                    className={preset === "optlock" ? "pill-btn active" : "pill-btn"}
+                    onClick={() => setPreset("optlock")}
+                >
+                    <i className="ri-lock-line" aria-hidden="true" />
+                    @version Optimistic Lock
+                </button>
+                <button
+                    type="button"
+                    data-preset="migration"
+                    className={preset === "migration" ? "pill-btn active" : "pill-btn"}
+                    onClick={() => setPreset("migration")}
+                >
+                    <i className="ri-git-branch-line" aria-hidden="true" />
+                    Schema Diff DDL + ERD
+                </button>
+            </div>
+
+            {preset === "upquery" && !compact ? (
+                <div className="pg-controls">
+                    <label className="pg-field">
+                        <strong>minSpend Threshold</strong>
+                        <input
+                            className="pg-input"
+                            type="number"
+                            value={minSpend}
+                            onChange={(e) => setMinSpend(Number(e.target.value) || 0)}
+                        />
+                    </label>
+                    <label className="pg-field">
+                        <strong>TAKE (LIMIT)</strong>
+                        <input
+                            className="pg-input"
+                            type="number"
+                            min={1}
+                            max={1000}
+                            value={limitNum}
+                            onChange={(e) => setLimitNum(Math.max(1, Number(e.target.value) || 1))}
+                        />
+                    </label>
+                    <label className="pg-field">
+                        <strong>SKIP (OFFSET)</strong>
+                        <input
+                            className="pg-input"
+                            type="number"
+                            min={0}
+                            value={offsetNum}
+                            onChange={(e) => setOffsetNum(Math.max(0, Number(e.target.value) || 0))}
+                        />
+                    </label>
+                    <label className="pg-field">
+                        <strong>Row Lock & Filter</strong>
+                        <select
+                            className="pg-select"
+                            value={lockMode}
+                            onChange={(e) => setLockMode(e.target.value)}
+                        >
+                            <option value="skipLocked">FOR UPDATE SKIP LOCKED</option>
+                            <option value="forUpdate">FOR UPDATE</option>
+                            <option value="none">No row lock</option>
+                        </select>
+                    </label>
+                </div>
+            ) : null}
+
+            <div className="meta-strip">
+                <span>Dialect: <strong>{activeDialect.enumName}</strong></span>
+                <span>Placeholders: <strong data-testid="dialect-placeholder">{activeDialect.placeholder}</strong></span>
+                <span>Quoting: <strong data-testid="dialect-quoting">{activeDialect.quoting}</strong></span>
+                <span>Driver: <strong>{activeDialect.driver}</strong></span>
+            </div>
+
+            <div className="grid-2">
+                <div>
+                    <div className="kpi-label">up.orm Source</div>
+                    <pre className="code-card"><code>{highlightCode(upSource, "up")}</code></pre>
+                </div>
+                <div>
+                    <div className="kpi-label">Compiled {activeDialect.name} SQL & Parameters</div>
+                    <pre className="code-card" data-testid="compiled-sql-output"><code>{highlightCode(compiled.sql + "\n\n-- " + compiled.params, "sql")}</code></pre>
+                </div>
+            </div>
+
+            {!compact ? (
+                <div className="grid-2" style={{ marginTop: "18px" }}>
+                    <div>
+                        <div className="kpi-label">Schema Diff DDL ({activeDialect.name})</div>
+                        <pre className="code-card"><code>{highlightCode(buildSchemaDiffDdl(dialectId), "sql")}</code></pre>
+                    </div>
+                    <div>
+                        <div className="kpi-label">Exported Mermaid ERD (exportErdMermaid)</div>
+                        <pre className="code-card"><code>{MERMAID_ERD}</code></pre>
+                    </div>
+                </div>
+            ) : null}
+        </div>
+    )
+}

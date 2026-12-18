@@ -19,6 +19,20 @@ function isExecutable(p) {
   }
 }
 
+function assertUptransVersion(bin) {
+  const out = execFileSync(bin, ["--version"], { encoding: "utf8" }).trim();
+  const m = out.match(/(\d+)\.(\d+)\.(\d+)/);
+  if (!m) {
+    throw new Error(`Unable to parse uptrans version from "${out}"`);
+  }
+  const major = Number(m[1]);
+  const minor = Number(m[2]);
+  const patch = Number(m[3]);
+  if (major === 0 && (minor < 2 || (minor === 2 && patch < 2))) {
+    throw new Error(`uptrans >= 0.2.2 required to preserve GA4 gtag scripts and prevent JSX HTML entity regressions, found: ${out}`);
+  }
+}
+
 async function resolveBundler() {
   const candidates = [
     process.env.UPTRANS_BIN,
@@ -28,7 +42,10 @@ async function resolveBundler() {
     "/usr/local/bin/uptrans"
   ].filter(Boolean);
   for (const c of candidates) {
-    if (isExecutable(c)) return c;
+    if (isExecutable(c)) {
+      assertUptransVersion(c);
+      return c;
+    }
   }
   fs.mkdirSync(cacheDir, { recursive: true });
   const target = path.join(cacheDir, "uptrans");
@@ -38,6 +55,7 @@ async function resolveBundler() {
   if (!resp.ok) throw new Error("Failed to download uptrans: " + resp.status);
   fs.writeFileSync(target, Buffer.from(await resp.arrayBuffer()), { mode: 0o755 });
   fs.chmodSync(target, 0o755);
+  assertUptransVersion(target);
   return target;
 }
 
@@ -49,9 +67,33 @@ function escapeAttr(str) {
     .replaceAll(">", "&gt;");
 }
 
+function buildBreadcrumbList(route, meta) {
+  const items = [
+    { "@type": "ListItem", position: 1, name: "up.orm", item: `${SITE_URL}/` }
+  ];
+  if (route !== "/") {
+    const parts = route.replace(/^\/+/, "").split("/");
+    let accum = "";
+    for (let i = 0; i < parts.length; i++) {
+      accum += "/" + parts[i];
+      items.push({
+        "@type": "ListItem",
+        position: i + 2,
+        name: i === parts.length - 1 ? meta.title.split(" | ")[0] : parts[i],
+        item: `${SITE_URL}${accum}`
+      });
+    }
+  }
+  return {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: items
+  };
+}
+
 function injectSeo(templateHtml, route, ssrHtml, meta) {
   const canonical = `${SITE_URL}${route === "/" ? "/" : route}`;
-  const jsonLd = JSON.stringify({
+  const mainLd = {
     "@context": "https://schema.org",
     "@type": route === "/" ? "SoftwareApplication" : "TechArticle",
     name: meta.title,
@@ -63,7 +105,8 @@ function injectSeo(templateHtml, route, ssrHtml, meta) {
     operatingSystem: "Linux, macOS, Windows",
     license: "https://www.apache.org/licenses/LICENSE-2.0",
     codeRepository: "https://github.com/KennethanCeyer/up.orm"
-  });
+  };
+  const breadcrumbLd = buildBreadcrumbList(route, meta);
 
   let html = templateHtml;
   html = html.replace(/<title>[^<]*<\/title>/, `<title>${escapeAttr(meta.title)}</title>`);
@@ -97,7 +140,7 @@ function injectSeo(templateHtml, route, ssrHtml, meta) {
   );
   html = html.replace(
     "<!--SEO_EXTRA-->",
-    `<script type="application/ld+json">${jsonLd}</script>`
+    `<script type="application/ld+json">${JSON.stringify(mainLd)}</script>\n  <script type="application/ld+json">${JSON.stringify(breadcrumbLd)}</script>`
   );
   html = html.replace("<!--SSR_OUTLET-->", ssrHtml);
   return html;
@@ -155,7 +198,7 @@ async function main() {
   const sitemapUrls = routes
     .map((r) => {
       const loc = `${SITE_URL}${r.path === "/" ? "/" : r.path}`;
-      const prio = r.path === "/" ? "1.0" : r.path === "/reference" ? "0.8" : "0.9";
+      const prio = r.path === "/" ? "1.0" : r.path.startsWith("/docs") || r.path.startsWith("/guides") ? "0.8" : "0.9";
       return `  <url>\n    <loc>${loc}</loc>\n    <lastmod>${today}</lastmod>\n    <priority>${prio}</priority>\n  </url>`;
     })
     .join("\n");

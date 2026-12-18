@@ -1,0 +1,68 @@
+# Use Case 7: Bridging up.orm to up.data (Columnar CSV Export) and uplift (Zero-Copy JSON API Response)
+
+import json
+import {
+    ColumnMeta,
+    RowReader,
+    SqlType,
+    SqlValue,
+    TableMeta,
+    col,
+    dbMemory,
+    dbSqlite,
+    sqlFloat,
+    sqlInt,
+    sqlStr,
+    sqliteIsAvailable
+} from src.mod
+
+func pk(fieldName: str, colName: str) -> ColumnMeta {
+    c = ColumnMeta(fieldName, colName, SqlType.Int64, false)
+    c.isPrimaryKey = true
+    return c
+}
+
+func main() {
+    db = if sqliteIsAvailable() { dbSqlite(":memory:") } else { dbMemory() }
+    db.registerTable(TableMeta("Sale", "sales")
+        .addColumn(pk("id", "id"))
+        .addColumn(ColumnMeta("region", "region", SqlType.Str, false))
+        .addColumn(ColumnMeta("revenue", "revenue", SqlType.Float64, false))
+        .addColumn(ColumnMeta("units", "units", SqlType.Int64, false)))
+    db.syncSchema()
+
+    regions = ["west", "east", "north", "west"]
+    revs = [120.5, 98.0, 84.0, 164.0]
+    units = [12, 10, 9, 16]
+    for i in range(len(regions)) {
+        m = Map<str, SqlValue>()
+        m["id"] = sqlInt(i + 1)
+        m["region"] = sqlStr(regions[i])
+        m["revenue"] = sqlFloat(revs[i])
+        m["units"] = sqlInt(units[i])
+        _ = db.insert("sales", m)
+    }
+
+    # 1. Export columnar ResultSet directly as RFC 4180 CSV for `up.data.parseCsv(csv)`
+    rs = db.query("sales").orderBy("id").all()
+    csvLines = ["id,region,revenue,units"]
+    for i in range(rs.rowCount()) {
+        r = rs.rows[i]
+        csvLines.push(str(r.getInt("id")) + "," + r.getStr("region") + "," + str(r.getFloat("revenue")) + "," + str(r.getInt("units")))
+    }
+    csvPayload = csvLines.join("\n")
+    print("CSV rows ready for up.data:", len(csvLines) - 1)
+
+    # 2. Zero-copy RowReader streaming into JSON payload for `uplift` HTTP handlers
+    items = List<str>()
+    db.query("sales").filter(col("revenue").gtFloat(95.0)).orderByDesc("revenue").eachRow((reader: RowReader) => {
+        reg = reader.strAt(1).replace("\\", "\\\\").replace("\"", "\\\"")
+        item = "{\"id\":" + str(reader.intAt(0)) + ",\"region\":\"" + reg + "\",\"revenue\":" + str(reader.floatAt(2)) + ",\"units\":" + str(reader.intAt(3)) + "}"
+        items.push(item)
+    })
+    apiJson = "{\"ok\":true,\"count\":" + str(len(items)) + ",\"data\":[" + items.join(",") + "]}"
+    parsed = json.parse(apiJson)
+    print("uplift JSON response count:", len(items), "| valid JSON:", parsed != nil, "| csv bytes:", len(csvPayload))
+
+    db.close()
+}

@@ -3,14 +3,16 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Official orm.uplang.dev website for up.orm, built in .upx with React 19, wrapup design system, uptrans bundler, and static SSR pre-rendering.",
+  "description": "Official orm.uplang.dev website for up.orm, built in .upx with React 19, wrapup v0.2.13 design system, uptrans v0.2.2 bundler, and static SSR pre-rendering.",
   "scripts": {
     "gen-docs": "node ../scripts/gen-docs.mjs",
-    "build": "node ../scripts/gen-docs.mjs --check && node scripts/build.mjs"
+    "verify:entities": "node scripts/verify-entities.mjs",
+    "verify:web": "node scripts/verify-web.mjs",
+    "build": "node ../scripts/gen-docs.mjs --check && node scripts/build.mjs && node scripts/verify-entities.mjs"
   },
   "dependencies": {
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "wrapup": "https://github.com/KennethanCeyer/wrapup/releases/download/v0.2.11/wrapup-0.2.11.tgz"
+    "wrapup": "https://github.com/KennethanCeyer/wrapup/releases/download/v0.2.13/wrapup-0.2.13.tgz"
   }
 }

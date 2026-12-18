@@ -1,0 +1,180 @@
+import { highlightCode } from 'wrapup'
+import { BENCH_ENV, BENCH_META, BENCH_SUITES, BENCH_VERSIONS } from '../data/benchmarks.upx'
+
+func fmtMetric(val, unit) {
+    if val == null { return "N/A" }
+    const n = Number(val)
+    if unit === "MiB" { return `${n.toFixed(1)} MiB` }
+    if n < 10 { return `${n.toFixed(2)} ms` }
+    if n < 100 { return `${n.toFixed(1)} ms` }
+    return `${Math.round(n).toLocaleString("en-US")} ms`
+}
+
+const REPRO_CMD = `# Run on isolated ephemeral GCP n2-standard-8 (Intel Ice Lake, 8 vCPU, 32 GB RAM)
+gh workflow run bench-n2-gcp.yml -R KennethanCeyer/up --ref main \\
+  -f ref=main -f suite=repo -f target_repo=up.orm -f target_ref=main \\
+  -f bench_profile=orm
+
+# Or run locally against installed Diesel, GORM, Drizzle, and SQLAlchemy 2.0
+bash benchmarks/run_n2.sh`
+
+const FEATURE_MATRIX = [
+    { area: "Runtime", uporm: "Native LLVM 18, zero-GC", diesel: "Native LLVM, zero-GC", gorm: "Go runtime + GC", drizzle: "Node.js / V8 GC", sqlalchemy: "CPython GC" },
+    { area: "Schema Metadata", uporm: "@ annotations + compile-time reflect", diesel: "table! macro + CLI", gorm: "Struct tag reflection", drizzle: "TS schema builder", sqlalchemy: "Python Mapped classes" },
+    { area: "Query Language", uporm: "Native @upqueryProvider + Fluent IR", diesel: "Typed Rust DSL", gorm: "Method chains", drizzle: "SQL-like TS builder", sqlalchemy: "SQLAlchemy Core/ORM" },
+    { area: "SQL Dialects", uporm: "10 built-in dialects + 7 drivers", diesel: "3 (PG, MySQL, SQLite)", gorm: "4+ via plugins", drizzle: "4 dialects", sqlalchemy: "5+ via DBAPI" },
+    { area: "Schema Migrations", uporm: "SchemaGraph AST diff + destructive guard + ERD", diesel: "diesel_cli SQL files", gorm: "AutoMigrate", drizzle: "drizzle-kit", sqlalchemy: "Alembic (separate)" },
+    { area: "Security & Locking", uporm: "@version + @encrypted AEAD + @softDelete", diesel: "Manual", gorm: "Plugins / manual", drizzle: "Manual", sqlalchemy: "version_id_col" },
+    { area: "Testing Toolkit", uporm: "inMemoryDb + isolatedTx + QuerySpy + Faults", diesel: "Manual", gorm: "Manual", drizzle: "Manual", sqlalchemy: "Manual" }
+]
+
+export func BenchmarksPage({ theme }) {
+    const suffix = theme === "light" ? "light" : "dark"
+
+    return (
+        <div>
+            <section className="sec">
+                <div className="bench-hero-head">
+                    <div className="bench-hero-copy">
+                        <div className="install-pill" style={{ marginBottom: "14px" }}>
+                            <code>GCP {BENCH_ENV.machineType || "n2-standard-8"} | {BENCH_ENV.cpuPlatform || "Intel Ice Lake"} | {BENCH_ENV.vcpus || 8} vCPU | {BENCH_ENV.memoryGb || 31.3} GB RAM</code>
+                        </div>
+                        <h1>ORM Performance Benchmarks</h1>
+                        <p className="sec-sub" style={{ maxWidth: "760px", marginBottom: 0 }}>
+                            Head-to-head SQLite 3 WAL benchmarks comparing native <code>up.orm</code> (-O3 LLVM 18) against Diesel (Rust), GORM (Go), Drizzle (Node.js), and SQLAlchemy 2.0 (Python). Median of {BENCH_META.repeats || 5} isolated child-process runs with strict 6/6 output checksum parity verification.
+                        </p>
+                    </div>
+                    {BENCH_ENV.runUrl ? (
+                        <a className="btn-ghost" href={BENCH_ENV.runUrl} target="_blank" rel="noreferrer">
+                            View Verified CI Run #{BENCH_ENV.runId}
+                        </a>
+                    ) : null}
+                </div>
+            </section>
+
+            <section className="sec">
+                <h2>Verified Latency & Peak RSS Chart</h2>
+                <p className="sec-sub">
+                    Generated directly from <code>benchmarks/results.json</code> captured on isolated ephemeral GCP <code>{BENCH_ENV.machineType || "n2-standard-8"}</code> hardware with OS page caches dropped prior to timing.
+                </p>
+                <div className="card" style={{ padding: "14px" }}>
+                    <img
+                        className="chart-img"
+                        src={`/assets/bench_${suffix}.svg`}
+                        alt="up.orm vs Diesel, GORM, Drizzle, and SQLAlchemy GCP n2-standard-8 Benchmark Results"
+                    />
+                </div>
+            </section>
+
+            <section className="sec">
+                <h2>Full Workload Breakdown (Lower Is Better)</h2>
+                <p className="sec-sub">
+                    All 5 ORMs run identical SQLite 3 WAL pragmas (<code>journal_mode=WAL</code>, <code>synchronous=NORMAL</code>, <code>foreign_keys=ON</code>) on deterministic datasets with zero identity-map shortcuts.
+                </p>
+                <div className="table-scroll-wrap">
+                    <table className="nb-tbl">
+                        <thead>
+                            <tr>
+                                <th>Workload</th>
+                                <th style={{ textAlign: "right" }}>up.orm (-O3)</th>
+                                <th style={{ textAlign: "right" }}>Diesel (Rust)</th>
+                                <th style={{ textAlign: "right" }}>GORM (Go)</th>
+                                <th style={{ textAlign: "right" }}>Drizzle (Node)</th>
+                                <th style={{ textAlign: "right" }}>SQLAlchemy 2.0</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {BENCH_SUITES.map((s) => {
+                                const byKey = {}
+                                for (let i = 0; i < s.rows.length; i = i + 1) {
+                                    byKey[s.rows[i].key] = s.rows[i]
+                                }
+                                return (
+                                    <tr key={s.id}>
+                                        <td>
+                                            <strong>{s.title}</strong>
+                                            <div style={{ fontSize: "11.5px", opacity: 0.72, marginTop: "3px", fontFamily: "var(--font-sans)" }}>
+                                                {s.note}
+                                            </div>
+                                        </td>
+                                        <td style={{ textAlign: "right", fontWeight: 700 }}>{fmtMetric(byKey["up.orm"]?.value, s.unit)}</td>
+                                        <td style={{ textAlign: "right" }}>{fmtMetric(byKey["diesel"]?.value, s.unit)}</td>
+                                        <td style={{ textAlign: "right" }}>{fmtMetric(byKey["gorm"]?.value, s.unit)}</td>
+                                        <td style={{ textAlign: "right" }}>{fmtMetric(byKey["drizzle"]?.value, s.unit)}</td>
+                                        <td style={{ textAlign: "right" }}>{fmtMetric(byKey["sqlalchemy"]?.value, s.unit)}</td>
+                                    </tr>
+                                )
+                            })}
+                        </tbody>
+                    </table>
+                </div>
+                <div className="table-scroll-hint" aria-hidden="true">Swipe table horizontally to view all ORMs</div>
+            </section>
+
+            <section className="sec">
+                <h2>Hardware & Software Provenance</h2>
+                <p className="sec-sub">Recorded automatically from the isolated GCP benchmark runner.</p>
+                <div className="grid-2">
+                    <div className="card">
+                        <h3>Compute Environment</h3>
+                        <p>
+                            Machine: <code>{BENCH_ENV.machineType}</code> ({BENCH_ENV.zone})<br />
+                            CPU: <code>{BENCH_ENV.cpu}</code><br />
+                            Resources: <code>{BENCH_ENV.vcpus} vCPU, {BENCH_ENV.memoryGb} GB RAM</code><br />
+                            OS / Kernel: <code>{BENCH_ENV.os}</code> (<code>{BENCH_ENV.kernel}</code>)<br />
+                            Measured UTC: <code>{BENCH_ENV.timestampUtc}</code>
+                        </p>
+                    </div>
+                    <div className="card">
+                        <h3>Measured Tool & ORM Versions</h3>
+                        <p>
+                            up: <code>{BENCH_VERSIONS.up}</code> | up.orm: <code>{BENCH_VERSIONS.up_orm}</code> | SQLite: <code>{BENCH_VERSIONS.sqlite3}</code><br />
+                            Rust: <code>{BENCH_VERSIONS.rustc}</code> | Diesel: <code>{BENCH_VERSIONS.diesel}</code><br />
+                            Go: <code>{BENCH_VERSIONS.go}</code> | GORM: <code>{BENCH_VERSIONS.gorm}</code><br />
+                            Node: <code>{BENCH_VERSIONS.node}</code> | Drizzle: <code>{BENCH_VERSIONS.drizzle}</code><br />
+                            Python: <code>{BENCH_VERSIONS.python}</code> | SQLAlchemy: <code>{BENCH_VERSIONS.sqlalchemy}</code>
+                        </p>
+                    </div>
+                </div>
+            </section>
+
+            <section className="sec">
+                <h2>Feature Comparison Matrix</h2>
+                <p className="sec-sub">Architectural comparison across native up.orm and equivalent-tier ORMs.</p>
+                <div className="table-scroll-wrap">
+                    <table className="nb-tbl">
+                        <thead>
+                            <tr>
+                                <th>Area</th>
+                                <th>up.orm</th>
+                                <th>Diesel</th>
+                                <th>GORM</th>
+                                <th>Drizzle</th>
+                                <th>SQLAlchemy 2.0</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {FEATURE_MATRIX.map((row) => (
+                                <tr key={row.area}>
+                                    <td><strong>{row.area}</strong></td>
+                                    <td>{row.uporm}</td>
+                                    <td>{row.diesel}</td>
+                                    <td>{row.gorm}</td>
+                                    <td>{row.drizzle}</td>
+                                    <td>{row.sqlalchemy}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+                <div className="table-scroll-hint" aria-hidden="true">Swipe table horizontally to compare all peers</div>
+            </section>
+
+            <section className="sec" style={{ borderBottom: "none" }}>
+                <h2>Reproduce on Ephemeral GCP n2-standard-8</h2>
+                <p className="sec-sub">Run the exact workflow or local harness to regenerate verified artifacts.</p>
+                <pre className="code-card"><code>{highlightCode(REPRO_CMD, "bash")}</code></pre>
+            </section>
+        </div>
+    )
+}

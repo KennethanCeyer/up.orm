@@ -1,0 +1,106 @@
+# Use Case 3: Multi-Tenant SaaS — @encrypted AEAD Fields, @version Optimistic Locking, @softDelete, and Keyset Pagination
+
+import reflect
+import {
+    PoolConfig,
+    SqlValue,
+    col,
+    dbMemory,
+    dbSqlite,
+    schemaFromTypeInfo,
+    sqlInt,
+    sqlStr,
+    sqliteIsAvailable
+} from src.mod
+
+@table("documents")
+class TenantDoc {
+    @id(auto = true)
+    id: int
+
+    tenantId: int
+
+    title: str
+
+    @encrypted
+    secretPayload: str
+
+    @version
+    version: int
+
+    @createdAt
+    createdAt: str
+
+    @updatedAt
+    updatedAt: str
+
+    @softDelete
+    deletedAt: str?
+
+    func init() {
+        this.id = 0
+        this.tenantId = 0
+        this.title = ""
+        this.secretPayload = ""
+        this.version = 1
+        this.createdAt = ""
+        this.updatedAt = ""
+    }
+}
+
+func main() {
+    encKey = "0123456789abcdef0123456789abcdef"
+    db = if sqliteIsAvailable() { dbSqlite(":memory:", PoolConfig(), encKey) } else { dbMemory(PoolConfig(), encKey) }
+    db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<TenantDoc>()))
+    db.syncSchema()
+
+    # Seed tenant-scoped documents with transparent ChaCha20-Poly1305 encryption
+    for i in range(5) {
+        row = Map<str, SqlValue>()
+        row["tenantId"] = sqlInt(42)
+        row["title"] = sqlStr("Spec #" + str(i + 1))
+        row["secretPayload"] = sqlStr("confidential-token-" + str(i + 1))
+        _ = db.insert("documents", row)
+    }
+
+    # Verify stored ciphertext differs from plaintext while ORM reads decrypt transparently
+    raw = db.rawQuery("SELECT \"secret_payload\" FROM \"documents\" WHERE \"id\" = ?", [sqlInt(1)]).one()
+    dec = db.query("documents").filter(col("id").eqInt(1)).one()
+    print("Ciphertext prefix:", raw.at(0).asStr().slice(0, 12), "| Decrypted:", dec.getStr("secret_payload"))
+
+    # Optimistic locking with @version
+    upd = Map<str, SqlValue>()
+    upd["title"] = sqlStr("Spec #1 (v2)")
+    _ = db.update("documents", sqlInt(1), upd, 1)
+
+    staleBlocked = false
+    try {
+        stale = Map<str, SqlValue>()
+        stale["title"] = sqlStr("Stale write")
+        _ = db.update("documents", sqlInt(1), stale, 1)
+    } catch e {
+        staleBlocked = true
+    }
+    print("Optimistic lock blocked stale write:", staleBlocked)
+
+    # Soft delete (automatically sets deleted_at because of @softDelete) and restore
+    _ = db.delete("documents", sqlInt(2))
+    activeCount = db.query("documents").filter(col("tenant_id").eqInt(42)).count()
+    _ = db.restore("documents", sqlInt(2))
+    restoredCount = db.query("documents").filter(col("tenant_id").eqInt(42)).count()
+    print("Soft-deleted count:", activeCount, "| Restored count:", restoredCount)
+
+    # High-performance Keyset (Cursor) Pagination
+    page1 = db.query("documents")
+        .filter(col("tenant_id").eqInt(42))
+        .afterCursor("id", sqlInt(0), 2, false)
+        .all()
+    lastId = page1.rows[page1.rowCount() - 1].getInt("id")
+    page2 = db.query("documents")
+        .filter(col("tenant_id").eqInt(42))
+        .afterCursor("id", sqlInt(lastId), 2, false)
+        .all()
+    print("Keyset page1 rows:", page1.rowCount(), "| page2 starts at id:", page2.rows[0].getInt("id"))
+
+    db.close()
+}

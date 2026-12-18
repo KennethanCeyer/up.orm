@@ -1,0 +1,170 @@
+# Use Case 2: E-Commerce Analytics with Native upquery 3-Way JOIN, LEFT JOIN, GROUP BY, HAVING, and Parity Check
+
+import {
+    ColumnMeta,
+    DbTable,
+    SqlType,
+    SqlValue,
+    TableMeta,
+    dbMemory,
+    dbSqlite,
+    spy,
+    sqlBool,
+    sqlInt,
+    sqlStr,
+    sqliteIsAvailable
+} from src.mod
+
+class Customer {
+    id: int
+    name: str
+    tier: str
+    active: bool
+
+    func init(id: int, name: str, tier: str, active: bool) {
+        this.id = id
+        this.name = name
+        this.tier = tier
+        this.active = active
+    }
+}
+
+class ShopOrder {
+    id: int
+    customerId: int
+    amount: int
+    year: int
+
+    func init(id: int, customerId: int, amount: int, year: int) {
+        this.id = id
+        this.customerId = customerId
+        this.amount = amount
+        this.year = year
+    }
+}
+
+class Payment {
+    id: int
+    orderId: int
+    settled: int
+
+    func init(id: int, orderId: int, settled: int) {
+        this.id = id
+        this.orderId = orderId
+        this.settled = settled
+    }
+}
+
+func pk(fieldName: str, colName: str) -> ColumnMeta {
+    c = ColumnMeta(fieldName, colName, SqlType.Int64, false)
+    c.isPrimaryKey = true
+    return c
+}
+
+func main() {
+    db = if sqliteIsAvailable() { dbSqlite(":memory:") } else { dbMemory() }
+
+    db.registerTable(TableMeta("Customer", "customers")
+        .addColumn(pk("id", "id"))
+        .addColumn(ColumnMeta("name", "name", SqlType.Str, false))
+        .addColumn(ColumnMeta("tier", "tier", SqlType.Str, false))
+        .addColumn(ColumnMeta("active", "active", SqlType.Bool, false)))
+    db.registerTable(TableMeta("ShopOrder", "shop_orders")
+        .addColumn(pk("id", "id"))
+        .addColumn(ColumnMeta("customerId", "customer_id", SqlType.Int64, false))
+        .addColumn(ColumnMeta("amount", "amount", SqlType.Int64, false))
+        .addColumn(ColumnMeta("year", "year", SqlType.Int64, false)))
+    db.registerTable(TableMeta("Payment", "payments")
+        .addColumn(pk("id", "id"))
+        .addColumn(ColumnMeta("orderId", "order_id", SqlType.Int64, false))
+        .addColumn(ColumnMeta("settled", "settled", SqlType.Int64, false)))
+    db.syncSchema()
+
+    customersMem = [
+        Customer(1, "Alice", "enterprise", true),
+        Customer(2, "Bob", "pro", true),
+        Customer(3, "Carol", "enterprise", true),
+        Customer(4, "Dave", "pro", false)
+    ]
+    ordersMem = [
+        ShopOrder(10, 1, 900, 2026),
+        ShopOrder(11, 1, 650, 2026),
+        ShopOrder(12, 2, 1200, 2026),
+        ShopOrder(13, 3, 400, 2025),
+        ShopOrder(14, 4, 3000, 2026)
+    ]
+    paymentsMem = [
+        Payment(100, 10, 900),
+        Payment(101, 12, 1200)
+    ]
+
+    for i in range(len(customersMem)) {
+        c = customersMem[i]
+        m = Map<str, SqlValue>()
+        m["id"] = sqlInt(c.id)
+        m["name"] = sqlStr(c.name)
+        m["tier"] = sqlStr(c.tier)
+        m["active"] = sqlBool(c.active)
+        _ = db.insert("customers", m)
+    }
+    for i in range(len(ordersMem)) {
+        o = ordersMem[i]
+        m = Map<str, SqlValue>()
+        m["id"] = sqlInt(o.id)
+        m["customer_id"] = sqlInt(o.customerId)
+        m["amount"] = sqlInt(o.amount)
+        m["year"] = sqlInt(o.year)
+        _ = db.insert("shop_orders", m)
+    }
+    for i in range(len(paymentsMem)) {
+        p = paymentsMem[i]
+        m = Map<str, SqlValue>()
+        m["id"] = sqlInt(p.id)
+        m["order_id"] = sqlInt(p.orderId)
+        m["settled"] = sqlInt(p.settled)
+        _ = db.insert("payments", m)
+    }
+
+    customersT = DbTable<Customer>(db, "customers")
+    ordersT = DbTable<ShopOrder>(db, "shop_orders")
+    paymentsT = DbTable<Payment>(db, "payments")
+
+    minRevenue = 1000
+    q = from c in customersT
+        join o in ordersT on c.id == o.customerId
+        left join p in paymentsT on o.id == p.orderId
+        where c.active == true
+        group o by c.name into g
+        having g.sum(x => x.amount) > minRevenue
+        orderby g.sum(x => x.amount) desc, g.key asc
+        skip 0
+        take 10
+        select (g.key, g.count(), g.sum(x => x.amount))
+
+    # Verify SQL execution under QuerySpy (1 parameterized SQL statement, zero N+1)
+    rs = q.all()
+    with spy(db) as s {
+        _ = q.all()
+        s.expectQueryCount(1)
+        s.expectParameterized()
+        s.expectNoNPlusOne()
+    }
+
+    # Identical in-memory upquery for semantic parity verification
+    memRes = from c in customersMem
+             join o in ordersMem on c.id == o.customerId
+             left join p in paymentsMem on o.id == p.orderId
+             where c.active == true
+             group o by c.name into g
+             having g.sum(x => x.amount) > minRevenue
+             orderby g.sum(x => x.amount) desc, g.key asc
+             skip 0
+             take 10
+             select (g.key, g.count(), g.sum(x => x.amount))
+
+    print("SQL pushdown rows:", rs.rowCount(), "| In-memory parity rows:", len(memRes))
+    for i in range(rs.rowCount()) {
+        print(" ", rs.rows[i].at(0).asStr(), "orders=", rs.rows[i].at(1).asInt(), "total=", rs.rows[i].at(2).asInt())
+    }
+    db.close()
+}

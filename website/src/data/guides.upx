@@ -1,0 +1,241 @@
+// 7 practical use-case cookbook guides matching runnable files in examples/.
+
+export const GUIDE_GROUPS = [
+    "Core Patterns",
+    "Production & Security",
+    "Operations & Ecosystem"
+]
+
+export const GUIDE_CHAPTERS = [
+    {
+        slug: "quickstart",
+        group: "Core Patterns",
+        title: "Quickstart: Models, RAII & upquery",
+        subtitle: "examples/quickstart.up — end-to-end starter",
+        description: "Define `@table` models, insert rows in a lexical `with db.tx()` block, run a native `upquery` aggregation, and preload `hasMany` relations with zero N+1 queries.",
+        exampleFile: "examples/quickstart.up",
+        sections: [
+            {
+                id: "run",
+                heading: "Run the Example",
+                body: "Execute directly against native SQLite 3 (with automatic pure-`up` memory fallback).",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "up run -O3 examples/quickstart.up"
+            },
+            {
+                id: "walkthrough",
+                heading: "Key Pattern",
+                body: "Annotate models with `@table`, `@id`, `@version`, `@softDelete`, and `@relation`. Native `upquery` expressions automatically honor `@softDelete` filters and snake_case column mappings.",
+                codeTitle: "examples/quickstart.up (excerpt)",
+                codeLang: "up",
+                code: `import reflect
+import {
+    DbTable, IsolationLevel, SqlValue,
+    dbMemory, dbSqlite, schemaFromTypeInfo,
+    sqlBool, sqlFloat, sqlInt, sqlStr, sqliteIsAvailable
+} from up.orm
+
+@table("users")
+class User {
+    @id(auto = true)
+    id: int
+    @column("user_name", type = "varchar(120)", nullable = false)
+    userName: str
+    @unique
+    email: str
+    active: bool
+
+    func init() {
+        this.id = 0
+        this.userName = ""
+        this.email = ""
+        this.active = true
+    }
+}
+
+func main() {
+    db = if sqliteIsAvailable() { dbSqlite(":memory:") } else { dbMemory() }
+    db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<User>()))
+    db.syncSchema()
+    users = DbTable<User>(db, "users")
+    rs = (from u in users where u.active == true select u.userName).all()
+    print("Users:", rs.rowCount())
+    db.close()
+}`
+            }
+        ]
+    },
+    {
+        slug: "ecommerce-upquery",
+        group: "Core Patterns",
+        title: "E-Commerce 3-Way JOIN Analytics",
+        subtitle: "examples/ecommerce_upquery.up — JOIN, LEFT JOIN, GROUP BY, HAVING + parity",
+        description: "Compile 3-way `JOIN` + `LEFT JOIN` + `GROUP BY` + `HAVING` + multi-key `orderby` into a single parameterized SQL query and verify 100% parity against in-memory `List<T>` execution.",
+        exampleFile: "examples/ecommerce_upquery.up",
+        sections: [
+            {
+                id: "run",
+                heading: "Run the Example",
+                body: "Runs both the SQLite pushdown query (under `QuerySpy`) and the identical in-memory `upquery` expression.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "up run -O2 examples/ecommerce_upquery.up"
+            },
+            {
+                id: "query-pattern",
+                heading: "Parameterized 3-Way Pushdown",
+                body: "Captured variables such as `minRevenue` become typed SQL bind parameters while `QuerySpy` enforces a single query and zero N+1 round-trips.",
+                bullets: [
+                    "Inner join customers -> shop_orders + left join payments",
+                    "GROUP BY customer name with HAVING SUM(amount) > minRevenue",
+                    "Multi-key ORDER BY total DESC, key ASC with SKIP 0 TAKE 10",
+                    "Verified 100% identical output against in-memory List<T> upquery"
+                ]
+            }
+        ]
+    },
+    {
+        slug: "multi-tenant-saas",
+        group: "Production & Security",
+        title: "Multi-Tenant SaaS Security & Keyset Paging",
+        subtitle: "examples/multi_tenant_saas.up — @encrypted, @version, @softDelete, afterCursor",
+        description: "Protect sensitive columns with transparent ChaCha20-Poly1305 AEAD encryption, prevent lost updates with `@version`, retain deleted records with `@softDelete`, and paginate with keyset cursors.",
+        exampleFile: "examples/multi_tenant_saas.up",
+        sections: [
+            {
+                id: "run",
+                heading: "Run the Example",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "up run -O2 examples/multi_tenant_saas.up"
+            },
+            {
+                id: "guarantees",
+                heading: "Production Safety Controls",
+                bullets: [
+                    "Transparent ChaCha20-Poly1305 AEAD encryption via @encrypted and 32-byte key",
+                    "Atomic optimistic locking via @version rejecting stale updates",
+                    "Soft delete via db.delete() and recovery via db.restore()",
+                    "Constant-time keyset pagination via .afterCursor(\"id\", lastId, 2, false)"
+                ]
+            }
+        ]
+    },
+    {
+        slug: "migrations-workflow",
+        group: "Production & Security",
+        title: "Migrations, Destructive Guards & ERD Export",
+        subtitle: "examples/migrations_workflow.up — SchemaGraph diff, SQLite rebuild, introspect",
+        description: "Diff `SchemaGraph` snapshots, block destructive changes without explicit review, compile PostgreSQL and SQLite DDL, verify SHA-256 checksums, introspect live tables, and export Mermaid/DOT ERDs.",
+        exampleFile: "examples/migrations_workflow.up",
+        sections: [
+            {
+                id: "run",
+                heading: "Run the Example",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: `up run -O2 examples/migrations_workflow.up
+up run scripts/uporm-cli.up -- schema check --strict`
+            },
+            {
+                id: "workflow",
+                heading: "End-to-End Schema Lifecycle",
+                steps: [
+                    { title: "Snapshot & Diff", text: "Compare v1 and v2 SchemaGraph definitions with diffSchemaGraphs(v1, v2)." },
+                    { title: "Guard Destructive Ops", text: "Call diff.assertSafe(false) to block DROP COLUMN and print Expand-Contract guidance." },
+                    { title: "Compile & Migrate", text: "Emit multi-dialect UP/DOWN DDL via compileDiffDdl and apply with Migrator.migrateUp()." },
+                    { title: "Introspect & Diagram", text: "Reverse-engineer live DB metadata with introspectDatabase, generateUpModels, exportErdMermaid, and exportErdDot." }
+                ]
+            }
+        ]
+    },
+    {
+        slug: "testing-cookbook",
+        group: "Operations & Ecosystem",
+        title: "Testing Cookbook: QuerySpy & Fault Injection",
+        subtitle: "examples/testing_cookbook.up — isolatedTx, ModelFactory, Seeder, roundtrips",
+        description: "Write fast, deterministic database tests with rollback-only `isolatedTx` sandboxes, seeded factories, N+1 query assertions, fault injection, and migration roundtrip checks.",
+        exampleFile: "examples/testing_cookbook.up",
+        sections: [
+            {
+                id: "run",
+                heading: "Run the Example",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "up run -O2 examples/testing_cookbook.up"
+            },
+            {
+                id: "assertions",
+                heading: "Built-In Test Assertions",
+                bullets: [
+                    "inMemoryDb(true, [tables...]): millisecond SQLite :memory: with schema sync",
+                    "isolatedTx(db): automatic rollback on normal exit or thrown error",
+                    "QuerySpy: expectQueryCount, expectParameterized, expectNoNPlusOne, expectMaxLatencyMs",
+                    "injectError(db, DbErrorKind.Deadlock, 1): test deadlock/timeout recovery deterministically",
+                    "assertMigrationRoundtrip(db, migrations): verify up -> verify -> down -> up -> verify"
+                ]
+            }
+        ]
+    },
+    {
+        slug: "multi-db-dialects",
+        group: "Operations & Ecosystem",
+        title: "10 SQL Dialects From One Query IR",
+        subtitle: "examples/multi_db_dialects.up — Postgres, SQLite, MySQL, MSSQL, Oracle, DuckDB",
+        description: "Inspect how one dialect-neutral `QuerySpec` and portable `UPSERT` compile cleanly across all 10 supported database engines.",
+        exampleFile: "examples/multi_db_dialects.up",
+        sections: [
+            {
+                id: "run",
+                heading: "Run the Example",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "up run -O2 examples/multi_db_dialects.up"
+            },
+            {
+                id: "try-browser",
+                heading: "Explore Interactively",
+                body: "Switch dialects live in the browser to compare placeholders, identifier quoting, locking clauses, and Schema Diff DDL.",
+                callout: {
+                    tone: "info",
+                    title: "Open Interactive ORM Playground",
+                    body: "Test PostgreSQL, MySQL, SQLite, SQL Server, Oracle, and DuckDB SQL generation live.",
+                    href: "/playground",
+                    linkLabel: "Launch Playground"
+                }
+            }
+        ]
+    },
+    {
+        slug: "updata-uplift-bridge",
+        group: "Operations & Ecosystem",
+        title: "Bridging up.orm to up.data & uplift",
+        subtitle: "examples/updata_uplift_bridge.up — columnar CSV & zero-copy RowReader JSON",
+        description: "Feed relational query outputs straight into `up.data` DataFrames via RFC 4180 CSV or stream rows into `uplift` HTTP JSON responses using zero-copy `RowReader` callbacks.",
+        exampleFile: "examples/updata_uplift_bridge.up",
+        sections: [
+            {
+                id: "run",
+                heading: "Run the Example",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: "up run -O2 examples/updata_uplift_bridge.up"
+            },
+            {
+                id: "streaming",
+                heading: "Zero-Copy RowReader Pattern",
+                body: "Call `db.query(table).eachRow((reader: RowReader) => ...)` to read typed columns via `intAt`, `floatAt`, `boolAt`, and `strAt` directly from the driver statement without intermediate `Row` maps."
+            }
+        ]
+    }
+]
+
+export func findGuideChapter(slug) {
+    for (let i = 0; i < GUIDE_CHAPTERS.length; i = i + 1) {
+        if GUIDE_CHAPTERS[i].slug === slug {
+            return GUIDE_CHAPTERS[i]
+        }
+    }
+    return GUIDE_CHAPTERS[0]
+}

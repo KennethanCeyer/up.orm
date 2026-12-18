@@ -1,0 +1,128 @@
+#!/usr/bin/env node
+/**
+ * Compile-and-run verifier for all `up` code snippets across:
+ *   - README.md
+ *   - docs/*.md and docs/guides/*.md (excluding auto-generated REFERENCE.md signatures)
+ *   - website/src/data/docs.upx and website/src/data/guides.upx
+ *
+ * Rewrites `from up.orm` -> `from src.mod` for in-repo verification and compiles
+ * each runnable snippet with the real `up` compiler (`up build -O0`) + runs it.
+ */
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const upBin = process.env.UP_BIN || "up";
+
+function walkMd(dir) {
+  const out = [];
+  if (!fs.existsSync(dir)) return out;
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, ent.name);
+    if (ent.isDirectory()) {
+      out.push(...walkMd(full));
+    } else if (ent.isFile() && ent.name.endsWith(".md") && ent.name !== "REFERENCE.md") {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+function extractMarkdownUpSnippets(filePath) {
+  const text = fs.readFileSync(filePath, "utf8");
+  const snippets = [];
+  const re = /```up\s*\n([\s\S]*?)```/g;
+  let idx = 0;
+  for (const m of text.matchAll(re)) {
+    idx += 1;
+    const code = m[1].trim();
+    if (code.includes("func main(")) {
+      snippets.push({
+        label: `${path.relative(repoRoot, filePath)}#up-${idx}`,
+        code
+      });
+    }
+  }
+  return snippets;
+}
+
+function extractUpxDataSnippets(filePath) {
+  const text = fs.readFileSync(filePath, "utf8");
+  const snippets = [];
+  const re = /codeLang:\s*"up",\s*\n\s*code:\s*`([\s\S]*?)`/g;
+  let idx = 0;
+  for (const m of text.matchAll(re)) {
+    idx += 1;
+    const code = m[1].trim();
+    if (code.includes("func main(")) {
+      snippets.push({
+        label: `${path.relative(repoRoot, filePath)}#up-${idx}`,
+        code
+      });
+    }
+  }
+  return snippets;
+}
+
+function main() {
+  const snippets = [
+    ...extractMarkdownUpSnippets(path.join(repoRoot, "README.md")),
+    ...walkMd(path.join(repoRoot, "docs")).flatMap(extractMarkdownUpSnippets),
+    ...extractUpxDataSnippets(path.join(repoRoot, "website", "src", "data", "docs.upx")),
+    ...extractUpxDataSnippets(path.join(repoRoot, "website", "src", "data", "guides.upx"))
+  ];
+
+  if (snippets.length === 0) {
+    console.error("[verify-doc-snippets] FAILED: no runnable up snippets found");
+    process.exit(1);
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "uporm-doc-snippets-"));
+  let passed = 0;
+  const failures = [];
+
+  try {
+    for (let i = 0; i < snippets.length; i++) {
+      const s = snippets[i];
+      const adapted = s.code.replace(/\bfrom up\.orm\b/g, "from src.mod");
+      const srcFile = path.join(repoRoot, `.tmp_doc_snippet_${i}.up`);
+      const binFile = path.join(tmpDir, `snippet_${i}`);
+      fs.writeFileSync(srcFile, adapted + "\n", "utf8");
+      try {
+        execFileSync(upBin, ["build", "-O0", "-o", binFile, srcFile], {
+          cwd: repoRoot,
+          stdio: "pipe",
+          encoding: "utf8"
+        });
+        execFileSync(binFile, [], {
+          cwd: repoRoot,
+          stdio: "pipe",
+          encoding: "utf8",
+          timeout: 15000
+        });
+        passed += 1;
+        console.log(`[verify-doc-snippets] OK   ${s.label}`);
+      } catch (err) {
+        const msg = (err.stderr || err.stdout || err.message || String(err)).toString().trim();
+        failures.push(`${s.label}:\n${msg}`);
+        console.error(`[verify-doc-snippets] FAIL ${s.label}`);
+      } finally {
+        fs.rmSync(srcFile, { force: true });
+      }
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  if (failures.length > 0) {
+    console.error(`\n[verify-doc-snippets] FAILED (${failures.length}/${snippets.length} broken):`);
+    for (const f of failures) console.error(f + "\n");
+    process.exit(1);
+  }
+
+  console.log(`[verify-doc-snippets] PASS: ${passed}/${snippets.length} documented up snippets compiled and executed cleanly.`);
+}
+
+main();

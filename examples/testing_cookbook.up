@@ -1,0 +1,87 @@
+# Use Case 5: Testing Toolkit — inMemoryDb, isolatedTx, Deterministic Factories, QuerySpy N+1 Guard, and Fault Injection
+
+import {
+    ColumnMeta,
+    DbErrorKind,
+    DdlOptions,
+    ModelFactory,
+    SchemaGraph,
+    Seeder,
+    SqlType,
+    SqlValue,
+    TableMeta,
+    assertMigrationRoundtrip,
+    col,
+    compileDiffDdl,
+    diffSchemaGraphs,
+    inMemoryDb,
+    injectError,
+    isolatedTx,
+    migrationFromPlan,
+    spy,
+    sqlStr
+} from src.mod
+
+func pk(fieldName: str, colName: str) -> ColumnMeta {
+    return ColumnMeta(fieldName, colName, SqlType.Int64, false).primaryKey(true)
+}
+
+func main() {
+    userMeta = TableMeta("User", "users")
+        .addColumn(pk("id", "id"))
+        .addColumn(ColumnMeta("name", "name", SqlType.Str, false))
+        .addColumn(ColumnMeta("email", "email", SqlType.Str, false))
+
+    # 1. Zero-setup in-memory test DB with automatic schema sync
+    db = inMemoryDb(true, [userMeta])
+
+    # 2. Deterministic Factory + JSON Fixture Seeder
+    userFactory = ModelFactory("users", 2026)
+        .withSequence("name", "User-")
+        .withSequence("email", "user-")
+    _ = userFactory.createMany(db, 3)
+
+    seeder = Seeder().loadJsonFixtures("{\"users\":[{\"name\":\"Fixture\",\"email\":\"fixture@uplang.dev\"}]}")
+    _ = seeder.run(db)
+    print("Seeded users:", db.query("users").count())
+
+    # 3. Transaction-per-Test Sandbox (always rolls back on scope exit)
+    with isolatedTx(db) as _ {
+        extra = Map<str, SqlValue>()
+        extra["name"] = sqlStr("Ephemeral")
+        extra["email"] = sqlStr("ephemeral@uplang.dev")
+        _ = db.insert("users", extra)
+    }
+    print("Count after isolatedTx rollback:", db.query("users").count())
+
+    # 4. QuerySpy: verify query count, parameter binding, latency, and 0 N+1 queries
+    with spy(db) as s {
+        rows = db.query("users").filter(col("id").gtInt(0)).all()
+        s.expectQueryCount(1)
+        s.expectParameterized()
+        s.expectNoNPlusOne()
+        s.expectMaxLatencyMs(250)
+        print("QuerySpy verified", rows.rowCount(), "rows in", s.count(), "parameterized query")
+    }
+
+    # 5. Fault Injection & automatic recovery
+    injectError(db, DbErrorKind.Deadlock, 1)
+    deadlockCaught = false
+    try {
+        _ = db.query("users").all()
+    } catch e {
+        deadlockCaught = true
+    }
+    recovered = db.query("users").count()
+    print("Fault injected deadlock caught:", deadlockCaught, "| Recovered count:", recovered)
+
+    # 6. Migration roundtrip tester (up -> verify -> down -> up -> verify)
+    migDb = inMemoryDb(true, List<TableMeta>())
+    g = SchemaGraph("1", migDb.dialectKind(), [userMeta])
+    plan = compileDiffDdl(diffSchemaGraphs(SchemaGraph("0", migDb.dialectKind()), g), migDb.dialectKind(), DdlOptions())
+    _ = assertMigrationRoundtrip(migDb, [migrationFromPlan("20260101_001", "users_table", plan)])
+    print("Migration roundtrip: PASS")
+
+    migDb.close()
+    db.close()
+}

@@ -1,0 +1,55 @@
+# Use Case 6: Compile One Query IR & Portable UPSERT Across All 10 SQL Dialects
+
+import {
+    DialectKind,
+    col,
+    dialectFor,
+    fnCountAll,
+    fnStringAgg,
+    queryFrom,
+    sqlInt,
+    sqlStr
+} from src.mod
+
+func main() {
+    # Single dialect-neutral QuerySpec IR
+    qb = queryFrom("users", "u")
+        .selectExpr(col("u.id"))
+        .selectExpr(fnStringAgg(col("u.name"), ",").asAlias("names"))
+        .filter(col("u.email").ilike("%@uplang.dev"))
+        .groupBy(["u.id"])
+        .having(fnCountAll().gtInt(0))
+        .orderByDesc("u.id")
+        .limit(10)
+        .offset(20)
+        .forUpdate()
+        .skipLocked()
+
+    dialects = [
+        DialectKind.Postgres,
+        DialectKind.Sqlite,
+        DialectKind.Mysql,
+        DialectKind.MariaDb,
+        DialectKind.Mssql,
+        DialectKind.Oracle,
+        DialectKind.DuckDb,
+        DialectKind.CockroachDb,
+        DialectKind.LibSql,
+        DialectKind.Memory
+    ]
+
+    for i in range(len(dialects)) {
+        d = dialectFor(dialects[i])
+        sel = d.compileSelect(qb.spec)
+        ups = d.compileUpsert(
+            "users",
+            ["email", "name"],
+            [sqlStr("alice@uplang.dev"), sqlStr("Alice")],
+            ["email"],
+            ["name"]
+        )
+        print("[" + d.name() + "]")
+        print("  SELECT:", sel.sql)
+        print("  UPSERT:", ups.sql)
+    }
+}
