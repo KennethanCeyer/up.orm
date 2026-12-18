@@ -19,8 +19,8 @@ import {
 } from types
 import { DbDriver, driverMissingErr } from driver
 
-## Pipe-separated native library candidates for SQLite 3 across Linux, macOS, and Windows.
-const SQLITE_LIBS: str = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll"
+## Pipe-separated native library candidates for SQLite 3 across Linux, macOS, and Windows (preferring Windows System32 `winsqlite3.dll`).
+const SQLITE_LIBS: str = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll"
 
 ## SQLite result code constants.
 const SQLITE_OK: int = 0
@@ -48,96 +48,100 @@ const SQLITE_BLOB: int = 4
 ## SQLite NULL column type code.
 const SQLITE_NULL: int = 5
 
+## C-ABI binding to `sqlite3_initialize`.
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_initialize")
+func sqliteInitialize() -> int32
+
 ## C-ABI binding to `sqlite3_open_v2`.
-@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_open_v2")
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_open_v2")
 func sqliteOpenV2(filename: str, ppDb: Ptr, flags: int32, zVfs: Ptr) -> int32
 
 ## C-ABI binding to `sqlite3_close_v2`.
-@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_close_v2")
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_close_v2")
 func sqliteCloseV2(db: Ptr) -> int32
 
 ## C-ABI binding to `sqlite3_busy_timeout`.
-@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_busy_timeout")
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_busy_timeout")
 func sqliteBusyTimeout(db: Ptr, ms: int32) -> int32
 
 ## C-ABI binding to `sqlite3_prepare_v2`.
-@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_prepare_v2")
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_prepare_v2")
 func sqlitePrepareV2(db: Ptr, sql: str, nByte: int32, ppStmt: Ptr, pzTail: Ptr) -> int32
 
 ## C-ABI binding to `sqlite3_step`.
-@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_step")
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_step")
 func sqliteStep(stmt: Ptr) -> int32
 
 ## C-ABI binding to `sqlite3_finalize`.
-@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_finalize")
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_finalize")
 func sqliteFinalize(stmt: Ptr) -> int32
 
 ## C-ABI binding to `sqlite3_bind_null`.
-@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_bind_null")
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_bind_null")
 func sqliteBindNull(stmt: Ptr, idx: int32) -> int32
 
 ## C-ABI binding to `sqlite3_bind_int64`.
-@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_bind_int64")
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_bind_int64")
 func sqliteBindInt64(stmt: Ptr, idx: int32, val: int) -> int32
 
 ## C-ABI binding to `sqlite3_bind_double`.
-@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_bind_double")
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_bind_double")
 func sqliteBindDouble(stmt: Ptr, idx: int32, val: float64) -> int32
 
 ## C-ABI binding to `sqlite3_bind_text`.
-@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_bind_text")
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_bind_text")
 func sqliteBindText(stmt: Ptr, idx: int32, val: str, nBytes: int32, destructor: Ptr) -> int32
 
 ## C-ABI binding to `sqlite3_bind_blob`.
-@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_bind_blob")
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_bind_blob")
 func sqliteBindBlob(stmt: Ptr, idx: int32, val: Ptr, nBytes: int32, destructor: Ptr) -> int32
 
 ## C-ABI binding to `sqlite3_column_count`.
-@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_column_count")
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_column_count")
 func sqliteColumnCount(stmt: Ptr) -> int32
 
 ## C-ABI binding to `sqlite3_column_name`.
-@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_column_name")
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_column_name")
 func sqliteColumnName(stmt: Ptr, iCol: int32) -> Ptr
 
 ## C-ABI binding to `sqlite3_column_type`.
-@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_column_type")
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_column_type")
 func sqliteColumnType(stmt: Ptr, iCol: int32) -> int32
 
 ## C-ABI binding to `sqlite3_column_int64`.
-@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_column_int64")
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_column_int64")
 func sqliteColumnInt64(stmt: Ptr, iCol: int32) -> int
 
 ## C-ABI binding to `sqlite3_column_double`.
-@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_column_double")
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_column_double")
 func sqliteColumnDouble(stmt: Ptr, iCol: int32) -> float64
 
 ## C-ABI binding to `sqlite3_column_text`.
-@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_column_text")
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_column_text")
 func sqliteColumnText(stmt: Ptr, iCol: int32) -> Ptr
 
 ## C-ABI binding to `sqlite3_column_blob`.
-@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_column_blob")
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_column_blob")
 func sqliteColumnBlob(stmt: Ptr, iCol: int32) -> Ptr
 
 ## C-ABI binding to `sqlite3_column_bytes`.
-@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_column_bytes")
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_column_bytes")
 func sqliteColumnBytes(stmt: Ptr, iCol: int32) -> int32
 
 ## C-ABI binding to `sqlite3_changes`.
-@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_changes")
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_changes")
 func sqliteChanges(db: Ptr) -> int32
 
 ## C-ABI binding to `sqlite3_last_insert_rowid`.
-@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_last_insert_rowid")
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_last_insert_rowid")
 func sqliteLastInsertRowid(db: Ptr) -> int
 
 ## C-ABI binding to `sqlite3_errmsg`.
-@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_errmsg")
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_errmsg")
 func sqliteErrmsg(db: Ptr) -> Ptr
 
 ## C-ABI binding to `sqlite3_libversion`.
-@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|sqlite3.dll", sym = "sqlite3_libversion")
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_libversion")
 func sqliteLibVersion() -> Ptr
 
 ## Return the runtime SQLite 3 library version string (or empty string if unavailable).
@@ -152,9 +156,9 @@ func sqliteVersion() -> str {
 
 ## Check whether a native SQLite 3 shared library with required C-ABI symbols is available on the current host.
 ##
-## @return True when libsqlite3 can be loaded dynamically and exposes `sqlite3_open_v2` / `sqlite3_prepare_v2`.
+## @return True when libsqlite3 / winsqlite3 can be loaded dynamically and exposes `sqlite3_open_v2` / `sqlite3_prepare_v2`.
 func sqliteIsAvailable() -> bool {
-    if !(c.hasLib("libsqlite3.so.0") || c.hasLib("libsqlite3.so") || c.hasLib("libsqlite3.dylib") || c.hasLib("sqlite3.dll")) {
+    if !c.hasLib(SQLITE_LIBS) {
         return false
     }
     return c.hasSym(SQLITE_LIBS, "sqlite3_open_v2") && c.hasSym(SQLITE_LIBS, "sqlite3_prepare_v2") && c.hasSym(SQLITE_LIBS, "sqlite3_close_v2")
@@ -186,6 +190,7 @@ class SqliteDriver : DbDriver {
         if !sqliteIsAvailable() {
             throw driverMissingErr("SQLite 3", SQLITE_LIBS)
         }
+        _ = sqliteInitialize()
         ppMem = c.alloc(8)
         ppMem.ptr().writeU64(0, 0)
         flags = SQLITE_OPEN_READWRITE + SQLITE_OPEN_CREATE + SQLITE_OPEN_URI + SQLITE_OPEN_FULLMUTEX
