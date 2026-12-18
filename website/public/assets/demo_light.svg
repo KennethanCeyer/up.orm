@@ -1,0 +1,680 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 769 343" width="769" height="343" role="img" aria-label="up.orm CLI">
+<style>
+text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; white-space: pre; }
+.b { font-weight: 600; } .d { opacity: 0.58; } .i { font-style: italic; } .u { text-decoration: underline; }
+.fr { opacity: 0; }
+@keyframes k0 { 0%, 2.322% { opacity: 1; } 2.323%, 100% { opacity: 0; } }
+#f0 { animation: k0 9.472s linear infinite; }
+@keyframes k1 { 0%, 2.322% { opacity: 0; } 2.323%, 2.997% { opacity: 1; } 2.998%, 100% { opacity: 0; } }
+#f1 { animation: k1 9.472s linear infinite; }
+@keyframes k2 { 0%, 2.997% { opacity: 0; } 2.998%, 3.673% { opacity: 1; } 3.674%, 100% { opacity: 0; } }
+#f2 { animation: k2 9.472s linear infinite; }
+@keyframes k3 { 0%, 3.673% { opacity: 0; } 3.674%, 4.349% { opacity: 1; } 4.350%, 100% { opacity: 0; } }
+#f3 { animation: k3 9.472s linear infinite; }
+@keyframes k4 { 0%, 4.349% { opacity: 0; } 4.350%, 5.024% { opacity: 1; } 5.025%, 100% { opacity: 0; } }
+#f4 { animation: k4 9.472s linear infinite; }
+@keyframes k5 { 0%, 5.024% { opacity: 0; } 5.025%, 5.700% { opacity: 1; } 5.701%, 100% { opacity: 0; } }
+#f5 { animation: k5 9.472s linear infinite; }
+@keyframes k6 { 0%, 5.700% { opacity: 0; } 5.701%, 6.376% { opacity: 1; } 6.377%, 100% { opacity: 0; } }
+#f6 { animation: k6 9.472s linear infinite; }
+@keyframes k7 { 0%, 6.376% { opacity: 0; } 6.377%, 7.051% { opacity: 1; } 7.052%, 100% { opacity: 0; } }
+#f7 { animation: k7 9.472s linear infinite; }
+@keyframes k8 { 0%, 7.051% { opacity: 0; } 7.052%, 7.727% { opacity: 1; } 7.728%, 100% { opacity: 0; } }
+#f8 { animation: k8 9.472s linear infinite; }
+@keyframes k9 { 0%, 7.727% { opacity: 0; } 7.728%, 8.403% { opacity: 1; } 8.404%, 100% { opacity: 0; } }
+#f9 { animation: k9 9.472s linear infinite; }
+@keyframes k10 { 0%, 8.403% { opacity: 0; } 8.404%, 9.078% { opacity: 1; } 9.079%, 100% { opacity: 0; } }
+#f10 { animation: k10 9.472s linear infinite; }
+@keyframes k11 { 0%, 9.078% { opacity: 0; } 9.079%, 9.754% { opacity: 1; } 9.755%, 100% { opacity: 0; } }
+#f11 { animation: k11 9.472s linear infinite; }
+@keyframes k12 { 0%, 9.754% { opacity: 0; } 9.755%, 10.430% { opacity: 1; } 10.431%, 100% { opacity: 0; } }
+#f12 { animation: k12 9.472s linear infinite; }
+@keyframes k13 { 0%, 10.430% { opacity: 0; } 10.431%, 11.105% { opacity: 1; } 11.106%, 100% { opacity: 0; } }
+#f13 { animation: k13 9.472s linear infinite; }
+@keyframes k14 { 0%, 11.105% { opacity: 0; } 11.106%, 11.781% { opacity: 1; } 11.782%, 100% { opacity: 0; } }
+#f14 { animation: k14 9.472s linear infinite; }
+@keyframes k15 { 0%, 11.781% { opacity: 0; } 11.782%, 13.597% { opacity: 1; } 13.598%, 100% { opacity: 0; } }
+#f15 { animation: k15 9.472s linear infinite; }
+@keyframes k16 { 0%, 13.597% { opacity: 0; } 13.598%, 16.553% { opacity: 1; } 16.554%, 100% { opacity: 0; } }
+#f16 { animation: k16 9.472s linear infinite; }
+@keyframes k17 { 0%, 16.553% { opacity: 0; } 16.554%, 18.031% { opacity: 1; } 18.032%, 100% { opacity: 0; } }
+#f17 { animation: k17 9.472s linear infinite; }
+@keyframes k18 { 0%, 18.031% { opacity: 0; } 18.032%, 26.371% { opacity: 1; } 26.372%, 100% { opacity: 0; } }
+#f18 { animation: k18 9.472s linear infinite; }
+@keyframes k19 { 0%, 26.371% { opacity: 0; } 26.372%, 28.694% { opacity: 1; } 28.695%, 100% { opacity: 0; } }
+#f19 { animation: k19 9.472s linear infinite; }
+@keyframes k20 { 0%, 28.694% { opacity: 0; } 28.695%, 29.370% { opacity: 1; } 29.371%, 100% { opacity: 0; } }
+#f20 { animation: k20 9.472s linear infinite; }
+@keyframes k21 { 0%, 29.370% { opacity: 0; } 29.371%, 30.045% { opacity: 1; } 30.046%, 100% { opacity: 0; } }
+#f21 { animation: k21 9.472s linear infinite; }
+@keyframes k22 { 0%, 30.045% { opacity: 0; } 30.046%, 30.721% { opacity: 1; } 30.722%, 100% { opacity: 0; } }
+#f22 { animation: k22 9.472s linear infinite; }
+@keyframes k23 { 0%, 30.721% { opacity: 0; } 30.722%, 31.397% { opacity: 1; } 31.398%, 100% { opacity: 0; } }
+#f23 { animation: k23 9.472s linear infinite; }
+@keyframes k24 { 0%, 31.397% { opacity: 0; } 31.398%, 32.072% { opacity: 1; } 32.073%, 100% { opacity: 0; } }
+#f24 { animation: k24 9.472s linear infinite; }
+@keyframes k25 { 0%, 32.072% { opacity: 0; } 32.073%, 32.748% { opacity: 1; } 32.749%, 100% { opacity: 0; } }
+#f25 { animation: k25 9.472s linear infinite; }
+@keyframes k26 { 0%, 32.748% { opacity: 0; } 32.749%, 33.424% { opacity: 1; } 33.425%, 100% { opacity: 0; } }
+#f26 { animation: k26 9.472s linear infinite; }
+@keyframes k27 { 0%, 33.424% { opacity: 0; } 33.425%, 34.100% { opacity: 1; } 34.101%, 100% { opacity: 0; } }
+#f27 { animation: k27 9.472s linear infinite; }
+@keyframes k28 { 0%, 34.100% { opacity: 0; } 34.101%, 34.775% { opacity: 1; } 34.776%, 100% { opacity: 0; } }
+#f28 { animation: k28 9.472s linear infinite; }
+@keyframes k29 { 0%, 34.775% { opacity: 0; } 34.776%, 35.451% { opacity: 1; } 35.452%, 100% { opacity: 0; } }
+#f29 { animation: k29 9.472s linear infinite; }
+@keyframes k30 { 0%, 35.451% { opacity: 0; } 35.452%, 36.127% { opacity: 1; } 36.128%, 100% { opacity: 0; } }
+#f30 { animation: k30 9.472s linear infinite; }
+@keyframes k31 { 0%, 36.127% { opacity: 0; } 36.128%, 36.802% { opacity: 1; } 36.803%, 100% { opacity: 0; } }
+#f31 { animation: k31 9.472s linear infinite; }
+@keyframes k32 { 0%, 36.802% { opacity: 0; } 36.803%, 37.478% { opacity: 1; } 37.479%, 100% { opacity: 0; } }
+#f32 { animation: k32 9.472s linear infinite; }
+@keyframes k33 { 0%, 37.478% { opacity: 0; } 37.479%, 38.154% { opacity: 1; } 38.155%, 100% { opacity: 0; } }
+#f33 { animation: k33 9.472s linear infinite; }
+@keyframes k34 { 0%, 38.154% { opacity: 0; } 38.155%, 38.829% { opacity: 1; } 38.830%, 100% { opacity: 0; } }
+#f34 { animation: k34 9.472s linear infinite; }
+@keyframes k35 { 0%, 38.829% { opacity: 0; } 38.830%, 39.505% { opacity: 1; } 39.506%, 100% { opacity: 0; } }
+#f35 { animation: k35 9.472s linear infinite; }
+@keyframes k36 { 0%, 39.505% { opacity: 0; } 39.506%, 40.181% { opacity: 1; } 40.182%, 100% { opacity: 0; } }
+#f36 { animation: k36 9.472s linear infinite; }
+@keyframes k37 { 0%, 40.181% { opacity: 0; } 40.182%, 40.856% { opacity: 1; } 40.857%, 100% { opacity: 0; } }
+#f37 { animation: k37 9.472s linear infinite; }
+@keyframes k38 { 0%, 40.856% { opacity: 0; } 40.857%, 41.532% { opacity: 1; } 41.533%, 100% { opacity: 0; } }
+#f38 { animation: k38 9.472s linear infinite; }
+@keyframes k39 { 0%, 41.532% { opacity: 0; } 41.533%, 42.208% { opacity: 1; } 42.209%, 100% { opacity: 0; } }
+#f39 { animation: k39 9.472s linear infinite; }
+@keyframes k40 { 0%, 42.208% { opacity: 0; } 42.209%, 42.883% { opacity: 1; } 42.884%, 100% { opacity: 0; } }
+#f40 { animation: k40 9.472s linear infinite; }
+@keyframes k41 { 0%, 42.883% { opacity: 0; } 42.884%, 43.559% { opacity: 1; } 43.560%, 100% { opacity: 0; } }
+#f41 { animation: k41 9.472s linear infinite; }
+@keyframes k42 { 0%, 43.559% { opacity: 0; } 43.560%, 44.235% { opacity: 1; } 44.236%, 100% { opacity: 0; } }
+#f42 { animation: k42 9.472s linear infinite; }
+@keyframes k43 { 0%, 44.235% { opacity: 0; } 44.236%, 44.910% { opacity: 1; } 44.911%, 100% { opacity: 0; } }
+#f43 { animation: k43 9.472s linear infinite; }
+@keyframes k44 { 0%, 44.910% { opacity: 0; } 44.911%, 45.586% { opacity: 1; } 45.587%, 100% { opacity: 0; } }
+#f44 { animation: k44 9.472s linear infinite; }
+@keyframes k45 { 0%, 45.586% { opacity: 0; } 45.587%, 47.740% { opacity: 1; } 47.741%, 100% { opacity: 0; } }
+#f45 { animation: k45 9.472s linear infinite; }
+@keyframes k46 { 0%, 47.740% { opacity: 0; } 47.741%, 50.696% { opacity: 1; } 50.697%, 100% { opacity: 0; } }
+#f46 { animation: k46 9.472s linear infinite; }
+@keyframes k47 { 0%, 50.696% { opacity: 0; } 50.697%, 59.036% { opacity: 1; } 59.037%, 100% { opacity: 0; } }
+#f47 { animation: k47 9.472s linear infinite; }
+@keyframes k48 { 0%, 59.036% { opacity: 0; } 59.037%, 61.359% { opacity: 1; } 61.360%, 100% { opacity: 0; } }
+#f48 { animation: k48 9.472s linear infinite; }
+@keyframes k49 { 0%, 61.359% { opacity: 0; } 61.360%, 62.034% { opacity: 1; } 62.035%, 100% { opacity: 0; } }
+#f49 { animation: k49 9.472s linear infinite; }
+@keyframes k50 { 0%, 62.034% { opacity: 0; } 62.035%, 62.710% { opacity: 1; } 62.711%, 100% { opacity: 0; } }
+#f50 { animation: k50 9.472s linear infinite; }
+@keyframes k51 { 0%, 62.710% { opacity: 0; } 62.711%, 63.386% { opacity: 1; } 63.387%, 100% { opacity: 0; } }
+#f51 { animation: k51 9.472s linear infinite; }
+@keyframes k52 { 0%, 63.386% { opacity: 0; } 63.387%, 64.061% { opacity: 1; } 64.062%, 100% { opacity: 0; } }
+#f52 { animation: k52 9.472s linear infinite; }
+@keyframes k53 { 0%, 64.061% { opacity: 0; } 64.062%, 64.737% { opacity: 1; } 64.738%, 100% { opacity: 0; } }
+#f53 { animation: k53 9.472s linear infinite; }
+@keyframes k54 { 0%, 64.737% { opacity: 0; } 64.738%, 65.413% { opacity: 1; } 65.414%, 100% { opacity: 0; } }
+#f54 { animation: k54 9.472s linear infinite; }
+@keyframes k55 { 0%, 65.413% { opacity: 0; } 65.414%, 66.089% { opacity: 1; } 66.090%, 100% { opacity: 0; } }
+#f55 { animation: k55 9.472s linear infinite; }
+@keyframes k56 { 0%, 66.089% { opacity: 0; } 66.090%, 66.764% { opacity: 1; } 66.765%, 100% { opacity: 0; } }
+#f56 { animation: k56 9.472s linear infinite; }
+@keyframes k57 { 0%, 66.764% { opacity: 0; } 66.765%, 67.440% { opacity: 1; } 67.441%, 100% { opacity: 0; } }
+#f57 { animation: k57 9.472s linear infinite; }
+@keyframes k58 { 0%, 67.440% { opacity: 0; } 67.441%, 68.116% { opacity: 1; } 68.117%, 100% { opacity: 0; } }
+#f58 { animation: k58 9.472s linear infinite; }
+@keyframes k59 { 0%, 68.116% { opacity: 0; } 68.117%, 68.791% { opacity: 1; } 68.792%, 100% { opacity: 0; } }
+#f59 { animation: k59 9.472s linear infinite; }
+@keyframes k60 { 0%, 68.791% { opacity: 0; } 68.792%, 69.467% { opacity: 1; } 69.468%, 100% { opacity: 0; } }
+#f60 { animation: k60 9.472s linear infinite; }
+@keyframes k61 { 0%, 69.467% { opacity: 0; } 69.468%, 70.143% { opacity: 1; } 70.144%, 100% { opacity: 0; } }
+#f61 { animation: k61 9.472s linear infinite; }
+@keyframes k62 { 0%, 70.143% { opacity: 0; } 70.144%, 70.818% { opacity: 1; } 70.819%, 100% { opacity: 0; } }
+#f62 { animation: k62 9.472s linear infinite; }
+@keyframes k63 { 0%, 70.818% { opacity: 0; } 70.819%, 71.494% { opacity: 1; } 71.495%, 100% { opacity: 0; } }
+#f63 { animation: k63 9.472s linear infinite; }
+@keyframes k64 { 0%, 71.494% { opacity: 0; } 71.495%, 72.170% { opacity: 1; } 72.171%, 100% { opacity: 0; } }
+#f64 { animation: k64 9.472s linear infinite; }
+@keyframes k65 { 0%, 72.170% { opacity: 0; } 72.171%, 72.845% { opacity: 1; } 72.846%, 100% { opacity: 0; } }
+#f65 { animation: k65 9.472s linear infinite; }
+@keyframes k66 { 0%, 72.845% { opacity: 0; } 72.846%, 73.521% { opacity: 1; } 73.522%, 100% { opacity: 0; } }
+#f66 { animation: k66 9.472s linear infinite; }
+@keyframes k67 { 0%, 73.521% { opacity: 0; } 73.522%, 74.197% { opacity: 1; } 74.198%, 100% { opacity: 0; } }
+#f67 { animation: k67 9.472s linear infinite; }
+@keyframes k68 { 0%, 74.197% { opacity: 0; } 74.198%, 74.872% { opacity: 1; } 74.873%, 100% { opacity: 0; } }
+#f68 { animation: k68 9.472s linear infinite; }
+@keyframes k69 { 0%, 74.872% { opacity: 0; } 74.873%, 75.548% { opacity: 1; } 75.549%, 100% { opacity: 0; } }
+#f69 { animation: k69 9.472s linear infinite; }
+@keyframes k70 { 0%, 75.548% { opacity: 0; } 75.549%, 76.224% { opacity: 1; } 76.225%, 100% { opacity: 0; } }
+#f70 { animation: k70 9.472s linear infinite; }
+@keyframes k71 { 0%, 76.224% { opacity: 0; } 76.225%, 78.040% { opacity: 1; } 78.041%, 100% { opacity: 0; } }
+#f71 { animation: k71 9.472s linear infinite; }
+@keyframes k72 { 0%, 78.040% { opacity: 0; } 78.041%, 80.996% { opacity: 1; } 80.997%, 100% { opacity: 0; } }
+#f72 { animation: k72 9.472s linear infinite; }
+@keyframes k73 { 0%, 80.996% { opacity: 0; } 80.997%, 100% { opacity: 1; } }
+#f73 { animation: k73 9.472s linear infinite; }
+</style>
+<rect x="0.5" y="0.5" width="768" height="342" rx="10" fill="#ffffff" stroke="#eaeaea" stroke-width="1"/>
+<path d="M 1 10.5 Q 1 1 10.5 1 L 758 1 Q 768 1 768 10.5 L 768 38 L 1 38 Z" fill="#fafafa"/>
+<line x1="1" y1="38" x2="768" y2="38" stroke="#eaeaea" stroke-width="1"/>
+<circle cx="20" cy="19" r="4.5" fill="#101216" opacity="0.22"/>
+<circle cx="35" cy="19" r="4.5" fill="#101216" opacity="0.22"/>
+<circle cx="50" cy="19" r="4.5" fill="#101216" opacity="0.22"/>
+<text x="384" y="23" text-anchor="middle" fill="#101216" opacity="0.62" font-size="12">up.orm CLI</text>
+<g id="f0" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text>
+<rect x="38.9" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f1" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up</text>
+<rect x="55.7" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f2" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up r</text>
+<rect x="72.6" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f3" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run</text>
+<rect x="89.4" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f4" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run e</text>
+<rect x="106.3" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f5" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run exa</text>
+<rect x="123.1" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f6" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examp</text>
+<rect x="140.0" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f7" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run example</text>
+<rect x="156.8" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f8" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/</text>
+<rect x="173.7" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f9" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/qu</text>
+<rect x="190.6" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f10" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quic</text>
+<rect x="207.4" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f11" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quicks</text>
+<rect x="224.3" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f12" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quicksta</text>
+<rect x="241.1" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f13" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart</text>
+<rect x="258.0" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f14" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.u</text>
+<rect x="274.8" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f15" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<rect x="283.3" y="58.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f16" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<rect x="22.0" y="78.7" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f17" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<rect x="22.0" y="99.4" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f18" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<rect x="22.0" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f19" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text>
+<rect x="38.9" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f20" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up</text>
+<rect x="55.7" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f21" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up r</text>
+<rect x="72.6" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f22" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run</text>
+<rect x="89.4" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f23" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run s</text>
+<rect x="106.3" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f24" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scr</text>
+<rect x="123.1" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f25" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scrip</text>
+<rect x="140.0" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f26" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts</text>
+<rect x="156.8" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f27" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/u</text>
+<rect x="173.7" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f28" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/upo</text>
+<rect x="190.6" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f29" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm</text>
+<rect x="207.4" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f30" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-c</text>
+<rect x="224.3" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f31" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli</text>
+<rect x="241.1" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f32" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.u</text>
+<rect x="258.0" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f33" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up</text>
+<rect x="274.8" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f34" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up --</text>
+<rect x="291.7" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f35" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- s</text>
+<rect x="308.6" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f36" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- sch</text>
+<rect x="325.4" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f37" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schem</text>
+<rect x="342.3" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f38" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema</text>
+<rect x="359.1" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f39" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema ch</text>
+<rect x="376.0" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f40" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema chec</text>
+<rect x="392.8" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f41" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check</text>
+<rect x="409.7" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f42" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --</text>
+<rect x="426.5" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f43" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --st</text>
+<rect x="443.4" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f44" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --stri</text>
+<rect x="460.3" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f45" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<rect x="477.1" y="120.2" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f46" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<rect x="22.0" y="140.9" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f47" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="152.9" fill="#16a34a">up.orm schema check:</text><text x="190.6" y="152.9" fill="#101216"> OK (0 drift)</text>
+<rect x="22.0" y="161.6" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f48" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="152.9" fill="#16a34a">up.orm schema check:</text><text x="190.6" y="152.9" fill="#101216"> OK (0 drift)</text>
+<text x="22.0" y="173.6" fill="#0891b2">$</text>
+<rect x="38.9" y="161.6" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f49" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="152.9" fill="#16a34a">up.orm schema check:</text><text x="190.6" y="152.9" fill="#101216"> OK (0 drift)</text>
+<text x="22.0" y="173.6" fill="#0891b2">$</text><text x="30.4" y="173.6" fill="#101216"> up</text>
+<rect x="55.7" y="161.6" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f50" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="152.9" fill="#16a34a">up.orm schema check:</text><text x="190.6" y="152.9" fill="#101216"> OK (0 drift)</text>
+<text x="22.0" y="173.6" fill="#0891b2">$</text><text x="30.4" y="173.6" fill="#101216"> up r</text>
+<rect x="72.6" y="161.6" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f51" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="152.9" fill="#16a34a">up.orm schema check:</text><text x="190.6" y="152.9" fill="#101216"> OK (0 drift)</text>
+<text x="22.0" y="173.6" fill="#0891b2">$</text><text x="30.4" y="173.6" fill="#101216"> up run</text>
+<rect x="89.4" y="161.6" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f52" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="152.9" fill="#16a34a">up.orm schema check:</text><text x="190.6" y="152.9" fill="#101216"> OK (0 drift)</text>
+<text x="22.0" y="173.6" fill="#0891b2">$</text><text x="30.4" y="173.6" fill="#101216"> up run s</text>
+<rect x="106.3" y="161.6" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f53" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="152.9" fill="#16a34a">up.orm schema check:</text><text x="190.6" y="152.9" fill="#101216"> OK (0 drift)</text>
+<text x="22.0" y="173.6" fill="#0891b2">$</text><text x="30.4" y="173.6" fill="#101216"> up run scr</text>
+<rect x="123.1" y="161.6" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f54" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="152.9" fill="#16a34a">up.orm schema check:</text><text x="190.6" y="152.9" fill="#101216"> OK (0 drift)</text>
+<text x="22.0" y="173.6" fill="#0891b2">$</text><text x="30.4" y="173.6" fill="#101216"> up run scrip</text>
+<rect x="140.0" y="161.6" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f55" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="152.9" fill="#16a34a">up.orm schema check:</text><text x="190.6" y="152.9" fill="#101216"> OK (0 drift)</text>
+<text x="22.0" y="173.6" fill="#0891b2">$</text><text x="30.4" y="173.6" fill="#101216"> up run scripts</text>
+<rect x="156.8" y="161.6" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f56" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="152.9" fill="#16a34a">up.orm schema check:</text><text x="190.6" y="152.9" fill="#101216"> OK (0 drift)</text>
+<text x="22.0" y="173.6" fill="#0891b2">$</text><text x="30.4" y="173.6" fill="#101216"> up run scripts/u</text>
+<rect x="173.7" y="161.6" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f57" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="152.9" fill="#16a34a">up.orm schema check:</text><text x="190.6" y="152.9" fill="#101216"> OK (0 drift)</text>
+<text x="22.0" y="173.6" fill="#0891b2">$</text><text x="30.4" y="173.6" fill="#101216"> up run scripts/upo</text>
+<rect x="190.6" y="161.6" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f58" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="152.9" fill="#16a34a">up.orm schema check:</text><text x="190.6" y="152.9" fill="#101216"> OK (0 drift)</text>
+<text x="22.0" y="173.6" fill="#0891b2">$</text><text x="30.4" y="173.6" fill="#101216"> up run scripts/uporm</text>
+<rect x="207.4" y="161.6" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f59" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="152.9" fill="#16a34a">up.orm schema check:</text><text x="190.6" y="152.9" fill="#101216"> OK (0 drift)</text>
+<text x="22.0" y="173.6" fill="#0891b2">$</text><text x="30.4" y="173.6" fill="#101216"> up run scripts/uporm-c</text>
+<rect x="224.3" y="161.6" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f60" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="152.9" fill="#16a34a">up.orm schema check:</text><text x="190.6" y="152.9" fill="#101216"> OK (0 drift)</text>
+<text x="22.0" y="173.6" fill="#0891b2">$</text><text x="30.4" y="173.6" fill="#101216"> up run scripts/uporm-cli</text>
+<rect x="241.1" y="161.6" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f61" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="152.9" fill="#16a34a">up.orm schema check:</text><text x="190.6" y="152.9" fill="#101216"> OK (0 drift)</text>
+<text x="22.0" y="173.6" fill="#0891b2">$</text><text x="30.4" y="173.6" fill="#101216"> up run scripts/uporm-cli.u</text>
+<rect x="258.0" y="161.6" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f62" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="152.9" fill="#16a34a">up.orm schema check:</text><text x="190.6" y="152.9" fill="#101216"> OK (0 drift)</text>
+<text x="22.0" y="173.6" fill="#0891b2">$</text><text x="30.4" y="173.6" fill="#101216"> up run scripts/uporm-cli.up</text>
+<rect x="274.8" y="161.6" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f63" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="152.9" fill="#16a34a">up.orm schema check:</text><text x="190.6" y="152.9" fill="#101216"> OK (0 drift)</text>
+<text x="22.0" y="173.6" fill="#0891b2">$</text><text x="30.4" y="173.6" fill="#101216"> up run scripts/uporm-cli.up --</text>
+<rect x="291.7" y="161.6" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f64" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="152.9" fill="#16a34a">up.orm schema check:</text><text x="190.6" y="152.9" fill="#101216"> OK (0 drift)</text>
+<text x="22.0" y="173.6" fill="#0891b2">$</text><text x="30.4" y="173.6" fill="#101216"> up run scripts/uporm-cli.up -- m</text>
+<rect x="308.6" y="161.6" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f65" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="152.9" fill="#16a34a">up.orm schema check:</text><text x="190.6" y="152.9" fill="#101216"> OK (0 drift)</text>
+<text x="22.0" y="173.6" fill="#0891b2">$</text><text x="30.4" y="173.6" fill="#101216"> up run scripts/uporm-cli.up -- mig</text>
+<rect x="325.4" y="161.6" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f66" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="152.9" fill="#16a34a">up.orm schema check:</text><text x="190.6" y="152.9" fill="#101216"> OK (0 drift)</text>
+<text x="22.0" y="173.6" fill="#0891b2">$</text><text x="30.4" y="173.6" fill="#101216"> up run scripts/uporm-cli.up -- migra</text>
+<rect x="342.3" y="161.6" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f67" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="152.9" fill="#16a34a">up.orm schema check:</text><text x="190.6" y="152.9" fill="#101216"> OK (0 drift)</text>
+<text x="22.0" y="173.6" fill="#0891b2">$</text><text x="30.4" y="173.6" fill="#101216"> up run scripts/uporm-cli.up -- migrate</text>
+<rect x="359.1" y="161.6" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f68" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="152.9" fill="#16a34a">up.orm schema check:</text><text x="190.6" y="152.9" fill="#101216"> OK (0 drift)</text>
+<text x="22.0" y="173.6" fill="#0891b2">$</text><text x="30.4" y="173.6" fill="#101216"> up run scripts/uporm-cli.up -- migrate s</text>
+<rect x="376.0" y="161.6" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f69" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="152.9" fill="#16a34a">up.orm schema check:</text><text x="190.6" y="152.9" fill="#101216"> OK (0 drift)</text>
+<text x="22.0" y="173.6" fill="#0891b2">$</text><text x="30.4" y="173.6" fill="#101216"> up run scripts/uporm-cli.up -- migrate sta</text>
+<rect x="392.8" y="161.6" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f70" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="152.9" fill="#16a34a">up.orm schema check:</text><text x="190.6" y="152.9" fill="#101216"> OK (0 drift)</text>
+<text x="22.0" y="173.6" fill="#0891b2">$</text><text x="30.4" y="173.6" fill="#101216"> up run scripts/uporm-cli.up -- migrate statu</text>
+<rect x="409.7" y="161.6" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f71" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="152.9" fill="#16a34a">up.orm schema check:</text><text x="190.6" y="152.9" fill="#101216"> OK (0 drift)</text>
+<text x="22.0" y="173.6" fill="#0891b2">$</text><text x="30.4" y="173.6" fill="#101216"> up run scripts/uporm-cli.up -- migrate status</text>
+<rect x="418.1" y="161.6" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f72" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="152.9" fill="#16a34a">up.orm schema check:</text><text x="190.6" y="152.9" fill="#101216"> OK (0 drift)</text>
+<text x="22.0" y="173.6" fill="#0891b2">$</text><text x="30.4" y="173.6" fill="#101216"> up run scripts/uporm-cli.up -- migrate status</text>
+<rect x="22.0" y="182.3" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+<g id="f73" class="fr">
+<text x="22.0" y="70.0" fill="#0891b2">$</text><text x="30.4" y="70.0" fill="#101216"> up run examples/quickstart.up</text>
+<text x="22.0" y="90.7" fill="#16a34a">Driver:</text><text x="81.0" y="90.7" fill="#101216"> sqlite | </text><text x="165.3" y="90.7" fill="#101216" class="b">Top customer:</text><text x="274.8" y="90.7" fill="#101216"> Alice | </text><text x="350.7" y="90.7" fill="#101216" class="b">Spend:</text><text x="401.3" y="90.7" fill="#101216"> 1250 | </text><text x="468.7" y="90.7" fill="#101216" class="b">Orders:</text><text x="527.7" y="90.7" fill="#101216"> 2</text>
+<text x="22.0" y="111.4" fill="#16a34a">Preloaded orders</text><text x="156.8" y="111.4" fill="#101216"> for Alice = 2  </text><text x="291.7" y="111.4" fill="#71717a">(0 N+1 queries)</text>
+<text x="22.0" y="132.2" fill="#0891b2">$</text><text x="30.4" y="132.2" fill="#101216"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="152.9" fill="#16a34a">up.orm schema check:</text><text x="190.6" y="152.9" fill="#101216"> OK (0 drift)</text>
+<text x="22.0" y="173.6" fill="#0891b2">$</text><text x="30.4" y="173.6" fill="#101216"> up run scripts/uporm-cli.up -- migrate status</text>
+<text x="22.0" y="194.3" fill="#0891b2">Applied:</text><text x="89.4" y="194.3" fill="#101216"> 1 | </text><text x="131.6" y="194.3" fill="#0891b2">Pending:</text><text x="199.0" y="194.3" fill="#101216"> 0 | </text><text x="241.1" y="194.3" fill="#16a34a">Drifted:</text><text x="308.6" y="194.3" fill="#101216"> 0</text>
+<rect x="22.0" y="203.0" width="8.4" height="16.7" fill="#101216" opacity="0.78"/>
+</g>
+</svg>
