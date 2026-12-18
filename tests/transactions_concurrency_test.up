@@ -1,0 +1,222 @@
+# up.orm: Transactions, savepoints, RAII auto-rollback, locking modes, optimistic/deadlock retry, pool exhaustion & upflow stress tests
+
+import {
+    ColumnMeta,
+    ConnectionPool,
+    Database,
+    DbDriver,
+    DialectKind,
+    IsolationLevel,
+    OrmErrorKind,
+    PoolConfig,
+    Row,
+    SqlType,
+    SqlValue,
+    TableMeta,
+    col,
+    dbSqlite,
+    queryFrom,
+    sqlInt,
+    sqlStr
+} from mod
+import { dialectFor } from dialects.extras
+import { MemoryDriver } from drivers.memory
+import { DbErrorKind, injectError } from testing.toolkit
+
+## Worker fiber executing isolated pool acquire/ping/release cycles under upflow.
+func txPoolWorker(workerId: int, rounds: int) -> int {
+    cfg = PoolConfig(1, 3, 200, 60000, true)
+    p = ConnectionPool(() -> DbDriver => MemoryDriver(), cfg)
+    hits = 0
+    for _ in range(rounds) {
+        with p.acquire() as lease {
+            if lease.driver().ping() {
+                hits += 1
+            }
+        }
+    }
+    p.close()
+    return hits + workerId
+}
+
+## Helper exercising early return from a `with db.tx() as tx` scope without commit (must auto-rollback via RAII).
+func abortTxEarlyReturn(db: Database, userId: int) {
+    with db.tx() as tx {
+        r = Map<str, SqlValue>()
+        r["id"] = sqlInt(userId)
+        r["balance"] = sqlInt(999)
+        r["version"] = sqlInt(1)
+        _ = db.insert("accounts", r)
+        if userId == 77 {
+            return
+        }
+        tx.commit()
+    }
+}
+
+## Verify isolation levels, nested savepoint partial rollback + outer commit, and RAII auto-rollback on both exception and early return.
+test "tx: isolation levels, nested savepoints partial rollback + outer commit, and RAII auto-rollback" {
+    accounts = TableMeta("Account", "accounts")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("balance", "balance", SqlType.Int64, false))
+        .addColumn(ColumnMeta("version", "version", SqlType.Int64, false).versioned())
+
+    # Verify isolation level SQL generation across dialects
+    pg = dialectFor(DialectKind.Postgres)
+    assertTrue(pg.compileBeginTx(IsolationLevel.ReadUncommitted)[0].contains("READ UNCOMMITTED"))
+    assertTrue(pg.compileBeginTx(IsolationLevel.ReadCommitted)[0].contains("READ COMMITTED"))
+    assertTrue(pg.compileBeginTx(IsolationLevel.RepeatableRead)[0].contains("REPEATABLE READ"))
+    assertTrue(pg.compileBeginTx(IsolationLevel.Serializable)[0].contains("SERIALIZABLE"))
+
+    # Verify pessimistic locking SQL clauses across PostgreSQL, MySQL, and MSSQL
+    lockQb = queryFrom("accounts").filter(col("id").eqInt(1)).forUpdate().skipLocked()
+    assertTrue(pg.compileSelect(lockQb.spec).sql.contains("FOR UPDATE SKIP LOCKED"))
+    assertTrue(dialectFor(DialectKind.Mysql).compileSelect(lockQb.spec).sql.contains("FOR UPDATE SKIP LOCKED"))
+    assertTrue(dialectFor(DialectKind.Mssql).compileSelect(lockQb.spec).sql.contains("READPAST"))
+
+    nwQb = queryFrom("accounts").filter(col("id").eqInt(1)).forShare().noWait()
+    assertTrue(pg.compileSelect(nwQb.spec).sql.contains("FOR SHARE NOWAIT"))
+
+    with dbSqlite(":memory:") as db {
+        db.createTable(accounts, true)
+
+        # Nested savepoints: outer insert + inner savepoint rollback + second savepoint commit
+        with db.tx(IsolationLevel.Serializable) as tx {
+            a1 = Map<str, SqlValue>()
+            a1["id"] = sqlInt(1)
+            a1["balance"] = sqlInt(500)
+            a1["version"] = sqlInt(1)
+            _ = db.insert("accounts", a1)
+
+            try {
+                with tx.savepointScope("sp_fail") as sp {
+                    a2 = Map<str, SqlValue>()
+                    a2["id"] = sqlInt(2)
+                    a2["balance"] = sqlInt(100)
+                    a2["version"] = sqlInt(1)
+                    _ = db.insert("accounts", a2)
+                    throw Error(1, "abort inner savepoint")
+                }
+            } catch _ {
+            }
+
+            with tx.savepointScope("sp_ok") as sp2 {
+                a3 = Map<str, SqlValue>()
+                a3["id"] = sqlInt(3)
+                a3["balance"] = sqlInt(750)
+                a3["version"] = sqlInt(1)
+                _ = db.insert("accounts", a3)
+                sp2.release()
+            }
+            tx.commit()
+        }
+        assertEq(db.query("accounts").count(), 2)
+        assertTrue(db.findById("accounts", 1) != nil)
+        assertTrue(db.findById("accounts", 2) == nil)
+        assertTrue(db.findById("accounts", 3) != nil)
+
+        # RAII auto-rollback on early return
+        abortTxEarlyReturn(db, 77)
+        assertTrue(db.findById("accounts", 77) == nil)
+
+        # RAII auto-rollback on exception
+        threw = false
+        try {
+            with db.tx() as tx {
+                a4 = Map<str, SqlValue>()
+                a4["id"] = sqlInt(4)
+                a4["balance"] = sqlInt(200)
+                a4["version"] = sqlInt(1)
+                _ = db.insert("accounts", a4)
+                throw Error(2, "boom")
+            }
+        } catch _ {
+            threw = true
+        }
+        assertTrue(threw)
+        assertTrue(db.findById("accounts", 4) == nil)
+    }
+}
+
+## Verify @version optimistic locking conflict retry and deadlock/SQLSTATE 40001 auto-retry via db.withRetry.
+test "concurrency: optimistic lock contention & SQLSTATE 40001 deadlock retry via db.withRetry" {
+    accounts = TableMeta("Account", "accounts")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("balance", "balance", SqlType.Int64, false))
+        .addColumn(ColumnMeta("version", "version", SqlType.Int64, false).versioned())
+
+    with dbSqlite(":memory:") as db {
+        db.createTable(accounts, true)
+        a1 = Map<str, SqlValue>()
+        a1["id"] = sqlInt(1)
+        a1["balance"] = sqlInt(1000)
+        a1["version"] = sqlInt(1)
+        _ = db.insert("accounts", a1)
+
+        # Simulate 2 transient deadlock/serialization failures before succeeding on attempt 3
+        injectError(db, DbErrorKind.SerializationFailure, 2)
+        attempts = db.withRetry(4, func() {
+            row = db.findById("accounts", 1) as Row
+            curBal = row.getInt("balance")
+            curVer = row.getInt("version")
+            patch = Map<str, SqlValue>()
+            patch["balance"] = sqlInt(curBal + 250)
+            _ = db.update("accounts", sqlInt(1), patch, curVer)
+        })
+        assertEq(attempts, 3)
+        after = db.findById("accounts", 1) as Row
+        assertEq(after.getInt("balance"), 1250)
+        assertEq(after.getInt("version"), 2)
+
+        # Verify stale version throws OptimisticLockError and retries cleanly once refreshed
+        staleHit = false
+        try {
+            badPatch = Map<str, SqlValue>()
+            badPatch["balance"] = sqlInt(9999)
+            _ = db.update("accounts", sqlInt(1), badPatch, 1)
+        } catch e {
+            staleHit = e.message().contains("OptimisticLockError")
+        }
+        assertTrue(staleHit)
+    }
+}
+
+## Verify ConnectionPool exhaustion timeout, dead connection replacement, and upflow multi-fiber read/write stress.
+test "concurrency: pool exhaustion timeout, dead connection recovery & upflow multi-fiber stress" {
+    cfg = PoolConfig(1, 2, 25, 60000, true)
+    pool = ConnectionPool(() -> DbDriver => MemoryDriver(), cfg)
+
+    # Exhaust pool (maxConns = 2) and verify PoolTimeoutError on 3rd concurrent acquire
+    l1 = pool.acquire()
+    l2 = pool.acquire()
+    timedOut = false
+    try {
+        _ = pool.acquire()
+    } catch e {
+        timedOut = e.message().contains("PoolTimeoutError")
+    }
+    assertTrue(timedOut)
+
+    # Simulate dead connection on l1, return both, and verify dead handle is discarded & pool stays healthy via healthCheckAll
+    l1.driver().close()
+    l1.close()
+    l2.close()
+    _ = pool.healthCheckAll()
+    assertTrue(pool.stats().idleCount >= 1)
+    with pool.acquire() as recovered {
+        assertTrue(recovered.driver().ping())
+    }
+    pool.close()
+
+    # upflow multi-fiber stress across 8 concurrent tasks
+    f1 = up txPoolWorker(1, 5)
+    f2 = up txPoolWorker(2, 5)
+    f3 = up txPoolWorker(3, 5)
+    f4 = up txPoolWorker(4, 5)
+    f5 = up txPoolWorker(5, 5)
+    f6 = up txPoolWorker(6, 5)
+    f7 = up txPoolWorker(7, 5)
+    f8 = up txPoolWorker(8, 5)
+    total = (down f1) + (down f2) + (down f3) + (down f4) + (down f5) + (down f6) + (down f7) + (down f8)
+    assertEq(total, 76)
+}

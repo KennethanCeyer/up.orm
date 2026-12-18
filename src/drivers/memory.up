@@ -24,6 +24,7 @@ import {
     JoinKind,
     OrderSpec,
     QuerySpec,
+    SetOpKind,
     SortDir,
     evalAggOnGroup,
     evalExprOnRow
@@ -352,43 +353,110 @@ class MemoryDriver : DbDriver {
         return this.tables[name]
     }
 
-    ## Enforce NOT NULL, PRIMARY KEY, UNIQUE, and FOREIGN KEY constraints on a row before storing.
+    ## Enforce NOT NULL, PRIMARY KEY (single & composite), UNIQUE (single & composite with NULL distinctness), and FOREIGN KEY constraints.
     func checkConstraints(tbl: MemTable, row: Map<str, SqlValue>, ignoreRowIdx: int = -1) {
         if tbl.meta == nil { return }
         meta = tbl.meta as TableMeta
+        hasCompPk = meta.hasCompositePrimaryKey()
         for ci in range(len(meta.columns)) {
             c = meta.columns[ci]
             v = sqlNull()
             if row.has(c.columnName) { v = row[c.columnName] }
             if !c.nullable && v.isNull() {
-                throw ormErr(OrmErrorKind.Constraint, "NOT NULL constraint failed: " + tbl.name + "." + c.columnName, "23502")
+                throw ormErr(OrmErrorKind.NotNullViolation, "NOT NULL constraint failed: " + tbl.name + "." + c.columnName, "23502")
             }
-            if (c.isPrimaryKey || c.isUnique) && !v.isNull() {
+            checkSingleUnique = c.isUnique || (c.isPrimaryKey && !hasCompPk)
+            if checkSingleUnique && !v.isNull() {
                 for ri in range(len(tbl.rows)) {
                     if ri == ignoreRowIdx { continue }
                     er = tbl.rows[ri]
                     if er.has(c.columnName) && er[c.columnName].equals(v) {
-                        throw ormErr(OrmErrorKind.Constraint, "UNIQUE constraint failed: " + tbl.name + "." + c.columnName, "23505")
+                        throw ormErr(OrmErrorKind.UniqueViolation, "UNIQUE constraint failed: " + tbl.name + "." + c.columnName, "23505")
                     }
+                }
+            }
+        }
+        if hasCompPk {
+            pkCols = meta.primaryKeyNames()
+            for ri in range(len(tbl.rows)) {
+                if ri == ignoreRowIdx { continue }
+                er = tbl.rows[ri]
+                allMatch = true
+                for pi in range(len(pkCols)) {
+                    pc = pkCols[pi]
+                    nv = sqlNull()
+                    if row.has(pc) { nv = row[pc] }
+                    ev = sqlNull()
+                    if er.has(pc) { ev = er[pc] }
+                    if nv.isNull() || ev.isNull() || !nv.equals(ev) {
+                        allMatch = false
+                        break
+                    }
+                }
+                if allMatch {
+                    throw ormErr(OrmErrorKind.UniqueViolation, "PRIMARY KEY constraint failed on composite key of " + tbl.name, "23505")
+                }
+            }
+        }
+        for ui in range(len(meta.uniqueConstraints)) {
+            uCols = meta.uniqueConstraints[ui]
+            hasNull = false
+            for ci in range(len(uCols)) {
+                uc = uCols[ci]
+                if !row.has(uc) || row[uc].isNull() {
+                    hasNull = true
+                    break
+                }
+            }
+            if hasNull { continue }
+            for ri in range(len(tbl.rows)) {
+                if ri == ignoreRowIdx { continue }
+                er = tbl.rows[ri]
+                allMatch = true
+                for ci in range(len(uCols)) {
+                    uc = uCols[ci]
+                    if !er.has(uc) || er[uc].isNull() || !er[uc].equals(row[uc]) {
+                        allMatch = false
+                        break
+                    }
+                }
+                if allMatch {
+                    throw ormErr(OrmErrorKind.UniqueViolation, "UNIQUE constraint failed on " + tbl.name, "23505")
                 }
             }
         }
         for fi in range(len(meta.foreignKeys)) {
             fk = meta.foreignKeys[fi]
-            if !row.has(fk.column) || row[fk.column].isNull() { continue }
-            fv = row[fk.column]
+            hasNullFk = false
+            for ci in range(len(fk.columns)) {
+                fc = fk.columns[ci]
+                if !row.has(fc) || row[fc].isNull() {
+                    hasNullFk = true
+                    break
+                }
+            }
+            if hasNullFk { continue }
             if this.tables.has(fk.refTable) {
                 refTbl = this.tables[fk.refTable]
                 matched = false
                 for ri in range(len(refTbl.rows)) {
                     rr = refTbl.rows[ri]
-                    if rr.has(fk.refColumn) && rr[fk.refColumn].equals(fv) {
+                    allFkMatch = true
+                    for ci in range(len(fk.columns)) {
+                        fc = fk.columns[ci]
+                        rc = fk.refColumns[ci]
+                        if !rr.has(rc) || !rr[rc].equals(row[fc]) {
+                            allFkMatch = false
+                            break
+                        }
+                    }
+                    if allFkMatch {
                         matched = true
                         break
                     }
                 }
                 if !matched {
-                    throw ormErr(OrmErrorKind.Constraint, "FOREIGN KEY constraint failed: " + tbl.name + "." + fk.column + " -> " + fk.refTable + "." + fk.refColumn, "23503")
+                    throw ormErr(OrmErrorKind.ForeignKeyViolation, "FOREIGN KEY constraint failed: " + tbl.name + "." + fk.column + " -> " + fk.refTable + "." + fk.refColumn, "23503")
                 }
             }
         }
@@ -907,6 +975,97 @@ class MemoryDriver : DbDriver {
                 }
             }
             projectedRows = dedup
+        }
+
+        # 5b. Apply Compound Set Operations (UNION / UNION ALL / INTERSECT / EXCEPT)
+        if len(spec.setOps) > 0 {
+            for si in range(len(spec.setOps)) {
+                so = spec.setOps[si]
+                rhsRs = this.execQuerySpec(spec.subqueries[so.subqueryIdx])
+                rhsMaps = List<Map<str, SqlValue>>()
+                rhsKeys = Map<str, int>()
+                for ri in range(rhsRs.rowCount()) {
+                    rr = rhsRs.rows[ri]
+                    rm = Map<str, SqlValue>()
+                    kb = StrBuf()
+                    for ci in range(len(outCols)) {
+                        v = sqlNull()
+                        if ci < rr.len() { v = rr.at(ci) }
+                        rm[outCols[ci]] = v
+                        if ci > 0 { kb.append("|") }
+                        kb.append(v.keyStr())
+                    }
+                    rhsKeys[kb.str()] = 1
+                    rhsMaps.push(rm)
+                }
+                if so.kind == SetOpKind.UnionAll {
+                    for ri in range(len(rhsMaps)) { projectedRows.push(rhsMaps[ri]) }
+                } else if so.kind == SetOpKind.Union {
+                    seenU = Map<str, int>()
+                    merged = List<Map<str, SqlValue>>()
+                    for ri in range(len(projectedRows)) {
+                        r = projectedRows[ri]
+                        kb = StrBuf()
+                        for ci in range(len(outCols)) {
+                            if ci > 0 { kb.append("|") }
+                            kb.append(r[outCols[ci]].keyStr())
+                        }
+                        uk = kb.str()
+                        if !seenU.has(uk) {
+                            seenU[uk] = 1
+                            merged.push(r)
+                        }
+                    }
+                    for ri in range(len(rhsMaps)) {
+                        r = rhsMaps[ri]
+                        kb = StrBuf()
+                        for ci in range(len(outCols)) {
+                            if ci > 0 { kb.append("|") }
+                            kb.append(r[outCols[ci]].keyStr())
+                        }
+                        uk = kb.str()
+                        if !seenU.has(uk) {
+                            seenU[uk] = 1
+                            merged.push(r)
+                        }
+                    }
+                    projectedRows = merged
+                } else if so.kind == SetOpKind.Intersect {
+                    seenI = Map<str, int>()
+                    kept = List<Map<str, SqlValue>>()
+                    for ri in range(len(projectedRows)) {
+                        r = projectedRows[ri]
+                        kb = StrBuf()
+                        for ci in range(len(outCols)) {
+                            if ci > 0 { kb.append("|") }
+                            kb.append(r[outCols[ci]].keyStr())
+                        }
+                        uk = kb.str()
+                        if rhsKeys.has(uk) && !seenI.has(uk) {
+                            seenI[uk] = 1
+                            kept.push(r)
+                        }
+                    }
+                    projectedRows = kept
+                } else if so.kind == SetOpKind.Except {
+                    seenE = Map<str, int>()
+                    kept = List<Map<str, SqlValue>>()
+                    for ri in range(len(projectedRows)) {
+                        r = projectedRows[ri]
+                        kb = StrBuf()
+                        for ci in range(len(outCols)) {
+                            if ci > 0 { kb.append("|") }
+                            kb.append(r[outCols[ci]].keyStr())
+                        }
+                        uk = kb.str()
+                        if !rhsKeys.has(uk) && !seenE.has(uk) {
+                            seenE[uk] = 1
+                            kept.push(r)
+                        }
+                    }
+                    projectedRows = kept
+                }
+            }
         }
 
         # 6. Apply OFFSET / LIMIT

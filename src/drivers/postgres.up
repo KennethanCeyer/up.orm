@@ -11,6 +11,7 @@ import {
     ResultSet,
     SqlType,
     SqlValue,
+    classifyConstraintError,
     emptyResultSet,
     ormErr,
     sqlBool,
@@ -879,9 +880,10 @@ class PostgresDriver : DbDriver {
         }
 
         if len(pendingErr) > 0 {
-            kind = OrmErrorKind.Query
-            if pendingState.startsWith("23") { kind = OrmErrorKind.Constraint }
-            else if pendingState.startsWith("42") { kind = OrmErrorKind.Syntax }
+            kind = classifyConstraintError(pendingErr, pendingState)
+            if kind == OrmErrorKind.Query && pendingState.startsWith("42") {
+                kind = OrmErrorKind.Syntax
+            }
             throw ormErr(kind, pendingErr, pendingState, sql)
         }
         return ResultSet(cols, rawRows, affected, 0)

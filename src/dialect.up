@@ -20,6 +20,7 @@ import {
     JoinSpec,
     OrderSpec,
     QuerySpec,
+    SetOpKind,
     SortDir
 } from query
 
@@ -177,6 +178,54 @@ abstract class SqlDialect {
 
     ## Return true when dialect uses Oracle `FETCH FIRST N ROWS ONLY` syntax.
     virtual func usesOraclePagination() -> bool { return false }
+
+    ## Quote a potentially schema-qualified table reference (`schema.table` or `table`).
+    ##
+    ## @param tableName Physical table name, optionally prefixed with `schema.`.
+    ## @return Safely quoted SQL table reference.
+    func quoteTable(tableName: str) -> str {
+        dot = tableName.indexOf(".")
+        if dot > 0 && dot + 1 < len(tableName) {
+            sch = tableName.readN(0, dot).toStr()
+            tbl = tableName.readN(dot + 1, len(tableName) - dot - 1).toStr()
+            return this.quoteIdent(sch) + "." + this.quoteIdent(tbl)
+        }
+        return this.quoteIdent(tableName)
+    }
+
+    ## Return true when this dialect supports SQL-standard aggregate `FILTER (WHERE ...)` syntax.
+    virtual func supportsFilterClause() -> bool {
+        dk = this.kind()
+        return dk == DialectKind.Postgres || dk == DialectKind.Sqlite || dk == DialectKind.CockroachDb || dk == DialectKind.DuckDb || dk == DialectKind.LibSql || dk == DialectKind.Memory
+    }
+
+    ## Compile a dialect-aware JSON/JSONB path extraction expression.
+    ##
+    ## @param colSql Already-compiled SQL expression for the JSON column.
+    ## @param path JSON path string (for example "$.user.tier" or "user.tier").
+    ## @return Dialect-specific SQL JSON extraction expression.
+    virtual func compileJsonExtract(colSql: str, path: str) -> str {
+        dk = this.kind()
+        normPath = path
+        if !normPath.startsWith("$") {
+            normPath = "$." + normPath
+        }
+        escaped = normPath.replace("'", "''")
+        if dk == DialectKind.Postgres || dk == DialectKind.CockroachDb {
+            pgPath = normPath
+            if pgPath.startsWith("$.") { pgPath = pgPath.readN(2, len(pgPath) - 2).toStr() }
+            else if pgPath.startsWith("$") { pgPath = pgPath.readN(1, len(pgPath) - 1).toStr() }
+            pgPath = pgPath.replace(".", ",").replace("'", "''")
+            return "(" + colSql + " #>> '{" + pgPath + "}')"
+        }
+        if dk == DialectKind.Mssql || dk == DialectKind.Oracle {
+            return "JSON_VALUE(" + colSql + ", '" + escaped + "')"
+        }
+        if dk == DialectKind.Mysql || dk == DialectKind.MariaDb {
+            return "JSON_UNQUOTE(JSON_EXTRACT(" + colSql + ", '" + escaped + "'))"
+        }
+        return "json_extract(" + colSql + ", '" + escaped + "')"
+    }
 
     ## Compile dialect-specific string aggregation (`STRING_AGG` / `GROUP_CONCAT` / `LISTAGG`).
     virtual func stringAggSql(exprSql: str, sepSql: str) -> str {
@@ -378,7 +427,22 @@ abstract class SqlDialect {
             if upName == "STRING_AGG" && len(expr.args) >= 2 {
                 eSql = this.compileExpr(expr.args[0], subqueries, params)
                 sSql = this.compileExpr(expr.args[1], subqueries, params)
-                return this.stringAggSql(eSql, sSql)
+                baseStr = this.stringAggSql(eSql, sSql)
+                if expr.filterExpr != nil && this.supportsFilterClause() {
+                    fSql = this.compileExpr(expr.filterExpr as Expr, subqueries, params)
+                    return baseStr + " FILTER (WHERE " + fSql + ")"
+                }
+                return baseStr
+            }
+            if expr.filterExpr != nil && !this.supportsFilterClause() {
+                fSql = this.compileExpr(expr.filterExpr as Expr, subqueries, params)
+                innerArg = "1"
+                if len(expr.args) > 0 && expr.args[0].kind != ExprKind.Star {
+                    innerArg = this.compileExpr(expr.args[0], subqueries, params)
+                }
+                distPrefix = ""
+                if expr.kind == ExprKind.FuncDistinct { distPrefix = "DISTINCT " }
+                return upName + "(" + distPrefix + "CASE WHEN " + fSql + " THEN " + innerArg + " ELSE NULL END)"
             }
             sb = StrBuf()
             sb.append(upName)
@@ -391,7 +455,15 @@ abstract class SqlDialect {
                 sb.append(this.compileExpr(expr.args[i], subqueries, params))
             }
             sb.append(")")
+            if expr.filterExpr != nil {
+                fSql = this.compileExpr(expr.filterExpr as Expr, subqueries, params)
+                sb.append(" FILTER (WHERE " + fSql + ")")
+            }
             return sb.str()
+        }
+        if expr.kind == ExprKind.JsonExtract && expr.left != nil {
+            cSql = this.compileExpr(expr.left as Expr, subqueries, params)
+            return this.compileJsonExtract(cSql, expr.rawSql)
         }
         if expr.kind == ExprKind.Window {
             sb = StrBuf()
@@ -423,6 +495,11 @@ abstract class SqlDialect {
                         sb.append(" ASC")
                     }
                 }
+                hasPart = true
+            }
+            if len(expr.winFrame) > 0 {
+                if hasPart { sb.append(" ") }
+                sb.append(expr.winFrame)
             }
             sb.append(")")
             return sb.str()
@@ -498,7 +575,7 @@ abstract class SqlDialect {
 
         # 3. FROM
         sb.append(" FROM ")
-        sb.append(this.quoteIdent(spec.table))
+        sb.append(this.quoteTable(spec.table))
         if len(spec.tableAlias) > 0 {
             sb.append(" AS ")
             sb.append(this.quoteIdent(spec.tableAlias))
@@ -525,7 +602,7 @@ abstract class SqlDialect {
                 sb.append(this.quoteIdent(jn.alias))
                 sb.append(" ON 1 = 1")
             } else {
-                sb.append(this.quoteIdent(jn.table))
+                sb.append(this.quoteTable(jn.table))
                 if len(jn.alias) > 0 {
                     sb.append(" AS ")
                     sb.append(this.quoteIdent(jn.alias))
@@ -562,6 +639,19 @@ abstract class SqlDialect {
                 if i > 0 { sb.append(" AND ") }
                 sb.append(this.compileExpr(spec.havings[i], spec.subqueries, params))
             }
+        }
+
+        # 7b. Compound Set Operations (UNION / UNION ALL / INTERSECT / EXCEPT)
+        for i in range(len(spec.setOps)) {
+            so = spec.setOps[i]
+            if so.kind == SetOpKind.Union { sb.append(" UNION ") }
+            else if so.kind == SetOpKind.UnionAll { sb.append(" UNION ALL ") }
+            else if so.kind == SetOpKind.Intersect { sb.append(" INTERSECT ") }
+            else if so.kind == SetOpKind.Except {
+                if this.kind() == DialectKind.Oracle { sb.append(" MINUS ") }
+                else { sb.append(" EXCEPT ") }
+            }
+            sb.append(this.compileSelectInto(spec.subqueries[so.subqueryIdx], params))
         }
 
         # 8. ORDER BY
@@ -919,7 +1009,7 @@ abstract class SqlDialect {
         return CompiledSql(sb.str(), params, this.kind())
     }
 
-    ## Compile a CREATE TABLE DDL statement from TableMeta.
+    ## Compile a CREATE TABLE DDL statement from TableMeta (supports schema namespaces, composite PK/FK/UNIQUE, and CHECK constraints).
     ##
     ## @param meta Table schema metadata.
     ## @param ifNotExists Emit `IF NOT EXISTS` when supported.
@@ -928,20 +1018,57 @@ abstract class SqlDialect {
         sb = StrBuf()
         sb.append("CREATE TABLE ")
         if ifNotExists { sb.append("IF NOT EXISTS ") }
-        sb.append(this.quoteIdent(meta.tableName))
+        sb.append(this.quoteTable(meta.qualifiedTableName()))
         sb.append(" (")
+        hasCompositePk = meta.hasCompositePrimaryKey()
         for i in range(len(meta.columns)) {
             if i > 0 { sb.append(", ") }
-            sb.append(this.columnDefSql(meta.columns[i]))
+            c = meta.columns[i]
+            if hasCompositePk && c.isPrimaryKey {
+                cCopy = ColumnMeta(c.fieldName, c.columnName, c.sqlType, false)
+                cCopy.rawSqlType = c.rawSqlType
+                cCopy.isUnique = c.isUnique
+                cCopy.defaultExpr = c.defaultExpr
+                cCopy.checkExpr = c.checkExpr
+                sb.append(this.columnDefSql(cCopy))
+            } else {
+                sb.append(this.columnDefSql(c))
+            }
+        }
+        if hasCompositePk {
+            pkCols = meta.primaryKeyNames()
+            sb.append(", PRIMARY KEY (")
+            for pi in range(len(pkCols)) {
+                if pi > 0 { sb.append(", ") }
+                sb.append(this.quoteIdent(pkCols[pi]))
+            }
+            sb.append(")")
+        }
+        for ui in range(len(meta.uniqueConstraints)) {
+            uCols = meta.uniqueConstraints[ui]
+            if len(uCols) > 0 {
+                sb.append(", UNIQUE (")
+                for ci in range(len(uCols)) {
+                    if ci > 0 { sb.append(", ") }
+                    sb.append(this.quoteIdent(uCols[ci]))
+                }
+                sb.append(")")
+            }
         }
         for i in range(len(meta.foreignKeys)) {
             fk = meta.foreignKeys[i]
             sb.append(", FOREIGN KEY (")
-            sb.append(this.quoteIdent(fk.column))
+            for ci in range(len(fk.columns)) {
+                if ci > 0 { sb.append(", ") }
+                sb.append(this.quoteIdent(fk.columns[ci]))
+            }
             sb.append(") REFERENCES ")
-            sb.append(this.quoteIdent(fk.refTable))
+            sb.append(this.quoteTable(fk.refTable))
             sb.append(" (")
-            sb.append(this.quoteIdent(fk.refColumn))
+            for ci in range(len(fk.refColumns)) {
+                if ci > 0 { sb.append(", ") }
+                sb.append(this.quoteIdent(fk.refColumns[ci]))
+            }
             sb.append(") ON DELETE ")
             sb.append(fk.onDelete)
             sb.append(" ON UPDATE ")
@@ -959,9 +1086,9 @@ abstract class SqlDialect {
         return sb.str()
     }
 
-    ## Compile a CREATE [UNIQUE] INDEX DDL statement.
+    ## Compile a CREATE [UNIQUE] INDEX DDL statement (supports standard, partial, and expression indexes).
     ##
-    ## @param table Table name.
+    ## @param table Table name (optionally schema-qualified).
     ## @param idx Index metadata.
     ## @param ifNotExists Emit `IF NOT EXISTS` when supported.
     ## @return DDL SQL string.
@@ -973,11 +1100,15 @@ abstract class SqlDialect {
         if ifNotExists { sb.append("IF NOT EXISTS ") }
         sb.append(this.quoteIdent(idx.name))
         sb.append(" ON ")
-        sb.append(this.quoteIdent(table))
+        sb.append(this.quoteTable(table))
         sb.append(" (")
         for i in range(len(idx.columns)) {
             if i > 0 { sb.append(", ") }
-            sb.append(this.quoteIdent(idx.columns[i]))
+            if idx.isExpression {
+                sb.append(idx.columns[i])
+            } else {
+                sb.append(this.quoteIdent(idx.columns[i]))
+            }
         }
         sb.append(")")
         if len(idx.whereClause) > 0 {

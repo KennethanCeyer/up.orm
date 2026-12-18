@@ -1,5 +1,6 @@
 # up.orm: Dialect-agnostic SQL Query IR, Fluent QueryBuilder, upquery pushdown provider, and in-memory evaluator
 
+import json
 import {
     LockMode,
     OrmErrorKind,
@@ -40,7 +41,16 @@ enum ExprKind {
     ILike,
     Cast,
     CaseWhen,
-    Window
+    Window,
+    JsonExtract
+}
+
+## Set operation kinds combining two SELECT queries (`UNION`, `UNION ALL`, `INTERSECT`, `EXCEPT`).
+enum SetOpKind {
+    Union,
+    UnionAll,
+    Intersect,
+    Except
 }
 
 ## Sort direction for ORDER BY clauses.
@@ -83,6 +93,8 @@ class Expr {
     partBy: List<Expr>
     winOrderCols: List<Expr>
     winOrderDirs: List<int>
+    winFrame: str
+    filterExpr: Expr?
     subqueryIdx: int
 
     ## Construct an Expr node (prefer col(), val(), fnSum(), rawExpr(), etc.).
@@ -105,6 +117,8 @@ class Expr {
         this.partBy = List<Expr>()
         this.winOrderCols = List<Expr>()
         this.winOrderDirs = List<int>()
+        this.winFrame = ""
+        this.filterExpr = nil
         this.subqueryIdx = -1
     }
 
@@ -128,6 +142,8 @@ class Expr {
         for i in range(len(this.partBy)) { e.partBy.push(this.partBy[i].clone()) }
         for i in range(len(this.winOrderCols)) { e.winOrderCols.push(this.winOrderCols[i].clone()) }
         for i in range(len(this.winOrderDirs)) { e.winOrderDirs.push(this.winOrderDirs[i]) }
+        e.winFrame = this.winFrame
+        if this.filterExpr != nil { e.filterExpr = (this.filterExpr as Expr).clone() }
         e.subqueryIdx = this.subqueryIdx
         return e
     }
@@ -138,6 +154,24 @@ class Expr {
     ## @return Self Expr.
     func asAlias(name: str) -> Expr {
         this.alias = name
+        return this
+    }
+
+    ## Attach an aggregate `FILTER (WHERE pred)` clause (compiled natively on PostgreSQL/SQLite/DuckDB and via `CASE WHEN` elsewhere).
+    ##
+    ## @param pred Filter predicate Expr.
+    ## @return Self Expr.
+    func filterWhere(pred: Expr) -> Expr {
+        this.filterExpr = pred
+        return this
+    }
+
+    ## Attach a window frame specification (for example `ROWS BETWEEN 2 PRECEDING AND CURRENT ROW`) to a window Expr.
+    ##
+    ## @param frameSql SQL window frame clause.
+    ## @return Self Expr.
+    func withFrame(frameSql: str) -> Expr {
+        this.winFrame = frameSql
         return this
     }
 
@@ -514,6 +548,27 @@ func fnCoalesce(a: Expr, b: Expr) -> Expr {
     return fnExpr("COALESCE", [a, b])
 }
 
+## Create `NULLIF(a, b)` returning NULL when `a = b`, otherwise `a`.
+##
+## @param a Primary expression.
+## @param b Comparison expression.
+## @return NULLIF Expr.
+func fnNullIf(a: Expr, b: Expr) -> Expr {
+    return fnExpr("NULLIF", [a, b])
+}
+
+## Create a dialect-aware JSON/JSONB path extraction expression (for example `fnJsonExtract(col("payload"), "$.user.tier")`).
+##
+## @param colExpr JSON/JSONB column expression.
+## @param path JSON path expression (for example "$.user.tier" or "user.tier").
+## @return JsonExtract Expr compiled natively per dialect (`json_extract`, `#>>`, or `JSON_VALUE`).
+func fnJsonExtract(colExpr: Expr, path: str) -> Expr {
+    e = Expr(ExprKind.JsonExtract)
+    e.left = colExpr
+    e.rawSql = path
+    return e
+}
+
 ## Create a SQL `CASE WHEN cond THEN thenExpr ELSE elseExpr END` expression.
 ##
 ## @param cond Boolean condition expression.
@@ -709,7 +764,22 @@ class IncludeSpec {
     }
 }
 
-## Complete dialect-agnostic SELECT Query IR supporting CTEs, JOINs, GROUP BY, HAVING, Window Functions, Subqueries, Pagination, Locking, and Eager Includes.
+## Compound set operation clause (`UNION`, `UNION ALL`, `INTERSECT`, `EXCEPT`) referencing an embedded subquery index.
+class SetOpSpec {
+    kind: int
+    subqueryIdx: int
+
+    ## Create a SetOpSpec entry.
+    ##
+    ## @param kind SetOpKind discriminant.
+    ## @param subqueryIdx Index into QuerySpec.subqueries for the right-hand SELECT query.
+    func init(kind: int, subqueryIdx: int) {
+        this.kind = kind
+        this.subqueryIdx = subqueryIdx
+    }
+}
+
+## Complete dialect-agnostic SELECT Query IR supporting CTEs, JOINs, GROUP BY, HAVING, Window Functions, Subqueries, Set Operations, Pagination, Locking, and Eager Includes.
 class QuerySpec {
     table: str
     tableAlias: str
@@ -722,6 +792,7 @@ class QuerySpec {
     groupBy: List<Expr>
     havings: List<Expr>
     orderBy: List<OrderSpec>
+    setOps: List<SetOpSpec>
     limitVal: int
     offsetVal: int
     lockMode: int
@@ -746,6 +817,7 @@ class QuerySpec {
         this.groupBy = List<Expr>()
         this.havings = List<Expr>()
         this.orderBy = List<OrderSpec>()
+        this.setOps = List<SetOpSpec>()
         this.limitVal = -1
         this.offsetVal = -1
         this.lockMode = LockMode.None
@@ -789,6 +861,10 @@ class QuerySpec {
         for i in range(len(this.orderBy)) {
             o = this.orderBy[i]
             q.orderBy.push(OrderSpec(o.expr.clone(), o.dir, o.hasNullsOrder, o.nullsFirst))
+        }
+        for i in range(len(this.setOps)) {
+            so = this.setOps[i]
+            q.setOps.push(SetOpSpec(so.kind, so.subqueryIdx))
         }
         q.limitVal = this.limitVal
         q.offsetVal = this.offsetVal
@@ -1271,6 +1347,46 @@ class QueryBuilder {
         return this
     }
 
+    ## Combine this query with another QueryBuilder via `UNION` (deduplicated).
+    ##
+    ## @param other Right-hand SELECT QueryBuilder.
+    ## @return Self QueryBuilder.
+    func union(other: QueryBuilder) -> QueryBuilder {
+        idx = this.spec.addSubquery(other.spec.clone())
+        this.spec.setOps.push(SetOpSpec(SetOpKind.Union, idx))
+        return this
+    }
+
+    ## Combine this query with another QueryBuilder via `UNION ALL` (preserving duplicates).
+    ##
+    ## @param other Right-hand SELECT QueryBuilder.
+    ## @return Self QueryBuilder.
+    func unionAll(other: QueryBuilder) -> QueryBuilder {
+        idx = this.spec.addSubquery(other.spec.clone())
+        this.spec.setOps.push(SetOpSpec(SetOpKind.UnionAll, idx))
+        return this
+    }
+
+    ## Combine this query with another QueryBuilder via `INTERSECT`.
+    ##
+    ## @param other Right-hand SELECT QueryBuilder.
+    ## @return Self QueryBuilder.
+    func intersect(other: QueryBuilder) -> QueryBuilder {
+        idx = this.spec.addSubquery(other.spec.clone())
+        this.spec.setOps.push(SetOpSpec(SetOpKind.Intersect, idx))
+        return this
+    }
+
+    ## Combine this query with another QueryBuilder via `EXCEPT`.
+    ##
+    ## @param other Right-hand SELECT QueryBuilder.
+    ## @return Self QueryBuilder.
+    func except(other: QueryBuilder) -> QueryBuilder {
+        idx = this.spec.addSubquery(other.spec.clone())
+        this.spec.setOps.push(SetOpSpec(SetOpKind.Except, idx))
+        return this
+    }
+
     ## Return an independent clone of this QueryBuilder.
     ##
     ## @return Cloned QueryBuilder.
@@ -1471,6 +1587,29 @@ func sqlLikeMatch(text: str, pattern: str, caseInsensitive: bool) -> bool {
     return pi == pn
 }
 
+## Recursively traverse a parsed Json DOM along dot-separated path segments without aliasing parent handles.
+##
+## @param node Current Json DOM node.
+## @param segs Ordered path segments.
+## @param idx Current segment index.
+## @return Extracted SqlValue (or sqlNull() when missing/null).
+func jsonWalkSegs(node: Json, segs: List<str>, idx: int) -> SqlValue {
+    if idx >= len(segs) {
+        if node.isNull() { return sqlNull() }
+        k = node.kind()
+        if k == "string" { return sqlStr(node.asStr()) }
+        if k == "bool" { return sqlBool(node.asBool()) }
+        return sqlStr(node.stringify())
+    }
+    seg = segs[idx].trim()
+    if len(seg) == 0 {
+        return jsonWalkSegs(node, segs, idx + 1)
+    }
+    if !node.has(seg) { return sqlNull() }
+    child = node.get(seg)
+    return jsonWalkSegs(child, segs, idx + 1)
+}
+
 ## Evaluate an Expr against a single Row for in-memory `upquery` equivalence and pure-`up` driver execution.
 ##
 ## @param expr Expression AST node.
@@ -1616,6 +1755,13 @@ func evalExprOnRow(expr: Expr, row: Map<str, SqlValue>) -> SqlValue {
             }
             return sqlNull()
         }
+        if upName == "NULLIF" && len(expr.args) >= 2 {
+            a = evalExprOnRow(expr.args[0], row)
+            b = evalExprOnRow(expr.args[1], row)
+            if a.isNull() { return sqlNull() }
+            if !b.isNull() && a.equals(b) { return sqlNull() }
+            return a
+        }
         if upName == "LOWER" && len(expr.args) >= 1 {
             av = evalExprOnRow(expr.args[0], row)
             if av.isNull() { return sqlNull() }
@@ -1632,6 +1778,15 @@ func evalExprOnRow(expr: Expr, row: Map<str, SqlValue>) -> SqlValue {
             return sqlInt(len(av.asStr()))
         }
     }
+    if expr.kind == ExprKind.JsonExtract && expr.left != nil {
+        baseVal = evalExprOnRow(expr.left as Expr, row)
+        if baseVal.isNull() { return sqlNull() }
+        doc = json.parse(baseVal.asStr())
+        p = expr.rawSql
+        if p.startsWith("$.") { p = p.readN(2, len(p) - 2).toStr() }
+        else if p.startsWith("$") { p = p.readN(1, len(p) - 1).toStr() }
+        return jsonWalkSegs(doc, p.split("."), 0)
+    }
     return sqlNull()
 }
 
@@ -1641,23 +1796,35 @@ func evalExprOnRow(expr: Expr, row: Map<str, SqlValue>) -> SqlValue {
 ## @param groupRows Rows belonging to one group.
 ## @return Aggregated SqlValue.
 func evalAggOnGroup(expr: Expr, groupRows: List<Map<str, SqlValue>>) -> SqlValue {
+    rowsToEval = groupRows
+    if expr.filterExpr != nil {
+        fPred = expr.filterExpr as Expr
+        filtered = List<Map<str, SqlValue>>()
+        for i in range(len(groupRows)) {
+            fv = evalExprOnRow(fPred, groupRows[i])
+            if !fv.isNull() && fv.asBool() {
+                filtered.push(groupRows[i])
+            }
+        }
+        rowsToEval = filtered
+    }
     if expr.kind == ExprKind.Func || expr.kind == ExprKind.FuncDistinct {
         upName = expr.op.toUpper()
         if upName == "COUNT" {
             if len(expr.args) == 0 || expr.args[0].kind == ExprKind.Star {
-                return sqlInt(len(groupRows))
+                return sqlInt(len(rowsToEval))
             }
             if expr.kind == ExprKind.FuncDistinct {
                 seen = Map<str, int>()
-                for i in range(len(groupRows)) {
-                    v = evalExprOnRow(expr.args[0], groupRows[i])
+                for i in range(len(rowsToEval)) {
+                    v = evalExprOnRow(expr.args[0], rowsToEval[i])
                     if !v.isNull() { seen[v.keyStr()] = 1 }
                 }
                 return sqlInt(len(seen.keys()))
             }
             cnt = 0
-            for i in range(len(groupRows)) {
-                v = evalExprOnRow(expr.args[0], groupRows[i])
+            for i in range(len(rowsToEval)) {
+                v = evalExprOnRow(expr.args[0], rowsToEval[i])
                 if !v.isNull() { cnt += 1 }
             }
             return sqlInt(cnt)
@@ -1667,8 +1834,8 @@ func evalAggOnGroup(expr: Expr, groupRows: List<Map<str, SqlValue>>) -> SqlValue
             isFlt = false
             sumI = 0
             sumF = 0.0
-            for i in range(len(groupRows)) {
-                v = evalExprOnRow(expr.args[0], groupRows[i])
+            for i in range(len(rowsToEval)) {
+                v = evalExprOnRow(expr.args[0], rowsToEval[i])
                 if v.isNull() { continue }
                 hasAny = true
                 if v.kind == SqlType.Float64 {
@@ -1690,8 +1857,8 @@ func evalAggOnGroup(expr: Expr, groupRows: List<Map<str, SqlValue>>) -> SqlValue
         if upName == "AVG" && len(expr.args) >= 1 {
             cnt = 0
             total = 0.0
-            for i in range(len(groupRows)) {
-                v = evalExprOnRow(expr.args[0], groupRows[i])
+            for i in range(len(rowsToEval)) {
+                v = evalExprOnRow(expr.args[0], rowsToEval[i])
                 if v.isNull() { continue }
                 total += v.asFloat()
                 cnt += 1
@@ -1702,8 +1869,8 @@ func evalAggOnGroup(expr: Expr, groupRows: List<Map<str, SqlValue>>) -> SqlValue
         if upName == "MIN" && len(expr.args) >= 1 {
             hasMin = false
             best = sqlNull()
-            for i in range(len(groupRows)) {
-                v = evalExprOnRow(expr.args[0], groupRows[i])
+            for i in range(len(rowsToEval)) {
+                v = evalExprOnRow(expr.args[0], rowsToEval[i])
                 if v.isNull() { continue }
                 if !hasMin || v.compare(best) < 0 {
                     best = v
@@ -1715,8 +1882,8 @@ func evalAggOnGroup(expr: Expr, groupRows: List<Map<str, SqlValue>>) -> SqlValue
         if upName == "MAX" && len(expr.args) >= 1 {
             hasMax = false
             best = sqlNull()
-            for i in range(len(groupRows)) {
-                v = evalExprOnRow(expr.args[0], groupRows[i])
+            for i in range(len(rowsToEval)) {
+                v = evalExprOnRow(expr.args[0], rowsToEval[i])
                 if v.isNull() { continue }
                 if !hasMax || v.compare(best) > 0 {
                     best = v
@@ -1729,8 +1896,8 @@ func evalAggOnGroup(expr: Expr, groupRows: List<Map<str, SqlValue>>) -> SqlValue
             sep = evalExprOnRow(expr.args[1], Map<str, SqlValue>()).asStr()
             sb = StrBuf()
             cnt = 0
-            for i in range(len(groupRows)) {
-                v = evalExprOnRow(expr.args[0], groupRows[i])
+            for i in range(len(rowsToEval)) {
+                v = evalExprOnRow(expr.args[0], rowsToEval[i])
                 if v.isNull() { continue }
                 if cnt > 0 { sb.append(sep) }
                 sb.append(v.asStr())

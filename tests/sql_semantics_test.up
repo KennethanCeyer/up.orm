@@ -1,0 +1,306 @@
+# up.orm: SQL expressiveness & query semantics tests (Set Ops, Correlated Subqueries, 3-valued NULL/IN, CASE/COALESCE/NULLIF, FILTER, Window Frames, Recursive CTE, JSON paths, Boundary types)
+
+import bytes
+import {
+    ColumnMeta,
+    DialectKind,
+    QueryBuilder,
+    Row,
+    SortDir,
+    SqlType,
+    SqlValue,
+    TableMeta,
+    caseWhen,
+    col,
+    dbMemory,
+    dbSqlite,
+    fnCoalesce,
+    fnCount,
+    fnCountDistinct,
+    fnJsonExtract,
+    fnNullIf,
+    fnSum,
+    paramExpr,
+    queryFrom,
+    sqlBytes,
+    sqlDate,
+    sqlDecimal,
+    sqlInt,
+    sqlJson,
+    sqlNull,
+    sqlStr,
+    sqlTime,
+    sqlTimestamp,
+    sqlUuid,
+    winSum
+} from mod
+import { dialectFor } from dialects.extras
+
+## Verify UNION, UNION ALL, INTERSECT, and EXCEPT semantics with 100% parity between SQLite 3 and MemoryDriver (plus Oracle MINUS compilation).
+test "sql semantics: UNION, UNION ALL, INTERSECT, and EXCEPT parity on SQLite 3 and MemoryDriver" {
+    aMeta = TableMeta("SetA", "set_a")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("tag", "tag", SqlType.Str, false))
+    bMeta = TableMeta("SetB", "set_b")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("tag", "tag", SqlType.Str, false))
+
+    # Compile Oracle MINUS check
+    oraQb = queryFrom("set_a").select(["tag"]).except(queryFrom("set_b").select(["tag"]))
+    oraSql = dialectFor(DialectKind.Oracle).compileSelect(oraQb.spec).sql
+    assertTrue(oraSql.contains(" MINUS "))
+
+    # Execute identically on SQLite and MemoryDriver
+    for mode in range(2) {
+        db = dbSqlite(":memory:")
+        if mode == 1 { db = dbMemory() }
+        with db as conn {
+            conn.createTable(aMeta, true)
+            conn.createTable(bMeta, true)
+            aTags = ["alpha", "beta", "gamma"]
+            for i in range(len(aTags)) {
+                r = Map<str, SqlValue>()
+                r["id"] = sqlInt(i + 1)
+                r["tag"] = sqlStr(aTags[i])
+                _ = conn.insert("set_a", r)
+            }
+            bTags = ["beta", "gamma", "delta"]
+            for i in range(len(bTags)) {
+                r = Map<str, SqlValue>()
+                r["id"] = sqlInt(i + 10)
+                r["tag"] = sqlStr(bTags[i])
+                _ = conn.insert("set_b", r)
+            }
+
+            rsUnion = conn.query("set_a").select(["tag"]).union(queryFrom("set_b").select(["tag"])).all()
+            assertEq(rsUnion.rowCount(), 4)
+
+            rsUnionAll = conn.query("set_a").select(["tag"]).unionAll(queryFrom("set_b").select(["tag"])).all()
+            assertEq(rsUnionAll.rowCount(), 6)
+
+            rsInter = conn.query("set_a").select(["tag"]).intersect(queryFrom("set_b").select(["tag"])).all()
+            assertEq(rsInter.rowCount(), 2)
+
+            rsExcept = conn.query("set_a").select(["tag"]).except(queryFrom("set_b").select(["tag"])).all()
+            assertEq(rsExcept.rowCount(), 1)
+            assertEq(rsExcept.rows[0].at(0).asStr(), "alpha")
+        }
+    }
+}
+
+## Verify correlated EXISTS/NOT EXISTS, empty IN/NOT IN safety, NULL 3-valued logic, CASE WHEN, COALESCE, NULLIF, COUNT(DISTINCT), and aggregate FILTER (WHERE ...).
+test "sql semantics: correlated subqueries, empty IN/NULL 3-valued logic, CASE/COALESCE/NULLIF, COUNT(DISTINCT) & FILTER" {
+    orgs = TableMeta("Org", "orgs")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("name", "name", SqlType.Str, false))
+        .addColumn(ColumnMeta("note", "note", SqlType.Str, true))
+    deals = TableMeta("Deal", "deals")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("orgId", "org_id", SqlType.Int64, false))
+        .addColumn(ColumnMeta("stage", "stage", SqlType.Str, false))
+        .addColumn(ColumnMeta("amount", "amount", SqlType.Int64, false))
+
+    with dbSqlite(":memory:") as db {
+        db.createTable(orgs, true)
+        db.createTable(deals, true)
+        _ = db.rawExec("INSERT INTO orgs (id, name, note) VALUES (1, 'Acme', 'tier1'), (2, 'Beta', NULL), (3, 'Empty', 'N/A')", List<SqlValue>())
+        _ = db.rawExec("INSERT INTO deals (id, org_id, stage, amount) VALUES (1, 1, 'won', 100), (2, 1, 'won', 200), (3, 1, 'lost', 50), (4, 2, 'won', 400)", List<SqlValue>())
+
+        # Empty IN () -> 0 rows; Empty NOT IN () -> all 3 rows (never a SQL syntax error)
+        assertEq(db.query("orgs").filter(col("id").inValues(List<SqlValue>())).count(), 0)
+        assertEq(db.query("orgs").filter(col("id").notInValues(List<SqlValue>())).count(), 3)
+
+        # NULL 3-valued logic: NOT IN with NULL yields 0 rows in SQL
+        rsNullNotIn = db.query("orgs").filter(col("id").notInValues([sqlInt(99), sqlNull()])).all()
+        assertEq(rsNullNotIn.rowCount(), 0)
+
+        # Correlated EXISTS & NOT EXISTS
+        hasWon = queryFrom("deals", "d").select(["d.id"]).filter(col("d.org_id").eq(col("o.id")).andExpr(col("d.stage").eqStr("won")))
+        rsExists = db.query("orgs", "o").select(["o.name"]).whereExists(hasWon).orderBy("o.id").all()
+        assertEq(rsExists.rowCount(), 2)
+        assertEq(rsExists.rows[0].getStr("name"), "Acme")
+
+        rsNotExists = db.query("orgs", "o").select(["o.name"]).whereNotExists(hasWon).all()
+        assertEq(rsNotExists.rowCount(), 1)
+        assertEq(rsNotExists.rows[0].getStr("name"), "Empty")
+
+        # CASE WHEN + COALESCE + NULLIF
+        rsExpr = db.query("orgs")
+            .select(["name"])
+            .selectExpr(fnCoalesce(fnNullIf(col("note"), paramExpr(sqlStr("N/A"))), paramExpr(sqlStr("none"))).asAlias("clean_note"))
+            .selectExpr(caseWhen(col("id").gtInt(1), paramExpr(sqlStr("later")), paramExpr(sqlStr("first"))).asAlias("bucket"))
+            .orderBy("id")
+            .all()
+        assertEq(rsExpr.rows[0].getStr("clean_note"), "tier1")
+        assertEq(rsExpr.rows[1].getStr("clean_note"), "none")
+        assertEq(rsExpr.rows[2].getStr("clean_note"), "none")
+        assertEq(rsExpr.rows[0].getStr("bucket"), "first")
+        assertEq(rsExpr.rows[1].getStr("bucket"), "later")
+
+        # COUNT(DISTINCT) + aggregate FILTER (WHERE ...) + multi-HAVING
+        rsAgg = db.query("deals")
+            .select(["org_id"])
+            .selectExpr(fnCountDistinct(col("stage")).asAlias("distinct_stages"))
+            .selectExpr(fnSum(col("amount")).filterWhere(col("stage").eqStr("won")).asAlias("won_total"))
+            .selectExpr(fnCount(col("id")).filterWhere(col("stage").eqStr("lost")).asAlias("lost_cnt"))
+            .groupBy(["org_id"])
+            .having(fnSum(col("amount")).gtInt(200))
+            .having(fnCount(col("id")).gtInt(0))
+            .orderBy("org_id")
+            .all()
+        assertEq(rsAgg.rowCount(), 2)
+        assertEq(rsAgg.rows[0].getInt("distinct_stages"), 2)
+        assertEq(rsAgg.rows[0].getInt("won_total"), 300)
+        assertEq(rsAgg.rows[0].getInt("lost_cnt"), 1)
+        assertEq(rsAgg.rows[1].getInt("won_total"), 400)
+        assertEq(rsAgg.rows[1].getInt("lost_cnt"), 0)
+
+        # Verify MySQL & MSSQL compile FILTER (WHERE ...) to CASE WHEN fallback automatically
+        filterQb = queryFrom("deals")
+            .selectExpr(fnSum(col("amount")).filterWhere(col("stage").eqStr("won")).asAlias("won_total"))
+        mySql = dialectFor(DialectKind.Mysql).compileSelect(filterQb.spec).sql
+        assertTrue(mySql.contains("CASE WHEN") && !mySql.contains("FILTER (WHERE"))
+        pgSql = dialectFor(DialectKind.Postgres).compileSelect(filterQb.spec).sql
+        assertTrue(pgSql.contains("FILTER (WHERE"))
+    }
+}
+
+## Verify Window frames (ROWS BETWEEN), Recursive CTE hierarchy traversal, JSON path extraction, and precision boundary types.
+test "sql semantics: window frames, WITH RECURSIVE tree traversal, JSON path extract & boundary types" {
+    sales = TableMeta("Sale", "sales")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("dept", "dept", SqlType.Str, false))
+        .addColumn(ColumnMeta("day", "day", SqlType.Int64, false))
+        .addColumn(ColumnMeta("rev", "rev", SqlType.Int64, false))
+        .addColumn(ColumnMeta("meta", "meta", SqlType.Json, false))
+
+    nodes = TableMeta("Node", "nodes")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("parentId", "parent_id", SqlType.Int64, true))
+        .addColumn(ColumnMeta("label", "label", SqlType.Str, false))
+
+    vault = TableMeta("Vault", "vault")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("amount", "amount", SqlType.Decimal, false))
+        .addColumn(ColumnMeta("d", "d", SqlType.Date, false))
+        .addColumn(ColumnMeta("t", "t", SqlType.Time, false))
+        .addColumn(ColumnMeta("ts", "ts", SqlType.TimestampTz, false))
+        .addColumn(ColumnMeta("uid", "uid", SqlType.Uuid, false))
+        .addColumn(ColumnMeta("raw", "raw", SqlType.Bytes, false))
+        .addColumn(ColumnMeta("note", "note", SqlType.Str, false))
+
+    with dbSqlite(":memory:") as db {
+        db.createTable(sales, true)
+        db.createTable(nodes, true)
+        db.createTable(vault, true)
+
+        _ = db.rawExec("INSERT INTO sales (id, dept, day, rev, meta) VALUES (1,'eng',1,10,'{\"tier\":\"gold\"}'), (2,'eng',2,20,'{\"tier\":\"silver\"}'), (3,'eng',3,30,'{\"tier\":\"gold\"}')", List<SqlValue>())
+        _ = db.rawExec("INSERT INTO nodes (id, parent_id, label) VALUES (1, NULL, 'root'), (2, 1, 'api'), (3, 2, 'v2'), (4, 1, 'web')", List<SqlValue>())
+
+        # Window rolling sum with ROWS BETWEEN 1 PRECEDING AND CURRENT ROW + JSON extract
+        rsWin = db.query("sales")
+            .select(["day"])
+            .selectExpr(winSum(col("rev"), [col("dept")], [col("day")], [SortDir.Asc]).withFrame("ROWS BETWEEN 1 PRECEDING AND CURRENT ROW").asAlias("rolling2"))
+            .selectExpr(fnJsonExtract(col("meta"), "$.tier").asAlias("tier"))
+            .orderBy("day")
+            .all()
+        assertEq(rsWin.rowCount(), 3)
+        assertEq(rsWin.rows[0].getInt("rolling2"), 10)
+        assertEq(rsWin.rows[1].getInt("rolling2"), 30)
+        assertEq(rsWin.rows[2].getInt("rolling2"), 50)
+        assertEq(rsWin.rows[0].getStr("tier"), "gold")
+        assertEq(rsWin.rows[1].getStr("tier"), "silver")
+
+        # Multi-dialect JSON path compilation check
+        jq = queryFrom("sales").selectExpr(fnJsonExtract(col("meta"), "$.user.tier").asAlias("tier"))
+        assertTrue(dialectFor(DialectKind.Postgres).compileSelect(jq.spec).sql.contains("#>> '{user,tier}'"))
+        assertTrue(dialectFor(DialectKind.Mysql).compileSelect(jq.spec).sql.contains("JSON_UNQUOTE(JSON_EXTRACT("))
+        assertTrue(dialectFor(DialectKind.Mssql).compileSelect(jq.spec).sql.contains("JSON_VALUE("))
+
+        # WITH RECURSIVE tree traversal computing depth
+        rsTree = db.query("tree")
+            .withRecursive(
+                "tree",
+                ["id", "label", "depth"],
+                "SELECT id, label, 0 FROM nodes WHERE parent_id IS NULL UNION ALL SELECT n.id, n.label, t.depth + 1 FROM nodes n INNER JOIN tree t ON n.parent_id = t.id"
+            )
+            .select(["id", "label", "depth"])
+            .orderBy("depth")
+            .orderBy("id")
+            .all()
+        assertEq(rsTree.rowCount(), 4)
+        assertEq(rsTree.rows[0].getStr("label"), "root")
+        assertEq(rsTree.rows[0].getInt("depth"), 0)
+        assertEq(rsTree.rows[3].getStr("label"), "v2")
+        assertEq(rsTree.rows[3].getInt("depth"), 2)
+
+        # Boundary types: Decimal, Date, Time, TimestampTz, UUID, BLOB with embedded NUL (0x00), 4-byte UTF-8
+        blob = bytes.alloc(7)
+        _ = blob.set(0, 222)
+        _ = blob.set(1, 0)
+        _ = blob.set(2, 173)
+        _ = blob.set(3, 0)
+        _ = blob.set(4, 190)
+        _ = blob.set(5, 0)
+        _ = blob.set(6, 239)
+        vr = Map<str, SqlValue>()
+        vr["id"] = sqlInt(1)
+        vr["amount"] = sqlDecimal("98765432109876543210.123456")
+        vr["d"] = sqlDate("2026-12-31")
+        vr["t"] = sqlTime("23:59:59")
+        vr["ts"] = sqlTimestamp("2026-12-31T23:59:59Z")
+        vr["uid"] = sqlUuid("550e8400-e29b-41d4-a716-446655440000")
+        vr["raw"] = sqlBytes(blob)
+        vr["note"] = sqlStr("SQL 🚀 한글 テスト")
+        _ = db.insert("vault", vr)
+
+        got = db.findById("vault", 1) as Row
+        assertEq(got.getStr("amount"), "98765432109876543210.123456")
+        assertEq(got.getStr("d"), "2026-12-31")
+        assertEq(got.getStr("t"), "23:59:59")
+        assertEq(got.getStr("ts"), "2026-12-31T23:59:59Z")
+        assertEq(got.getStr("uid"), "550e8400-e29b-41d4-a716-446655440000")
+        assertEq(got.getBytes("raw").toHex(), "de00ad00be00ef")
+        assertEq(got.getStr("note"), "SQL 🚀 한글 テスト")
+    }
+
+    # Verify MemoryDriver parity for NULLIF, JsonExtract, and aggregate FILTER (WHERE ...)
+    with dbMemory() as mdb {
+        mdb.createTable(sales, true)
+        for i in range(3) {
+            r = Map<str, SqlValue>()
+            r["id"] = sqlInt(i + 1)
+            r["dept"] = sqlStr("eng")
+            r["day"] = sqlInt(i + 1)
+            r["rev"] = sqlInt((i + 1) * 10)
+            tier = "gold"
+            if i == 1 { tier = "silver" }
+            r["meta"] = sqlJson("{\"tier\":\"" + tier + "\",\"active\":true,\"n\":1}")
+            _ = mdb.insert("sales", r)
+        }
+        mRs = mdb.query("sales")
+            .selectExpr(fnNullIf(col("day"), paramExpr(sqlInt(2))).asAlias("nday"))
+            .selectExpr(fnJsonExtract(col("meta"), "$.tier").asAlias("tier"))
+            .selectExpr(fnJsonExtract(col("meta"), "$.active").asAlias("act"))
+            .selectExpr(fnJsonExtract(col("meta"), "$.n").asAlias("num"))
+            .selectExpr(fnJsonExtract(col("meta"), "$.missing").asAlias("miss"))
+            .orderBy("id")
+            .all()
+        assertEq(mRs.rowCount(), 3)
+        assertEq(mRs.rows[0].getInt("nday"), 1)
+        assertTrue(mRs.rows[1].isNull("nday"))
+        assertEq(mRs.rows[0].getStr("tier"), "gold")
+        assertEq(mRs.rows[0].getBool("act"), true)
+        assertTrue(mRs.rows[0].getFloat("num") > 0.5 && mRs.rows[0].getFloat("num") < 1.5)
+        assertTrue(mRs.rows[0].isNull("miss"))
+
+        mAgg = mdb.query("sales")
+            .select(["dept"])
+            .selectExpr(fnSum(col("rev")).filterWhere(col("day").gtInt(1)).asAlias("late_sum"))
+            .selectExpr(fnCount(col("id")).filterWhere(col("day").gtInt(1)).asAlias("late_cnt"))
+            .groupBy(["dept"])
+            .all()
+        assertEq(mAgg.rows[0].getInt("late_sum"), 50)
+        assertEq(mAgg.rows[0].getInt("late_cnt"), 2)
+    }
+}

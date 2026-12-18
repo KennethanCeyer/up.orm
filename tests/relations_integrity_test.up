@@ -1,0 +1,362 @@
+# up.orm: Real-world relational integrity tests (Composite PK/FK, Self-Ref Tree, Multi-level Preload, M:N, Referential Actions, Composite UNIQUE+NULL, CHECK/DEFAULT, Constraint Taxonomy)
+
+import {
+    ColumnMeta,
+    Database,
+    DialectKind,
+    IndexMeta,
+    OrmErrorKind,
+    RelationKind,
+    RelationMeta,
+    Row,
+    SqlType,
+    SqlValue,
+    TableMeta,
+    col,
+    dbMemory,
+    dbSqlite,
+    exprIndex,
+    sqlInt,
+    sqlNull,
+    sqlStr,
+    validateTableMeta
+} from mod
+import { dialectFor } from dialects.extras
+import { spy } from testing.toolkit
+
+## Verify composite primary keys, composite foreign keys (ON DELETE CASCADE / ON UPDATE CASCADE), and granular constraint error mapping on SQLite and MemoryDriver.
+test "integrity: composite PK, composite FK cascade/update, and granular constraint error taxonomy" {
+    products = TableMeta("Product", "products")
+        .addColumn(ColumnMeta("tenantId", "tenant_id", SqlType.Int64, false))
+        .addColumn(ColumnMeta("sku", "sku", SqlType.Str, false))
+        .addColumn(ColumnMeta("title", "title", SqlType.Str, false))
+        .addColumn(ColumnMeta("priceCents", "price_cents", SqlType.Int64, false).withDefault("100").withCheck("price_cents >= 0"))
+        .compositePrimaryKey(["tenant_id", "sku"])
+
+    inventory = TableMeta("Inventory", "inventory")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("tenantId", "tenant_id", SqlType.Int64, false))
+        .addColumn(ColumnMeta("sku", "sku", SqlType.Str, false))
+        .addColumn(ColumnMeta("qty", "qty", SqlType.Int64, false).withCheck("qty >= 0"))
+        .addCompositeForeignKey(["tenant_id", "sku"], "products", ["tenant_id", "sku"], "CASCADE", "CASCADE")
+
+    assertTrue(products.hasCompositePrimaryKey())
+    assertEq(len(products.primaryKeyNames()), 2)
+    assertTrue(validateTableMeta(products).isValid())
+    assertTrue(validateTableMeta(inventory).isValid())
+
+    # SQLite live verification
+    with dbSqlite(":memory:") as db {
+        db.registerTable(products)
+        db.registerTable(inventory)
+        db.syncSchema()
+
+        # Insert composite PK rows with different tenant_id but same sku
+        p1 = Map<str, SqlValue>()
+        p1["tenant_id"] = sqlInt(1)
+        p1["sku"] = sqlStr("WIDGET-A")
+        p1["title"] = sqlStr("Tenant 1 Widget")
+        _ = db.insert("products", p1)
+
+        p2 = Map<str, SqlValue>()
+        p2["tenant_id"] = sqlInt(2)
+        p2["sku"] = sqlStr("WIDGET-A")
+        p2["title"] = sqlStr("Tenant 2 Widget")
+        p2["price_cents"] = sqlInt(250)
+        _ = db.insert("products", p2)
+
+        # Verify DEFAULT expression applied to p1
+        r1 = db.query("products").filter(col("tenant_id").eqInt(1)).one()
+        assertEq(r1.getInt("price_cents"), 100)
+
+        # Duplicate composite PK -> UniqueViolationError
+        dupHit = false
+        try { _ = db.insert("products", p1) } catch e { dupHit = e.message().contains("UniqueViolationError") }
+        assertTrue(dupHit)
+
+        # CHECK violation -> CheckViolationError
+        chkHit = false
+        badPrice = Map<str, SqlValue>()
+        badPrice["tenant_id"] = sqlInt(3)
+        badPrice["sku"] = sqlStr("NEG")
+        badPrice["title"] = sqlStr("Negative")
+        badPrice["price_cents"] = sqlInt(-5)
+        try { _ = db.insert("products", badPrice) } catch e { chkHit = e.message().contains("CheckViolationError") }
+        assertTrue(chkHit)
+
+        # NOT NULL violation -> NotNullViolationError
+        nnHit = false
+        badNull = Map<str, SqlValue>()
+        badNull["tenant_id"] = sqlInt(4)
+        badNull["sku"] = sqlStr("NULL-TITLE")
+        badNull["title"] = sqlNull()
+        try { _ = db.insert("products", badNull) } catch e { nnHit = e.message().contains("NotNullViolationError") }
+        assertTrue(nnHit)
+
+        # Valid composite FK insert
+        inv1 = Map<str, SqlValue>()
+        inv1["tenant_id"] = sqlInt(1)
+        inv1["sku"] = sqlStr("WIDGET-A")
+        inv1["qty"] = sqlInt(42)
+        _ = db.insert("inventory", inv1)
+
+        # Invalid composite FK insert -> ForeignKeyViolationError
+        fkHit = false
+        invBad = Map<str, SqlValue>()
+        invBad["tenant_id"] = sqlInt(99)
+        invBad["sku"] = sqlStr("WIDGET-A")
+        invBad["qty"] = sqlInt(1)
+        try { _ = db.insert("inventory", invBad) } catch e { fkHit = e.message().contains("ForeignKeyViolationError") }
+        assertTrue(fkHit)
+
+        # ON UPDATE CASCADE updates child sku automatically
+        _ = db.rawExec("UPDATE \"products\" SET \"sku\" = ? WHERE \"tenant_id\" = ? AND \"sku\" = ?", [sqlStr("WIDGET-B"), sqlInt(1), sqlStr("WIDGET-A")])
+        invAfterUpd = db.query("inventory").filter(col("tenant_id").eqInt(1)).one()
+        assertEq(invAfterUpd.getStr("sku"), "WIDGET-B")
+
+        # ON DELETE CASCADE removes dependent inventory rows automatically
+        _ = db.deleteWhere("products", col("tenant_id").eqInt(1).andExpr(col("sku").eqStr("WIDGET-B")))
+        assertEq(db.query("inventory").count(), 0)
+    }
+
+    # MemoryDriver composite PK, composite FK, NOT NULL & UNIQUE enforcement parity
+    with dbMemory() as mdb {
+        mdb.registerTable(products)
+        mdb.registerTable(inventory)
+        mdb.syncSchema()
+
+        m1 = Map<str, SqlValue>()
+        m1["tenant_id"] = sqlInt(1)
+        m1["sku"] = sqlStr("SKU-1")
+        m1["title"] = sqlStr("One")
+        m1["price_cents"] = sqlInt(100)
+        _ = mdb.insert("products", m1)
+
+        mDup = false
+        try { _ = mdb.insert("products", m1) } catch e { mDup = e.message().contains("UniqueViolationError") }
+        assertTrue(mDup)
+
+        mFk = false
+        badInv = Map<str, SqlValue>()
+        badInv["tenant_id"] = sqlInt(9)
+        badInv["sku"] = sqlStr("SKU-1")
+        badInv["qty"] = sqlInt(1)
+        try { _ = mdb.insert("inventory", badInv) } catch e { mFk = e.message().contains("ForeignKeyViolationError") }
+        assertTrue(mFk)
+    }
+}
+
+## Verify self-referential tree FK (SET NULL vs RESTRICT), composite UNIQUE with SQL NULL distinctness, schema namespaces, and expression indexes.
+test "integrity: self-ref tree FK actions, composite UNIQUE+NULL semantics, schema namespace & expression indexes" {
+    categories = TableMeta("Category", "categories")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("tenantId", "tenant_id", SqlType.Int64, false))
+        .addColumn(ColumnMeta("slug", "slug", SqlType.Str, true))
+        .addColumn(ColumnMeta("parentId", "parent_id", SqlType.Int64, true).references("categories", "id", "SET NULL", "CASCADE"))
+        .addUnique(["tenant_id", "slug"])
+        .addIndex(exprIndex("idx_categories_lower_slug", ["LOWER(\"slug\")"], false, "\"slug\" IS NOT NULL"))
+
+    lockedChild = TableMeta("LockedDoc", "locked_docs")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("catId", "cat_id", SqlType.Int64, false).references("categories", "id", "RESTRICT", "NO ACTION"))
+
+    with dbSqlite(":memory:") as db {
+        db.createTable(categories, true)
+        db.createTable(lockedChild, true)
+
+        # Insert root and child category
+        c1 = Map<str, SqlValue>()
+        c1["id"] = sqlInt(1)
+        c1["tenant_id"] = sqlInt(10)
+        c1["slug"] = sqlStr("root")
+        c1["parent_id"] = sqlNull()
+        _ = db.insert("categories", c1)
+
+        c2 = Map<str, SqlValue>()
+        c2["id"] = sqlInt(2)
+        c2["tenant_id"] = sqlInt(10)
+        c2["slug"] = sqlStr("child")
+        c2["parent_id"] = sqlInt(1)
+        _ = db.insert("categories", c2)
+
+        # Composite UNIQUE allows multiple NULLs in (tenant_id, slug) per ANSI SQL
+        c3 = Map<str, SqlValue>()
+        c3["id"] = sqlInt(3)
+        c3["tenant_id"] = sqlInt(10)
+        c3["slug"] = sqlNull()
+        c3["parent_id"] = sqlNull()
+        _ = db.insert("categories", c3)
+
+        c4 = Map<str, SqlValue>()
+        c4["id"] = sqlInt(4)
+        c4["tenant_id"] = sqlInt(10)
+        c4["slug"] = sqlNull()
+        c4["parent_id"] = sqlNull()
+        _ = db.insert("categories", c4)
+
+        # Duplicate non-NULL (tenant_id, slug) must fail with UniqueViolationError
+        cDup = Map<str, SqlValue>()
+        cDup["id"] = sqlInt(5)
+        cDup["tenant_id"] = sqlInt(10)
+        cDup["slug"] = sqlStr("root")
+        cDup["parent_id"] = sqlNull()
+        dupErr = false
+        try { _ = db.insert("categories", cDup) } catch e { dupErr = e.message().contains("UniqueViolationError") }
+        assertTrue(dupErr)
+
+        # ON DELETE RESTRICT prevents deleting a category referenced by locked_docs
+        doc = Map<str, SqlValue>()
+        doc["cat_id"] = sqlInt(2)
+        _ = db.insert("locked_docs", doc)
+
+        restrictHit = false
+        try { _ = db.hardDelete("categories", sqlInt(2)) } catch e { restrictHit = e.message().contains("ForeignKeyViolationError") }
+        assertTrue(restrictHit)
+
+        # ON DELETE SET NULL clears child.parent_id when root (id=1) is deleted
+        _ = db.hardDelete("categories", sqlInt(1))
+        childAfter = db.findById("categories", 2)
+        assertTrue(childAfter != nil)
+        assertTrue((childAfter as Row).isNull("parent_id"))
+    }
+
+    # Verify composite UNIQUE + NULL distinctness on MemoryDriver too
+    with dbMemory() as mdb {
+        mdb.createTable(categories, true)
+        n1 = Map<str, SqlValue>()
+        n1["id"] = sqlInt(1)
+        n1["tenant_id"] = sqlInt(10)
+        n1["slug"] = sqlNull()
+        n1["parent_id"] = sqlNull()
+        _ = mdb.insert("categories", n1)
+        n2 = Map<str, SqlValue>()
+        n2["id"] = sqlInt(2)
+        n2["tenant_id"] = sqlInt(10)
+        n2["slug"] = sqlNull()
+        n2["parent_id"] = sqlNull()
+        _ = mdb.insert("categories", n2)
+        s1 = Map<str, SqlValue>()
+        s1["id"] = sqlInt(3)
+        s1["tenant_id"] = sqlInt(10)
+        s1["slug"] = sqlStr("same")
+        s1["parent_id"] = sqlNull()
+        _ = mdb.insert("categories", s1)
+        s2 = Map<str, SqlValue>()
+        s2["id"] = sqlInt(4)
+        s2["tenant_id"] = sqlInt(10)
+        s2["slug"] = sqlStr("same")
+        s2["parent_id"] = sqlNull()
+        mCompDup = false
+        try { _ = mdb.insert("categories", s2) } catch e { mCompDup = e.message().contains("UniqueViolationError") }
+        assertTrue(mCompDup)
+    }
+
+    # Verify schema namespace & expression index compilation across PostgreSQL, MySQL, and MSSQL dialects
+    events = TableMeta("Event", "events").inSchema("analytics")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("email", "email", SqlType.Str, false))
+        .addIndex(exprIndex("idx_events_email_lower", ["LOWER(\"email\")"], true))
+
+    pgDdl = dialectFor(DialectKind.Postgres).compileCreateTable(events, true)
+    assertTrue(pgDdl.contains("\"analytics\".\"events\""))
+    pgIdx = dialectFor(DialectKind.Postgres).compileCreateIndex(events.qualifiedTableName(), events.indexes[0], true)
+    assertTrue(pgIdx.contains("ON \"analytics\".\"events\" (LOWER(\"email\"))"))
+    msDdl = dialectFor(DialectKind.Mssql).compileCreateTable(events, true)
+    assertTrue(msDdl.contains("[analytics].[events]"))
+}
+
+## Verify hasOne, belongsTo, hasMany, manyToMany join-table preload, and 3-level nested dot-path preload with 0 N+1 queries.
+test "relations: hasOne, belongsTo, hasMany, manyToMany, and 3-level nested preload with QuerySpy N+1 guard" {
+    users = TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("name", "name", SqlType.Str, false))
+        .addRelation(RelationMeta("profile", RelationKind.HasOne, "Profile", "profiles", "id", "user_id"))
+        .addRelation(RelationMeta("orders", RelationKind.HasMany, "Order", "orders", "id", "user_id"))
+        .addRelation(RelationMeta("roles", RelationKind.ManyToMany, "Role", "roles", "id", "role_id", "user_roles", "user_id", "role_id"))
+
+    profiles = TableMeta("Profile", "profiles")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64, false).unique().references("users", "id", "CASCADE"))
+        .addColumn(ColumnMeta("bio", "bio", SqlType.Str, false))
+        .addRelation(RelationMeta("user", RelationKind.BelongsTo, "User", "users", "id", "user_id"))
+
+    orders = TableMeta("Order", "orders")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64, false).references("users", "id", "CASCADE"))
+        .addColumn(ColumnMeta("total", "total", SqlType.Int64, false))
+        .addRelation(RelationMeta("items", RelationKind.HasMany, "OrderItem", "order_items", "id", "order_id"))
+
+    items = TableMeta("OrderItem", "order_items")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("orderId", "order_id", SqlType.Int64, false).references("orders", "id", "CASCADE"))
+        .addColumn(ColumnMeta("productId", "product_id", SqlType.Int64, false).references("catalog", "id"))
+        .addRelation(RelationMeta("product", RelationKind.BelongsTo, "CatalogProduct", "catalog", "id", "product_id"))
+
+    catalog = TableMeta("CatalogProduct", "catalog")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("sku", "sku", SqlType.Str, false))
+
+    roles = TableMeta("Role", "roles")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("code", "code", SqlType.Str, false))
+
+    userRoles = TableMeta("UserRole", "user_roles")
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64, false).references("users", "id", "CASCADE"))
+        .addColumn(ColumnMeta("roleId", "role_id", SqlType.Int64, false).references("roles", "id", "CASCADE"))
+        .compositePrimaryKey(["user_id", "role_id"])
+
+    with dbSqlite(":memory:") as db {
+        db.registerTable(users)
+        db.registerTable(profiles)
+        db.registerTable(catalog)
+        db.registerTable(orders)
+        db.registerTable(items)
+        db.registerTable(roles)
+        db.registerTable(userRoles)
+        db.syncSchema()
+
+        # Seed 2 users, 2 profiles, 2 roles, 2 catalog items, 3 orders, 4 order items
+        _ = db.rawExec("INSERT INTO users (id, name) VALUES (?, ?), (?, ?)", [sqlInt(1), sqlStr("Alice"), sqlInt(2), sqlStr("Bob")])
+        _ = db.rawExec("INSERT INTO profiles (id, user_id, bio) VALUES (?, ?, ?), (?, ?, ?)", [sqlInt(10), sqlInt(1), sqlStr("Systems"), sqlInt(11), sqlInt(2), sqlStr("DB")])
+        _ = db.rawExec("INSERT INTO roles (id, code) VALUES (?, ?), (?, ?)", [sqlInt(1), sqlStr("admin"), sqlInt(2), sqlStr("billing")])
+        _ = db.rawExec("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?), (?, ?), (?, ?)", [sqlInt(1), sqlInt(1), sqlInt(1), sqlInt(2), sqlInt(2), sqlInt(2)])
+        _ = db.rawExec("INSERT INTO catalog (id, sku) VALUES (?, ?), (?, ?)", [sqlInt(100), sqlStr("SSD-4T"), sqlInt(101), sqlStr("RAM-64G")])
+        _ = db.rawExec("INSERT INTO orders (id, user_id, total) VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?)", [sqlInt(1), sqlInt(1), sqlInt(500), sqlInt(2), sqlInt(1), sqlInt(300), sqlInt(3), sqlInt(2), sqlInt(900)])
+        _ = db.rawExec("INSERT INTO order_items (id, order_id, product_id) VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?), (?, ?, ?)", [sqlInt(1), sqlInt(1), sqlInt(100), sqlInt(2), sqlInt(1), sqlInt(101), sqlInt(3), sqlInt(2), sqlInt(100), sqlInt(4), sqlInt(3), sqlInt(101)])
+
+        # 3-level nested preload: users -> orders -> items -> product + profile (hasOne) + roles (manyToMany)
+        with spy(db) as s {
+            hydrated = db.query("users")
+                .orderBy("id")
+                .include("profile")
+                .include("roles")
+                .include("orders.items.product")
+                .allWithRelations()
+
+            assertEq(len(hydrated), 2)
+            # Alice
+            alice = hydrated[0]
+            assertEq(alice.relation("profile")[0].getStr("bio"), "Systems")
+            assertEq(len(alice.relation("roles")), 2)
+            aliceOrders = alice.nestedRelation("orders")
+            assertEq(len(aliceOrders), 2)
+            o1Items = aliceOrders[0].nestedRelation("items")
+            assertEq(len(o1Items), 2)
+            assertEq(o1Items[0].relation("product")[0].getStr("sku"), "SSD-4T")
+            assertEq(o1Items[1].relation("product")[0].getStr("sku"), "RAM-64G")
+
+            # Bob
+            bob = hydrated[1]
+            assertEq(len(bob.relation("roles")), 1)
+            assertEq(bob.relation("roles")[0].getStr("code"), "billing")
+            bobOrders = bob.nestedRelation("orders")
+            assertEq(len(bobOrders), 1)
+            assertEq(bobOrders[0].nestedRelation("items")[0].relation("product")[0].getStr("sku"), "RAM-64G")
+
+            # Strictly bounded batch queries (1 users + 1 profile + 2 M2M + 1 orders + 1 items + 1 catalog = 7) with 0 N+1
+            s.expectQueryCount(7)
+            s.expectNoNPlusOne()
+            s.expectParameterized()
+        }
+    }
+}

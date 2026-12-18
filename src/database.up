@@ -13,6 +13,7 @@ import {
     ResultSet,
     Row,
     SqlValue,
+    classifyConstraintError,
     emptyResultSet,
     ormDiagnosticErr,
     ormErr,
@@ -44,9 +45,9 @@ import {
     paramExpr
 } from query
 import { CompiledSql, SqlDialect } from dialect
-import { DbDriver, RowReader } from driver
+import { DbDriver, RowReader, StmtBinder } from driver
 import { MemoryDriver } from drivers.memory
-import { SqliteDriver } from drivers.sqlite
+import { SqliteCachedStmt, SqliteDriver } from drivers.sqlite
 import { PostgresDriver } from drivers.postgres
 import { MysqlDriver } from drivers.mysql
 import { MssqlDriver } from drivers.mssql
@@ -281,9 +282,9 @@ class Database {
         } else if low.contains("syntax error") || low.contains("near ") {
             kind = OrmErrorKind.Syntax
             hint = "Verify dialect quoting, keyword spelling, and bind placeholder syntax (?, $N, @pN, :N)."
-        } else if low.contains("unique") || low.contains("constraint") || low.contains("foreign key") {
-            kind = OrmErrorKind.Constraint
-            hint = "Use db.upsert(...) for idempotent writes or verify foreign-key parent rows exist."
+        } else if low.contains("unique") || low.contains("constraint") || low.contains("foreign key") || low.contains("not null") || low.contains("check") {
+            kind = classifyConstraintError(msg)
+            hint = "Use db.upsert(...) for idempotent writes or verify PRIMARY KEY, UNIQUE, FOREIGN KEY, NOT NULL, and CHECK constraints."
         }
         if msg.contains("\n  SQL:") {
             if kind == OrmErrorKind.Syntax && !msg.contains("SyntaxError") {
@@ -364,6 +365,18 @@ class Database {
         this.schema.register(meta, validate)
     }
 
+    ## Invalidate all cached SQL templates and native driver prepared statements (called automatically after DDL).
+    func invalidateStmtCache() {
+        this.stmtCache.clear()
+        this.sqlTemplates = Map<str, str>()
+        this.lastPkTable = ""
+        this.lastPkSql = ""
+        this.router.primary.invalidateStmtCache()
+        for i in range(len(this.router.replicas)) {
+            this.router.replicas[i].invalidateStmtCache()
+        }
+    }
+
     ## Create a single table (and its declared indexes) in the database.
     ##
     ## @param meta TableMeta to materialize.
@@ -378,6 +391,7 @@ class Database {
         sql = drv.dialect().compileCreateTable(meta, ifNotExists)
         try {
             drv.execCreateTable(meta, ifNotExists)
+            this.invalidateStmtCache()
             this.logger.record(sql, List<SqlValue>(), drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, true)
         } catch e {
             this.logger.record(sql, List<SqlValue>(), drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
@@ -434,11 +448,37 @@ class Database {
         sql = drv.dialect().compileDropTable(table, ifExists)
         try {
             drv.execDropTable(table, ifExists)
+            this.invalidateStmtCache()
             this.logger.record(sql, List<SqlValue>(), drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, true)
         } catch e {
             this.logger.record(sql, List<SqlValue>(), drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
             throw e
         }
+    }
+
+    ## Execute a closure with automatic retry on transient deadlock, serialization failure (SQLSTATE 40001), or optimistic lock conflict.
+    ##
+    ## @param maxRetries Maximum number of retries after the initial attempt (default 3).
+    ## @param fn Work closure to execute (typically wrapping a `with db.tx() as tx { ... }` block).
+    ## @return Total attempt count performed (1 means succeeded on first try).
+    func withRetry(maxRetries: int, fn: () -> nil) -> int {
+        limit = maxRetries
+        if limit < 0 { limit = 0 }
+        attempt = 0
+        while true {
+            attempt += 1
+            try {
+                fn()
+                return attempt
+            } catch e {
+                msg = e.message().toLower()
+                retryable = msg.contains("40001") || msg.contains("deadlock") || msg.contains("serialization") || msg.contains("optimistic lock") || msg.contains("database is locked") || msg.contains("sqlite_busy")
+                if !retryable || attempt > limit {
+                    throw e
+                }
+            }
+        }
+        return attempt
     }
 
     ## Start a RAII Transaction compatible with `with db.tx() as tx { ...; tx.commit() }`.
@@ -767,6 +807,25 @@ class Database {
         }
     }
 
+    ## Prepare a reusable compiled query handle for tight-loop execution with zero AST recompilation.
+    ##
+    ## @param sql Parameterized SQL query.
+    ## @param defaultParams Optional default bound parameters.
+    ## @return PreparedQuery handle bound to this Database.
+    func prepare(sql: str, defaultParams: List<SqlValue> = List<SqlValue>()) -> PreparedQuery {
+        return PreparedQuery(this, sql, defaultParams)
+    }
+
+    ## Prepare a reusable single-integer primary-key lookup statement for `table` with zero per-call Map or SQL lookup overhead.
+    ##
+    ## @param table Target table name.
+    ## @return PreparedQuery ready for `stmt.queryOneIntEach(id, onRow)`.
+    func prepareFindById(table: str) -> PreparedQuery {
+        drv = this.router.forRead(this.inTx)
+        sql = this.resolvePkSql(drv, table)
+        return PreparedQuery(this, sql, List<SqlValue>(), table)
+    }
+
     ## Look up a single row by integer primary key ID and stream it directly to `onRow` without ResultSet or SqlValue boxing.
     ##
     ## @param table Target table name.
@@ -855,11 +914,9 @@ class Database {
             kEnd = kIdx + step
             if kEnd > len(keys) { kEnd = len(keys) }
             nChunk = kEnd - kIdx
-            params = List<SqlValue>()
-            for ki in range(kIdx, kEnd) {
-                params.push(sqlInt(keys[ki]))
-            }
             if drv.supportsStructuredExec() {
+                params = List<SqlValue>()
+                for ki in range(kIdx, kEnd) { params.push(sqlInt(keys[ki])) }
                 spec = QueryBuilder(table).filter(col(fkCol).inValues(params)).spec
                 this.queryEachSpec(spec, onRow)
             } else {
@@ -868,7 +925,9 @@ class Database {
                 if this.sqlTemplates.has(tplKey) {
                     sql = this.sqlTemplates[tplKey]
                 } else {
-                    spec = QueryBuilder(table).filter(col(fkCol).inValues(params)).spec
+                    dummyParams = List<SqlValue>()
+                    for _ in range(nChunk) { dummyParams.push(sqlInt(0)) }
+                    spec = QueryBuilder(table).filter(col(fkCol).inValues(dummyParams)).spec
                     eff = this.applySoftDeleteFilter(spec)
                     sql = drv.dialect().compileSelect(eff).sql
                     this.sqlTemplates[tplKey] = sql
@@ -877,13 +936,17 @@ class Database {
                 t0 = 0
                 if logOn { t0 = time.nowNs() }
                 try {
-                    drv.queryEach(sql, params, onRow)
+                    drv.queryEachInts(sql, keys, kIdx, kEnd, onRow)
                     if logOn {
-                        this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, nChunk, true)
+                        logParams = List<SqlValue>()
+                        for ki in range(kIdx, kEnd) { logParams.push(sqlInt(keys[ki])) }
+                        this.logger.record(sql, logParams, drv.dialect().name(), (time.nowNs() - t0) / 1000, nChunk, true)
                     }
                 } catch e {
                     if logOn {
-                        this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+                        logParams = List<SqlValue>()
+                        for ki in range(kIdx, kEnd) { logParams.push(sqlInt(keys[ki])) }
+                        this.logger.record(sql, logParams, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
                     }
                     throw e
                 }
@@ -892,10 +955,10 @@ class Database {
         }
     }
 
-    ## Execute a QuerySpec and eagerly preload all declared `.include(...)` relations without N+1 queries.
+    ## Execute a QuerySpec and eagerly preload all declared `.include(...)` relations (including multi-level dot paths like `"orders.payments"`) without N+1 queries.
     ##
     ## @param spec QuerySpec IR with one or more IncludeSpec entries.
-    ## @return List of HydratedRow objects containing parent rows and attached child rows.
+    ## @return List of HydratedRow objects containing parent rows and attached child/nested rows.
     func executeQueryWithRelations(spec: QuerySpec) -> List<HydratedRow> {
         rs = this.executeQuerySpec(spec)
         hydrated = List<HydratedRow>()
@@ -905,19 +968,67 @@ class Database {
         if len(spec.includes) == 0 || len(hydrated) == 0 {
             return hydrated
         }
-        metaOpt = this.schema.get(spec.table)
-        if metaOpt == nil { return hydrated }
-        meta = metaOpt as TableMeta
         for ii in range(len(spec.includes)) {
             inc = spec.includes[ii]
-            relOpt = meta.findRelation(inc.relationName)
-            if relOpt == nil {
-                throw ormErr(OrmErrorKind.Query, "unknown relation '" + inc.relationName + "' on table '" + spec.table + "'")
-            }
-            rel = relOpt as RelationMeta
-            this.preloadRelationBatch(rel, hydrated)
+            segs = inc.relationName.split(".")
+            this.preloadRelationPath(spec.table, hydrated, segs, 0)
         }
         return hydrated
+    }
+
+    ## Recursively preload a dot-separated relation path across parent HydratedRows using batched `IN` queries at each level (0 N+1).
+    ##
+    ## @param ownerTable Physical table name of `parents`.
+    ## @param parents Parent HydratedRows at the current nesting depth.
+    ## @param segs Dot-split relation path segments (for example `["orders", "payments"]`).
+    ## @param depth Current index into `segs`.
+    func preloadRelationPath(ownerTable: str, parents: List<HydratedRow>, segs: List<str>, depth: int) {
+        if len(parents) == 0 || depth >= len(segs) { return }
+        relName = segs[depth].trim()
+        if len(relName) == 0 { return }
+        metaOpt = this.schema.get(ownerTable)
+        if metaOpt == nil {
+            throw ormErr(OrmErrorKind.Query, "cannot preload '" + relName + "': table '" + ownerTable + "' is not registered")
+        }
+        meta = metaOpt as TableMeta
+        relOpt = meta.findRelation(relName)
+        if relOpt == nil {
+            throw ormErr(OrmErrorKind.Query, "unknown relation '" + relName + "' on table '" + ownerTable + "'")
+        }
+        rel = relOpt as RelationMeta
+        # Load this level if not already populated on parents
+        needLoad = false
+        for i in range(len(parents)) {
+            if !parents[i].relations.has(rel.name) {
+                needLoad = true
+                break
+            }
+        }
+        if needLoad {
+            this.preloadRelationBatch(rel, parents)
+        }
+        # Wrap children into HydratedRow lists and recurse if deeper segments remain
+        if depth + 1 < len(segs) {
+            allChildHydrated = List<HydratedRow>()
+            for i in range(len(parents)) {
+                existing = parents[i].nestedRelation(rel.name)
+                if len(existing) == 0 {
+                    flatKids = parents[i].relation(rel.name)
+                    wrapped = List<HydratedRow>()
+                    for ci in range(len(flatKids)) {
+                        hr = HydratedRow(flatKids[ci])
+                        wrapped.push(hr)
+                        allChildHydrated.push(hr)
+                    }
+                    parents[i].setNestedRelation(rel.name, wrapped)
+                } else {
+                    for ci in range(len(existing)) {
+                        allChildHydrated.push(existing[ci])
+                    }
+                }
+            }
+            this.preloadRelationPath(rel.targetTable, allChildHydrated, segs, depth + 1)
+        }
     }
 
     ## Preload a single RelationMeta across all parent HydratedRows using chunked batched `IN (...)` queries (0 N+1).
@@ -1245,6 +1356,160 @@ class Database {
             idx = end
         }
         return totalInserted
+    }
+
+    ## Zero-boxing multi-row batch INSERT streaming typed caller records directly into `StmtBinder` (minimal RSS, cached SQL templates).
+    ##
+    ## @param table Target table name.
+    ## @param cols Ordered physical SQL column names.
+    ## @param totalRows Total number of rows to insert.
+    ## @param chunkSize Maximum rows per multi-row INSERT statement (default 150).
+    ## @param bindRow Callback `(rowIndex, baseParamIndex, binder)` binding `len(cols)` parameters starting at 1-based `baseParamIndex`.
+    ## @return Total inserted row count.
+    func insertBatchDirect(
+        table: str,
+        cols: List<str>,
+        totalRows: int,
+        chunkSize: int,
+        bindRow: (int, int, StmtBinder) -> nil
+    ) -> int {
+        this.checkCancelled()
+        if totalRows <= 0 { return 0 }
+        step = chunkSize
+        if step < 1 { step = 1 }
+        nCols = len(cols)
+        drv = this.router.forWrite()
+        dKind = drv.dialectKind()
+        if drv.supportsStructuredExec() {
+            allRows = List<List<SqlValue>>()
+            for ri in range(totalRows) {
+                b = StmtBinder()
+                bindRow(ri, 1, b)
+                allRows.push(b.collected)
+            }
+            return this.insertBatch(table, cols, allRows, step)
+        }
+        colKey = cols.join(",")
+        totalInserted = 0
+        idx = 0
+        while idx < totalRows {
+            end = idx + step
+            if end > totalRows { end = totalRows }
+            nChunk = end - idx
+            tplKey = "ins:" + str(dKind) + ":" + table + ":" + colKey + ":" + str(nChunk)
+            sql = ""
+            if this.sqlTemplates.has(tplKey) {
+                sql = this.sqlTemplates[tplKey]
+            } else {
+                dummyRows = List<List<SqlValue>>()
+                for _ in range(nChunk) {
+                    dr = List<SqlValue>()
+                    for _ in range(nCols) { dr.push(sqlNull()) }
+                    dummyRows.push(dr)
+                }
+                sql = drv.dialect().compileInsertMany(table, cols, dummyRows).sql
+                this.sqlTemplates[tplKey] = sql
+            }
+            er = drv.executeWithBinder(sql, func(b: StmtBinder) {
+                base = 1
+                for ri in range(idx, end) {
+                    bindRow(ri, base, b)
+                    base += nCols
+                }
+            })
+            totalInserted += er.affectedRows
+            idx = end
+        }
+        return totalInserted
+    }
+
+    ## Zero-boxing positional UPSERT binding values directly into `StmtBinder` with cached SQL template.
+    ##
+    ## @param table Target table name.
+    ## @param cols Ordered physical SQL column names.
+    ## @param conflictCols Unique/PK columns identifying conflict.
+    ## @param updateCols Columns updated on conflict.
+    ## @param bindFn Callback binding `len(cols)` values into `StmtBinder` (1-based).
+    ## @return ExecResult.
+    func upsertDirect(
+        table: str,
+        cols: List<str>,
+        conflictCols: List<str>,
+        updateCols: List<str>,
+        bindFn: (StmtBinder) -> nil
+    ) -> ExecResult {
+        this.checkCancelled()
+        drv = this.router.forWrite()
+        dKind = drv.dialectKind()
+        canTpl = !drv.supportsStructuredExec() && (dKind == DialectKind.Sqlite || dKind == DialectKind.Postgres || dKind == DialectKind.CockroachDb || dKind == DialectKind.LibSql || dKind == DialectKind.DuckDb)
+        if !canTpl {
+            b = StmtBinder()
+            bindFn(b)
+            return this.upsertCols(table, cols, b.collected, conflictCols, updateCols)
+        }
+        tplKey = "ups:" + str(dKind) + ":" + table + ":" + cols.join(",") + ":" + conflictCols.join(",") + ":" + updateCols.join(",") + ":"
+        sql = ""
+        if this.sqlTemplates.has(tplKey) {
+            sql = this.sqlTemplates[tplKey]
+        } else {
+            dummy = List<SqlValue>()
+            for _ in range(len(cols)) { dummy.push(sqlNull()) }
+            sql = drv.dialect().compileUpsert(table, cols, dummy, conflictCols, updateCols).sql
+            this.sqlTemplates[tplKey] = sql
+        }
+        return drv.executeWithBinder(sql, bindFn)
+    }
+
+    ## Zero-boxing positional PK UPDATE with `@version` optimistic locking binding directly into `StmtBinder`.
+    ##
+    ## @param table Target table name.
+    ## @param pkCol Primary key column name (for example "id").
+    ## @param verCol Version column name (for example "version").
+    ## @param cols Columns to update (excluding `verCol`, which is appended automatically).
+    ## @param bindFn Callback binding `len(cols)` update values, followed by `newVersion`, `pkVal`, and `expectedVersion`.
+    ## @return ExecResult (throws OptimisticLockError if 0 rows affected).
+    func updateVersionedDirect(
+        table: str,
+        pkCol: str,
+        verCol: str,
+        cols: List<str>,
+        bindFn: (StmtBinder) -> nil
+    ) -> ExecResult {
+        this.checkCancelled()
+        drv = this.router.forWrite()
+        allCols = List<str>()
+        for i in range(len(cols)) { allCols.push(cols[i]) }
+        allCols.push(verCol)
+        if drv.supportsStructuredExec() {
+            b = StmtBinder()
+            bindFn(b)
+            nSet = len(allCols)
+            setVals = List<SqlValue>()
+            for i in range(nSet) { setVals.push(b.collected[i]) }
+            pkVal = b.collected[nSet]
+            expVer = b.collected[nSet + 1]
+            er = drv.execUpdateRows(table, allCols, setVals, [col(pkCol).eqVal(pkVal), col(verCol).eqVal(expVer)])
+            if er.affectedRows == 0 {
+                throw ormErr(OrmErrorKind.OptimisticLock, "optimistic lock conflict updating " + table)
+            }
+            return er
+        }
+        tplKey = "updv:" + str(drv.dialectKind()) + ":" + table + ":" + allCols.join(",") + ":" + pkCol + ":" + verCol
+        sql = ""
+        if this.sqlTemplates.has(tplKey) {
+            sql = this.sqlTemplates[tplKey]
+        } else {
+            dummyVals = List<SqlValue>()
+            for _ in range(len(allCols)) { dummyVals.push(sqlNull()) }
+            wheres = [col(pkCol).eqInt(0), col(verCol).eqInt(0)]
+            sql = drv.dialect().compileUpdate(table, allCols, dummyVals, wheres).sql
+            this.sqlTemplates[tplKey] = sql
+        }
+        er = drv.executeWithBinder(sql, bindFn)
+        if er.affectedRows == 0 {
+            throw ormErr(OrmErrorKind.OptimisticLock, "optimistic lock conflict updating " + table)
+        }
+        return er
     }
 
     ## Insert many rows using automatic batch chunking for optimal throughput and parameter-limit safety.
@@ -2067,6 +2332,14 @@ class DbQuery {
     func withTrashed() -> DbQuery { _ = this.qb.withTrashed(); return this }
     ## Set a per-query timeout in milliseconds (0 inherits Database default).
     func timeout(ms: int) -> DbQuery { _ = this.qb.timeout(ms); return this }
+    ## Combine this query with another QueryBuilder via `UNION`.
+    func union(other: QueryBuilder) -> DbQuery { _ = this.qb.union(other); return this }
+    ## Combine this query with another QueryBuilder via `UNION ALL`.
+    func unionAll(other: QueryBuilder) -> DbQuery { _ = this.qb.unionAll(other); return this }
+    ## Combine this query with another QueryBuilder via `INTERSECT`.
+    func intersect(other: QueryBuilder) -> DbQuery { _ = this.qb.intersect(other); return this }
+    ## Combine this query with another QueryBuilder via `EXCEPT`.
+    func except(other: QueryBuilder) -> DbQuery { _ = this.qb.except(other); return this }
 
     ## Compile this query to SQL + bound parameters without executing.
     ##
@@ -2074,6 +2347,49 @@ class DbQuery {
     func toSql() -> CompiledSql {
         eff = this.db.applySoftDeleteFilter(this.qb.spec)
         return this.db.dialect().compileSelect(eff)
+    }
+
+    ## Pre-compile this DbQuery into a reusable PreparedQuery handle avoiding AST re-compilation on repeated runs.
+    ##
+    ## @return Reusable PreparedQuery bound to this Database.
+    func prepare() -> PreparedQuery {
+        c = this.toSql()
+        return PreparedQuery(this.db, c.sql, c.params)
+    }
+
+    ## Stream large result sets in bounded-memory chunks (`LIMIT chunkSize OFFSET n`) invoking `onChunk` per page.
+    ##
+    ## @param chunkSize Maximum rows fetched per chunk (minimum 1).
+    ## @param onChunk Callback receiving `(chunkIndex, chunkResultSet)` for each non-empty page.
+    ## @return Total number of rows streamed across all chunks.
+    func eachChunk(chunkSize: int, onChunk: (int, ResultSet) -> nil) -> int {
+        step = chunkSize
+        if step < 1 { step = 1 }
+        total = 0
+        off = 0
+        if this.qb.spec.offsetVal > 0 { off = this.qb.spec.offsetVal }
+        maxRows = this.qb.spec.limitVal
+        chunkIdx = 0
+        while true {
+            take = step
+            if maxRows >= 0 {
+                rem = maxRows - total
+                if rem <= 0 { break }
+                if take > rem { take = rem }
+            }
+            cp = this.qb.spec.clone()
+            cp.limitVal = take
+            cp.offsetVal = off
+            rs = this.db.executeQuerySpec(cp)
+            rc = rs.rowCount()
+            if rc == 0 { break }
+            onChunk(chunkIdx, rs)
+            total += rc
+            off += rc
+            chunkIdx += 1
+            if rc < take { break }
+        }
+        return total
     }
 
     ## Inspect the database execution plan (`EXPLAIN` / `EXPLAIN QUERY PLAN`) for this query without mutating data.
@@ -2151,6 +2467,79 @@ class DbQuery {
     }
 }
 
+## Pre-compiled reusable SQL query handle bound to a Database driver (avoids repeated AST & template compilation in hot loops).
+class PreparedQuery {
+    db: Database
+    drv: DbDriver
+    sqliteDrv: SqliteDriver?
+    sqliteEntry: SqliteCachedStmt?
+    sql: str
+    defaultParams: List<SqlValue>
+    pkTable: str
+
+    ## Construct a PreparedQuery handle.
+    ##
+    ## @param db Parent Database instance.
+    ## @param sql Compiled SQL statement text.
+    ## @param defaultParams Optional default bound parameters.
+    ## @param pkTable Optional table name when created via `prepareFindById` (enables MemoryDriver fallback).
+    func init(db: Database, sql: str, defaultParams: List<SqlValue> = List<SqlValue>(), pkTable: str = "") {
+        this.db = db
+        this.drv = db.router.forRead(db.inTx)
+        this.sqliteDrv = nil
+        this.sqliteEntry = nil
+        this.sql = sql
+        this.defaultParams = defaultParams
+        this.pkTable = pkTable
+        if this.drv.driverName() == "sqlite3" {
+            sd = this.drv as SqliteDriver
+            this.sqliteDrv = sd
+            this.sqliteEntry = sd.acquirePrepared(sql)
+        }
+    }
+
+    ## Execute a single-integer-parameter lookup streaming the matched row directly to `onRow` with zero Map or string allocations.
+    ##
+    ## @param id 64-bit integer bind value.
+    ## @param onRow Callback receiving a reusable RowReader.
+    ## @return True when a row matched.
+    func queryOneIntEach(id: int, onRow: (RowReader) -> nil) -> bool {
+        if this.sqliteDrv != nil && this.sqliteEntry != nil {
+            return (this.sqliteDrv as SqliteDriver).stepOneIntDirect(this.sqliteEntry as SqliteCachedStmt, id, onRow)
+        }
+        if this.drv.supportsStructuredExec() && len(this.pkTable) > 0 {
+            return this.db.findByIdEach(this.pkTable, id, onRow)
+        }
+        return this.drv.queryOneIntEach(this.sql, id, onRow)
+    }
+
+    ## Execute the pre-compiled query with its default parameters streaming each row to `onRow`.
+    ##
+    ## @param onRow Callback receiving a reusable RowReader per row.
+    func eachRow(onRow: (RowReader) -> nil) {
+        this.drv.queryEach(this.sql, this.defaultParams, onRow)
+    }
+
+    ## Execute the pre-compiled query with explicit parameters streaming each row to `onRow`.
+    ##
+    ## @param params Ordered bound SqlValue list.
+    ## @param onRow Callback receiving a reusable RowReader per row.
+    func eachRowWith(params: List<SqlValue>, onRow: (RowReader) -> nil) {
+        this.drv.queryEach(this.sql, params, onRow)
+    }
+
+    ## Execute the pre-compiled query and return a materialized ResultSet.
+    ##
+    ## @param params Ordered bound SqlValue list (defaults to defaultParams when empty).
+    ## @return ResultSet.
+    func all(params: List<SqlValue> = List<SqlValue>()) -> ResultSet {
+        if len(params) > 0 {
+            return this.drv.query(this.sql, params)
+        }
+        return this.drv.query(this.sql, this.defaultParams)
+    }
+}
+
 ## Open a pure-`up` zero-dependency In-Memory Database.
 ##
 ## @param config Optional PoolConfig.
@@ -2165,9 +2554,10 @@ func dbMemory(config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Dat
 ## @param path SQLite file path or ":memory:".
 ## @param config Optional PoolConfig.
 ## @param encryptionKey Optional key for `@encrypted` columns.
+## @param enableForeignKeys Enforce PRAGMA foreign_keys = ON on open (default true).
 ## @return Ready-to-use Database backed by SqliteDriver.
-func dbSqlite(path: str = ":memory:", config: PoolConfig = PoolConfig(), encryptionKey: str = "") -> Database {
-    return Database(SqliteDriver(path), config, encryptionKey)
+func dbSqlite(path: str = ":memory:", config: PoolConfig = PoolConfig(), encryptionKey: str = "", enableForeignKeys: bool = true) -> Database {
+    return Database(SqliteDriver(path, 5000, true, enableForeignKeys), config, encryptionKey)
 }
 
 ## Open a native PostgreSQL Wire Protocol v3 Database.

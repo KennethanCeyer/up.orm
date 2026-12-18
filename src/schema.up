@@ -71,49 +71,102 @@ func upTypeIsOptional(upType: str) -> bool {
     return len(upType) > 1 && upType.endsWith("?")
 }
 
-## Foreign key constraint metadata attached to a column or table.
+## Foreign key constraint metadata attached to a column or table (supports single and composite foreign keys).
 class ForeignKeyMeta {
     column: str
     refTable: str
     refColumn: str
+    columns: List<str>
+    refColumns: List<str>
     onDelete: str
     onUpdate: str
 
     ## Create a ForeignKeyMeta descriptor.
     ##
-    ## @param column Local column name.
+    ## @param column Local column name (first column for composite foreign keys).
     ## @param refTable Referenced parent table name.
-    ## @param refColumn Referenced parent column name.
-    ## @param onDelete Referential action on delete (for example "CASCADE", "SET NULL", "RESTRICT").
+    ## @param refColumn Referenced parent column name (first column for composite foreign keys).
+    ## @param onDelete Referential action on delete (for example "CASCADE", "SET NULL", "RESTRICT", "NO ACTION").
     ## @param onUpdate Referential action on update (for example "RESTRICT", "CASCADE").
-    func init(column: str, refTable: str, refColumn: str, onDelete: str = "RESTRICT", onUpdate: str = "RESTRICT") {
+    ## @param columns Optional explicit list of local columns for composite foreign keys.
+    ## @param refColumns Optional explicit list of referenced columns for composite foreign keys.
+    func init(
+        column: str,
+        refTable: str,
+        refColumn: str,
+        onDelete: str = "RESTRICT",
+        onUpdate: str = "RESTRICT",
+        columns: List<str> = List<str>(),
+        refColumns: List<str> = List<str>()
+    ) {
         this.column = column
         this.refTable = refTable
         this.refColumn = refColumn
+        if len(columns) > 0 {
+            this.columns = columns
+        } else if len(column) > 0 {
+            this.columns = [column]
+        } else {
+            this.columns = List<str>()
+        }
+        if len(refColumns) > 0 {
+            this.refColumns = refColumns
+        } else if len(refColumn) > 0 {
+            this.refColumns = [refColumn]
+        } else {
+            this.refColumns = List<str>()
+        }
         this.onDelete = onDelete
         this.onUpdate = onUpdate
     }
+
+    ## Return true when this foreign key spans more than one column.
+    ##
+    ## @return True for composite foreign keys.
+    func isComposite() -> bool {
+        return len(this.columns) > 1
+    }
 }
 
-## Index definition attached to a table schema.
+## Index definition attached to a table schema (supports standard, unique, partial, and expression indexes).
 class IndexMeta {
     name: str
     columns: List<str>
     unique: bool
     whereClause: str
+    isExpression: bool
 
     ## Create an IndexMeta descriptor.
     ##
     ## @param name Index name.
-    ## @param columns Ordered list of indexed column names.
+    ## @param columns Ordered list of indexed column names or SQL expressions (when `isExpression == true`).
     ## @param unique True for a UNIQUE index.
     ## @param whereClause Optional partial index predicate.
-    func init(name: str, columns: List<str>, unique: bool = false, whereClause: str = "") {
+    ## @param isExpression True when entries in `columns` are raw SQL expressions (for example `LOWER("email")`).
+    func init(
+        name: str,
+        columns: List<str>,
+        unique: bool = false,
+        whereClause: str = "",
+        isExpression: bool = false
+    ) {
         this.name = name
         this.columns = columns
         this.unique = unique
         this.whereClause = whereClause
+        this.isExpression = isExpression
     }
+}
+
+## Construct an expression index definition (for example `LOWER("email")` or `COALESCE("nick", "name")`).
+##
+## @param name Index name.
+## @param expressions Ordered SQL index expressions.
+## @param unique True for a UNIQUE expression index.
+## @param whereClause Optional partial-index WHERE predicate.
+## @return IndexMeta with `isExpression = true`.
+func exprIndex(name: str, expressions: List<str>, unique: bool = false, whereClause: str = "") -> IndexMeta {
+    return IndexMeta(name, expressions, unique, whereClause, true)
 }
 
 ## Relation kind constants for declarative associations.
@@ -355,11 +408,14 @@ class ColumnMeta {
     }
 }
 
-## Complete declarative table schema metadata for a model.
+## Complete declarative table schema metadata for a model (supports schema namespaces, composite PK/FK/UNIQUE, and expression indexes).
 class TableMeta {
     modelName: str
     tableName: str
+    schemaName: str
     columns: List<ColumnMeta>
+    primaryKeys: List<str>
+    uniqueConstraints: List<List<str>>
     indexes: List<IndexMeta>
     foreignKeys: List<ForeignKeyMeta>
     relations: List<RelationMeta>
@@ -369,14 +425,115 @@ class TableMeta {
     ##
     ## @param modelName Source `up` class name (or table alias).
     ## @param tableName Physical SQL table name.
-    func init(modelName: str, tableName: str) {
+    ## @param schemaName Optional SQL schema namespace (for example "public", "analytics", or "dbo").
+    func init(modelName: str, tableName: str, schemaName: str = "") {
         this.modelName = modelName
         this.tableName = tableName
+        this.schemaName = schemaName
         this.columns = List<ColumnMeta>()
+        this.primaryKeys = List<str>()
+        this.uniqueConstraints = List<List<str>>()
         this.indexes = List<IndexMeta>()
         this.foreignKeys = List<ForeignKeyMeta>()
         this.relations = List<RelationMeta>()
         this.checks = List<CheckMeta>()
+    }
+
+    ## Assign a SQL schema namespace (for example "public" or "analytics") and return self.
+    ##
+    ## @param schemaName Schema namespace name.
+    ## @return Self TableMeta.
+    func inSchema(schemaName: str) -> TableMeta {
+        this.schemaName = schemaName
+        return this
+    }
+
+    ## Return the schema-qualified table name (`schema.table` when schemaName is set, otherwise `table`).
+    ##
+    ## @return Qualified table name string.
+    func qualifiedTableName() -> str {
+        if len(this.schemaName) > 0 {
+            return this.schemaName + "." + this.tableName
+        }
+        return this.tableName
+    }
+
+    ## Declare a composite primary key across two or more columns and return self.
+    ##
+    ## @param cols Ordered physical column names forming the composite primary key.
+    ## @return Self TableMeta.
+    func compositePrimaryKey(cols: List<str>) -> TableMeta {
+        this.primaryKeys = List<str>()
+        for i in range(len(cols)) {
+            cn = cols[i]
+            this.primaryKeys.push(cn)
+            cOpt = this.findColumn(cn)
+            if cOpt != nil {
+                c = cOpt as ColumnMeta
+                c.isPrimaryKey = true
+                c.autoIncrement = false
+                c.nullable = false
+            }
+        }
+        return this
+    }
+
+    ## Return true when this table declares a multi-column composite primary key.
+    ##
+    ## @return True when more than one column forms the primary key.
+    func hasCompositePrimaryKey() -> bool {
+        if len(this.primaryKeys) > 1 { return true }
+        cnt = 0
+        for i in range(len(this.columns)) {
+            if this.columns[i].isPrimaryKey { cnt += 1 }
+        }
+        return cnt > 1
+    }
+
+    ## Return all primary key column names in declaration order (single or composite).
+    ##
+    ## @return List of primary key column names.
+    func primaryKeyNames() -> List<str> {
+        if len(this.primaryKeys) > 0 { return this.primaryKeys }
+        out = List<str>()
+        for i in range(len(this.columns)) {
+            if this.columns[i].isPrimaryKey {
+                out.push(this.columns[i].columnName)
+            }
+        }
+        return out
+    }
+
+    ## Add a table-level composite UNIQUE constraint across one or more columns and return self.
+    ##
+    ## @param cols Ordered physical column names forming the UNIQUE constraint.
+    ## @return Self TableMeta.
+    func addUnique(cols: List<str>) -> TableMeta {
+        this.uniqueConstraints.push(cols)
+        return this
+    }
+
+    ## Add a composite foreign key referencing multiple columns on a parent table and return self.
+    ##
+    ## @param cols Local column names.
+    ## @param refTable Referenced parent table name.
+    ## @param refCols Referenced parent column names.
+    ## @param onDelete Delete action ("CASCADE", "SET NULL", "RESTRICT", "NO ACTION").
+    ## @param onUpdate Update action ("RESTRICT", "CASCADE").
+    ## @return Self TableMeta.
+    func addCompositeForeignKey(
+        cols: List<str>,
+        refTable: str,
+        refCols: List<str>,
+        onDelete: str = "RESTRICT",
+        onUpdate: str = "RESTRICT"
+    ) -> TableMeta {
+        firstCol = ""
+        firstRef = ""
+        if len(cols) > 0 { firstCol = cols[0] }
+        if len(refCols) > 0 { firstRef = refCols[0] }
+        this.foreignKeys.push(ForeignKeyMeta(firstCol, refTable, firstRef, onDelete, onUpdate, cols, refCols))
+        return this
     }
 
     ## Add a ColumnMeta definition to this table and return self for chaining.
@@ -425,7 +582,8 @@ class TableMeta {
     ## @param name Column or field name.
     ## @return Matching ColumnMeta or nil.
     func findColumn(name: str) -> ColumnMeta? {
-        for i in range(len(this.columns)) {
+        n = len(this.columns)
+        for i in range(n) {
             c = this.columns[i]
             if c.columnName == name || c.fieldName == name {
                 return c
@@ -628,8 +786,16 @@ func validateTableMeta(meta: TableMeta) -> SchemaValidationResult {
             }
         }
     }
-    if pkCount == 0 {
+    if pkCount == 0 && len(meta.primaryKeys) == 0 {
         res.add("E_MISSING_PK", meta.tableName, "", "table must declare a primary key (@id)")
+    }
+    if len(meta.schemaName) > 0 && !isSafeSqlIdent(meta.schemaName) {
+        res.add("E_INVALID_SCHEMA_NAME", meta.tableName, meta.schemaName, "invalid SQL schema namespace identifier")
+    }
+    for i in range(len(meta.primaryKeys)) {
+        if meta.findColumn(meta.primaryKeys[i]) == nil {
+            res.add("E_PK_UNKNOWN_COLUMN", meta.tableName, meta.primaryKeys[i], "composite primary key references unknown column")
+        }
     }
     if verCount > 1 {
         res.add("E_MULTIPLE_VERSIONS", meta.tableName, "", "table may declare at most one @version column")
@@ -642,20 +808,33 @@ func validateTableMeta(meta: TableMeta) -> SchemaValidationResult {
         if len(idx.columns) == 0 {
             res.add("E_EMPTY_INDEX", meta.tableName, idx.name, "index must reference at least one column")
         }
-        for j in range(len(idx.columns)) {
-            colName = idx.columns[j]
-            if meta.findColumn(colName) == nil {
-                res.add("E_INDEX_UNKNOWN_COLUMN", meta.tableName, colName, "index '" + idx.name + "' references unknown column")
+        if !idx.isExpression {
+            for j in range(len(idx.columns)) {
+                colName = idx.columns[j]
+                if meta.findColumn(colName) == nil {
+                    res.add("E_INDEX_UNKNOWN_COLUMN", meta.tableName, colName, "index '" + idx.name + "' references unknown column")
+                }
             }
         }
     }
     for i in range(len(meta.foreignKeys)) {
         fk = meta.foreignKeys[i]
-        if meta.findColumn(fk.column) == nil {
-            res.add("E_FK_UNKNOWN_COLUMN", meta.tableName, fk.column, "foreign key references unknown local column")
+        for j in range(len(fk.columns)) {
+            if meta.findColumn(fk.columns[j]) == nil {
+                res.add("E_FK_UNKNOWN_COLUMN", meta.tableName, fk.columns[j], "foreign key references unknown local column")
+            }
         }
-        if !isSafeSqlIdent(fk.refTable) || !isSafeSqlIdent(fk.refColumn) {
+        if len(fk.columns) != len(fk.refColumns) || len(fk.columns) == 0 {
+            res.add("E_FK_ARITY_MISMATCH", meta.tableName, fk.column, "foreign key local and referenced column counts must match")
+        }
+        if !isSafeSqlIdent(fk.refTable) {
             res.add("E_FK_INVALID_REF", meta.tableName, fk.column, "foreign key target '" + fk.refTable + "." + fk.refColumn + "' is invalid")
+        } else {
+            for j in range(len(fk.refColumns)) {
+                if !isSafeSqlIdent(fk.refColumns[j]) {
+                    res.add("E_FK_INVALID_REF", meta.tableName, fk.column, "foreign key target column '" + fk.refColumns[j] + "' is invalid")
+                }
+            }
         }
     }
     for i in range(len(meta.relations)) {

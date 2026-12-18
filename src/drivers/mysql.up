@@ -9,6 +9,7 @@ import {
     ResultSet,
     SqlType,
     SqlValue,
+    classifyConstraintError,
     emptyResultSet,
     ormErr,
     sqlInt,
@@ -584,10 +585,17 @@ class MysqlDriver : DbDriver {
         for i in range(msgStart, payload.len()) {
             sbMsg.append(chr(payload.get(i)))
         }
-        kind = OrmErrorKind.Query
-        if sqlState.startsWith("23") { kind = OrmErrorKind.Constraint }
-        else if sqlState.startsWith("42") { kind = OrmErrorKind.Syntax }
-        throw ormErr(kind, "MySQL(" + str(errCode) + "): " + sbMsg.str(), sqlState, sql)
+        errMsg = sbMsg.str()
+        kind = classifyConstraintError(errMsg, sqlState)
+        if kind == OrmErrorKind.Query {
+            if errCode == 1062 { kind = OrmErrorKind.UniqueViolation }
+            else if errCode == 1451 || errCode == 1452 { kind = OrmErrorKind.ForeignKeyViolation }
+            else if errCode == 1048 { kind = OrmErrorKind.NotNullViolation }
+            else if errCode == 3819 { kind = OrmErrorKind.CheckViolation }
+            else if sqlState.startsWith("23") { kind = OrmErrorKind.Constraint }
+            else if sqlState.startsWith("42") { kind = OrmErrorKind.Syntax }
+        }
+        throw ormErr(kind, "MySQL(" + str(errCode) + "): " + errMsg, sqlState, sql)
     }
 
     ## Execute MySQL Handshake v10 + authentication negotiation.

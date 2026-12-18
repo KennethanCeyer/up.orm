@@ -3,16 +3,21 @@
 import os
 import reflect
 import {
+    ColumnMeta,
     Database,
     DbTable,
     IsolationLevel,
     Migration,
     Migrator,
+    ResultSet,
     SlowQueryEvent,
+    SqlType,
     SqlValue,
+    TableMeta,
     col,
     dbMysql,
     dbPostgres,
+    queryFrom,
     schemaFromTypeInfo,
     sqlBool,
     sqlFloat,
@@ -69,10 +74,52 @@ func verifyLiveDatabase(label: str, db: Database, useReturning: bool) {
 
     # Clean slate from any prior run
     _ = db.rawExec("DROP TABLE IF EXISTS live_audit_log", List<SqlValue>())
+    _ = db.rawExec("DROP TABLE IF EXISTS live_kv_comp", List<SqlValue>())
     _ = db.rawExec("DROP TABLE IF EXISTS live_orders", List<SqlValue>())
     _ = db.rawExec("DROP TABLE IF EXISTS live_users", List<SqlValue>())
     _ = db.rawExec("DROP TABLE IF EXISTS _up_orm_migrations", List<SqlValue>())
     _ = db.rawExec("DROP TABLE IF EXISTS _up_orm_migration_lock", List<SqlValue>())
+
+    # Verify composite PK + UniqueViolationError mapping on live server
+    compTbl = TableMeta("LiveKv", "live_kv_comp")
+        .addColumn(ColumnMeta("tenantId", "tenant_id", SqlType.Int64, false))
+        .addColumn(ColumnMeta("k", "k", SqlType.Str, false).withRawType("VARCHAR(64)"))
+        .addColumn(ColumnMeta("v", "v", SqlType.Str, false).withRawType("VARCHAR(120)"))
+        .compositePrimaryKey(["tenant_id", "k"])
+    db.createTable(compTbl, true)
+    kv1 = Map<str, SqlValue>()
+    kv1["tenant_id"] = sqlInt(1)
+    kv1["k"] = sqlStr("mode")
+    kv1["v"] = sqlStr("prod")
+    _ = db.insert("live_kv_comp", kv1)
+    dupThrown = false
+    try { _ = db.insert("live_kv_comp", kv1) } catch e { dupThrown = e.message().contains("UniqueViolationError") }
+    assertTrue(dupThrown)
+
+    # Verify UNION set operation & nested savepoint partial rollback on live server
+    with db.tx(IsolationLevel.ReadCommitted) as tx {
+        kv2 = Map<str, SqlValue>()
+        kv2["tenant_id"] = sqlInt(2)
+        kv2["k"] = sqlStr("mode")
+        kv2["v"] = sqlStr("stage")
+        _ = tx.insert("live_kv_comp", kv2)
+        try {
+            with tx.savepointScope("sp_live_abort") as sp {
+                kv3 = Map<str, SqlValue>()
+                kv3["tenant_id"] = sqlInt(3)
+                kv3["k"] = sqlStr("mode")
+                kv3["v"] = sqlStr("aborted")
+                _ = tx.insert("live_kv_comp", kv3)
+                throw "abort sp"
+            }
+        } catch _ {
+        }
+        tx.commit()
+    }
+    rsUnion = db.query("live_kv_comp").select(["v"]).filter(col("tenant_id").eqInt(1))
+        .union(queryFrom("live_kv_comp").select(["v"]).filter(col("tenant_id").eqInt(2))).all()
+    assertEq(rsUnion.rowCount(), 2)
+    print("[" + label + "] Composite PK + UniqueViolationError + Savepoint + UNION OK")
 
     db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<LiveUser>()))
     db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<LiveOrder>()))

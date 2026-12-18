@@ -475,7 +475,7 @@ test "deep: Dialect, QueryBuilder, Schema reflect JSON, and SQLite/Postgres/MySQ
         ex = cdb.rawExec("INSERT INTO t VALUES (1) RETURNING id", List<SqlValue>())
         assertEq(ex.affectedRows, 1)
         e23 = false
-        try { _ = cdb.rawExec("INSERT DUP", List<SqlValue>()) } catch e { e23 = e.message().contains("ConstraintError") }
+        try { _ = cdb.rawExec("INSERT DUP", List<SqlValue>()) } catch e { e23 = e.message().contains("UniqueViolationError") }
         assertTrue(e23)
         e42 = false
         try { _ = cdb.rawQuery("BAD SYNTAX", List<SqlValue>()) } catch e { e42 = e.message().contains("SyntaxError") }
@@ -520,7 +520,7 @@ test "deep: Dialect, QueryBuilder, Schema reflect JSON, and SQLite/Postgres/MySQ
         assertEq(ex.affectedRows, 1)
         assertEq(ex.lastInsertId, 3)
         cHit = false
-        try { _ = mdb.rawExec("INSERT DUP", List<SqlValue>()) } catch e { cHit = e.message().contains("ConstraintError") }
+        try { _ = mdb.rawExec("INSERT DUP", List<SqlValue>()) } catch e { cHit = e.message().contains("UniqueViolationError") }
         assertTrue(cHit)
     }
     assertEq(down mySrv, 1)
@@ -600,7 +600,7 @@ test "deep: SQLite WAL/RETURNING/constraints, MySQL/Postgres binary codecs, Migr
             try { _ = wdb.rawQuery("SELECT FROM WHERE", List<SqlValue>()) } catch e { synHit = e.message().contains("SyntaxError") }
             assertTrue(synHit)
             conHit = false
-            try { _ = wdb.insert("items", r1) } catch e { conHit = e.message().contains("ConstraintError") }
+            try { _ = wdb.insert("items", r1) } catch e { conHit = e.message().contains("UniqueViolationError") }
             assertTrue(conHit)
 
             delRes = wdb.deleteWhere("items", col("code").eqStr("SKU-1"), ["id"])

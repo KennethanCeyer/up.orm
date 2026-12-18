@@ -47,7 +47,7 @@ func parseSqlTypeName(name: str) -> int {
     return SqlType.Str
 }
 
-## Normalized, deterministically ordered database schema snapshot supporting JSON/TOML serialization and diffing.
+## Normalized, deterministically ordered database schema snapshot supporting JSON/TOML serialization and O(log N) binary-search table lookup.
 class SchemaGraph {
     version: str
     dialect: int
@@ -64,14 +64,23 @@ class SchemaGraph {
         this.tables = sortTablesByName(tables)
     }
 
-    ## Look up a TableMeta by physical SQL table name.
+    ## Look up a TableMeta by physical SQL table name using O(log N) binary search over sorted tables.
     ##
     ## @param tableName Physical table name.
     ## @return Matching TableMeta or nil.
     func findTable(tableName: str) -> TableMeta? {
-        for i in range(len(this.tables)) {
-            if this.tables[i].tableName == tableName {
-                return this.tables[i]
+        lo = 0
+        hi = len(this.tables) - 1
+        while lo <= hi {
+            mid = (lo + hi) / 2
+            cur = this.tables[mid].tableName
+            if cur == tableName {
+                return this.tables[mid]
+            }
+            if cur < tableName {
+                lo = mid + 1
+            } else {
+                hi = mid - 1
             }
         }
         return nil
@@ -328,6 +337,9 @@ func schemaGraphFromJson(jsonText: str) -> SchemaGraph {
 ## @param col ColumnMeta to inspect.
 ## @return Length-qualified raw SQL type if specified, otherwise canonical sqlTypeName.
 func effectiveColType(col: ColumnMeta) -> str {
+    if len(col.rawSqlType) == 0 {
+        return sqlTypeName(col.sqlType)
+    }
     raw = col.rawSqlType.trim().toLower()
     if len(raw) > 0 {
         if raw.contains("(") { return raw }
@@ -590,7 +602,7 @@ func fkSignature(fk: ForeignKeyMeta) -> str {
     return fk.column + "->" + fk.refTable + "." + fk.refColumn + "|" + fk.onDelete.toUpper() + "|" + fk.onUpdate.toUpper()
 }
 
-## Compute a precise structural diff between two SchemaGraphs, classifying destructive changes and detecting table renames.
+## Compute a precise structural diff between two SchemaGraphs using a sorted O(T) merge walk, classifying destructive changes and detecting table renames.
 ##
 ## @param before Baseline SchemaGraph (current DB state).
 ## @param after Target SchemaGraph (desired model state).
@@ -598,53 +610,79 @@ func fkSignature(fk: ForeignKeyMeta) -> str {
 func diffSchemaGraphs(before: SchemaGraph, after: SchemaGraph) -> SchemaDiff {
     ops = List<SchemaDiffOp>()
 
-    # Identify added vs removed tables and match exact-signature table renames
+    # Single O(T) two-pointer merge over deterministically sorted table lists
     removedTables = List<TableMeta>()
     addedTables = List<TableMeta>()
-    for i in range(len(before.tables)) {
-        bt = before.tables[i]
-        if after.findTable(bt.tableName) == nil { removedTables.push(bt) }
+    sharedBefore = List<TableMeta>()
+    sharedAfter = List<TableMeta>()
+    bIdx = 0
+    aIdx = 0
+    bLen = len(before.tables)
+    aLen = len(after.tables)
+    while bIdx < bLen && aIdx < aLen {
+        bt = before.tables[bIdx]
+        at = after.tables[aIdx]
+        if bt.tableName == at.tableName {
+            sharedBefore.push(bt)
+            sharedAfter.push(at)
+            bIdx += 1
+            aIdx += 1
+        } else if bt.tableName < at.tableName {
+            removedTables.push(bt)
+            bIdx += 1
+        } else {
+            addedTables.push(at)
+            aIdx += 1
+        }
     }
-    for i in range(len(after.tables)) {
-        at = after.tables[i]
-        if before.findTable(at.tableName) == nil { addedTables.push(at) }
+    while bIdx < bLen {
+        removedTables.push(before.tables[bIdx])
+        bIdx += 1
+    }
+    while aIdx < aLen {
+        addedTables.push(after.tables[aIdx])
+        aIdx += 1
     }
 
+    hasRenames = false
     renamedFrom = Map<str, str>()
     renamedTo = Map<str, str>()
-    for ri in range(len(removedTables)) {
-        rt = removedTables[ri]
-        rSig = tableColumnSignature(rt)
-        for ai in range(len(addedTables)) {
-            at = addedTables[ai]
-            if renamedTo.has(at.tableName) { continue }
-            if rSig == tableColumnSignature(at) && len(rSig) > 0 {
-                renamedFrom[rt.tableName] = at.tableName
-                renamedTo[at.tableName] = rt.tableName
-                ops.push(SchemaDiffOp(
-                    DiffOpKind.RenameTable,
-                    rt.tableName,
-                    at.tableName,
-                    rt.tableName,
-                    at.tableName,
-                    false
-                ))
-                break
+    if len(removedTables) > 0 && len(addedTables) > 0 {
+        for ri in range(len(removedTables)) {
+            rt = removedTables[ri]
+            rSig = tableColumnSignature(rt)
+            for aj in range(len(addedTables)) {
+                at = addedTables[aj]
+                if renamedTo.has(at.tableName) { continue }
+                if rSig == tableColumnSignature(at) && len(rSig) > 0 {
+                    renamedFrom[rt.tableName] = at.tableName
+                    renamedTo[at.tableName] = rt.tableName
+                    hasRenames = true
+                    ops.push(SchemaDiffOp(
+                        DiffOpKind.RenameTable,
+                        rt.tableName,
+                        at.tableName,
+                        rt.tableName,
+                        at.tableName,
+                        false
+                    ))
+                    break
+                }
             }
         }
     }
 
     # New tables (not part of a rename)
-    for ai in range(len(addedTables)) {
-        at = addedTables[ai]
-        if renamedTo.has(at.tableName) { continue }
+    for aj in range(len(addedTables)) {
+        at = addedTables[aj]
+        if hasRenames && renamedTo.has(at.tableName) { continue }
         ops.push(SchemaDiffOp(DiffOpKind.CreateTable, at.tableName, "", "", at.tableName, false))
     }
 
     # Dropped tables (destructive)
     for ri in range(len(removedTables)) {
         rt = removedTables[ri]
-        if renamedFrom.has(rt.tableName) { continue }
+        if hasRenames && renamedFrom.has(rt.tableName) { continue }
         ops.push(SchemaDiffOp(
             DiffOpKind.DropTable,
             rt.tableName,
@@ -657,17 +695,22 @@ func diffSchemaGraphs(before: SchemaGraph, after: SchemaGraph) -> SchemaDiff {
         ))
     }
 
-    # Existing tables present in both graphs
-    for i in range(len(after.tables)) {
-        at = after.tables[i]
-        btOpt = before.findTable(at.tableName)
-        if btOpt == nil { continue }
-        bt = btOpt as TableMeta
+    # Existing tables present in both graphs (O(1) paired from merge walk, fast positional column match)
+    for i in range(len(sharedAfter)) {
+        at = sharedAfter[i]
+        bt = sharedBefore[i]
 
         # Columns added or altered
-        for ci in range(len(at.columns)) {
+        bColCount = len(bt.columns)
+        aColCount = len(at.columns)
+        for ci in range(aColCount) {
             ac = at.columns[ci]
-            bcOpt = bt.findColumn(ac.columnName)
+            bcOpt: ColumnMeta? = nil
+            if ci < bColCount && bt.columns[ci].columnName == ac.columnName {
+                bcOpt = bt.columns[ci]
+            } else {
+                bcOpt = bt.findColumn(ac.columnName)
+            }
             if bcOpt == nil {
                 needsDefault = !ac.nullable && len(ac.defaultExpr) == 0 && !ac.isPrimaryKey
                 warn = ""
@@ -689,26 +732,28 @@ func diffSchemaGraphs(before: SchemaGraph, after: SchemaGraph) -> SchemaDiff {
                 continue
             }
             bc = bcOpt as ColumnMeta
-            oldT = effectiveColType(bc)
-            newT = effectiveColType(ac)
-            if oldT != newT {
-                narrow = isNarrowingTypeChange(bc, ac)
-                warn = ""
-                guide = ""
-                if narrow {
-                    warn = "Narrowing type change on '" + at.tableName + "." + ac.columnName + "' (" + oldT + " -> " + newT + ") may truncate or reject data"
-                    guide = "1) Add a new column with target type; 2) Dual-write & backfill; 3) Switch reads and drop old column."
+            if bc.sqlType != ac.sqlType || bc.rawSqlType != ac.rawSqlType {
+                oldT = effectiveColType(bc)
+                newT = effectiveColType(ac)
+                if oldT != newT {
+                    narrow = isNarrowingTypeChange(bc, ac)
+                    warn = ""
+                    guide = ""
+                    if narrow {
+                        warn = "Narrowing type change on '" + at.tableName + "." + ac.columnName + "' (" + oldT + " -> " + newT + ") may truncate or reject data"
+                        guide = "1) Add a new column with target type; 2) Dual-write & backfill; 3) Switch reads and drop old column."
+                    }
+                    ops.push(SchemaDiffOp(
+                        DiffOpKind.AlterColumnType,
+                        at.tableName,
+                        ac.columnName,
+                        oldT,
+                        newT,
+                        narrow,
+                        warn,
+                        guide
+                    ))
                 }
-                ops.push(SchemaDiffOp(
-                    DiffOpKind.AlterColumnType,
-                    at.tableName,
-                    ac.columnName,
-                    oldT,
-                    newT,
-                    narrow,
-                    warn,
-                    guide
-                ))
             }
             if bc.nullable != ac.nullable {
                 becomingNotNull = bc.nullable && !ac.nullable && len(ac.defaultExpr) == 0
@@ -745,10 +790,16 @@ func diffSchemaGraphs(before: SchemaGraph, after: SchemaGraph) -> SchemaDiff {
             }
         }
 
-        # Columns dropped (destructive)
-        for ci in range(len(bt.columns)) {
+        # Columns dropped (destructive) — fast positional check avoids O(C^2)
+        for ci in range(bColCount) {
             bc = bt.columns[ci]
-            if at.findColumn(bc.columnName) == nil {
+            stillExists = false
+            if ci < aColCount && at.columns[ci].columnName == bc.columnName {
+                stillExists = true
+            } else if at.findColumn(bc.columnName) != nil {
+                stillExists = true
+            }
+            if !stillExists {
                 ops.push(SchemaDiffOp(
                     DiffOpKind.DropColumn,
                     at.tableName,
@@ -762,62 +813,82 @@ func diffSchemaGraphs(before: SchemaGraph, after: SchemaGraph) -> SchemaDiff {
             }
         }
 
-        # Indexes diff
-        beforeIdxMap = Map<str, IndexMeta>()
-        for ii in range(len(bt.indexes)) { beforeIdxMap[bt.indexes[ii].name] = bt.indexes[ii] }
-        afterIdxMap = Map<str, IndexMeta>()
-        for ii in range(len(at.indexes)) { afterIdxMap[at.indexes[ii].name] = at.indexes[ii] }
+        # Indexes diff (fast-path when identical single index or both empty)
+        if len(bt.indexes) > 0 || len(at.indexes) > 0 {
+            if len(bt.indexes) == 1 && len(at.indexes) == 1 && bt.indexes[0].name == at.indexes[0].name && bt.indexes[0].unique == at.indexes[0].unique && bt.indexes[0].whereClause == at.indexes[0].whereClause && len(bt.indexes[0].columns) == len(at.indexes[0].columns) {
+                sameCols = true
+                for ci in range(len(bt.indexes[0].columns)) {
+                    if bt.indexes[0].columns[ci] != at.indexes[0].columns[ci] {
+                        sameCols = false
+                        break
+                    }
+                }
+                if !sameCols {
+                    ops.push(SchemaDiffOp(DiffOpKind.DropIndex, at.tableName, bt.indexes[0].name, indexSignature(bt.indexes[0]), "", false))
+                    ops.push(SchemaDiffOp(DiffOpKind.AddIndex, at.tableName, at.indexes[0].name, "", indexSignature(at.indexes[0]), false))
+                }
+            } else {
+                beforeIdxMap = Map<str, IndexMeta>()
+                for ii in range(len(bt.indexes)) { beforeIdxMap[bt.indexes[ii].name] = bt.indexes[ii] }
+                afterIdxMap = Map<str, IndexMeta>()
+                for ii in range(len(at.indexes)) { afterIdxMap[at.indexes[ii].name] = at.indexes[ii] }
 
-        for ii in range(len(bt.indexes)) {
-            bi = bt.indexes[ii]
-            if !afterIdxMap.has(bi.name) || indexSignature(afterIdxMap[bi.name]) != indexSignature(bi) {
-                ops.push(SchemaDiffOp(DiffOpKind.DropIndex, at.tableName, bi.name, indexSignature(bi), "", false))
-            }
-        }
-        for ii in range(len(at.indexes)) {
-            ai = at.indexes[ii]
-            if !beforeIdxMap.has(ai.name) || indexSignature(beforeIdxMap[ai.name]) != indexSignature(ai) {
-                ops.push(SchemaDiffOp(DiffOpKind.AddIndex, at.tableName, ai.name, "", indexSignature(ai), false))
+                for ii in range(len(bt.indexes)) {
+                    bi = bt.indexes[ii]
+                    if !afterIdxMap.has(bi.name) || indexSignature(afterIdxMap[bi.name]) != indexSignature(bi) {
+                        ops.push(SchemaDiffOp(DiffOpKind.DropIndex, at.tableName, bi.name, indexSignature(bi), "", false))
+                    }
+                }
+                for ii in range(len(at.indexes)) {
+                    ai = at.indexes[ii]
+                    if !beforeIdxMap.has(ai.name) || indexSignature(beforeIdxMap[ai.name]) != indexSignature(ai) {
+                        ops.push(SchemaDiffOp(DiffOpKind.AddIndex, at.tableName, ai.name, "", indexSignature(ai), false))
+                    }
+                }
             }
         }
 
         # Foreign keys diff
-        beforeFkMap = Map<str, ForeignKeyMeta>()
-        for fi in range(len(bt.foreignKeys)) { beforeFkMap[fkSignature(bt.foreignKeys[fi])] = bt.foreignKeys[fi] }
-        afterFkMap = Map<str, ForeignKeyMeta>()
-        for fi in range(len(at.foreignKeys)) { afterFkMap[fkSignature(at.foreignKeys[fi])] = at.foreignKeys[fi] }
+        if len(bt.foreignKeys) > 0 || len(at.foreignKeys) > 0 {
+            beforeFkMap = Map<str, ForeignKeyMeta>()
+            for fi in range(len(bt.foreignKeys)) { beforeFkMap[fkSignature(bt.foreignKeys[fi])] = bt.foreignKeys[fi] }
+            afterFkMap = Map<str, ForeignKeyMeta>()
+            for fi in range(len(at.foreignKeys)) { afterFkMap[fkSignature(at.foreignKeys[fi])] = at.foreignKeys[fi] }
 
-        for fi in range(len(bt.foreignKeys)) {
-            bfk = bt.foreignKeys[fi]
-            sig = fkSignature(bfk)
-            if !afterFkMap.has(sig) {
-                ops.push(SchemaDiffOp(DiffOpKind.DropForeignKey, at.tableName, bfk.column, sig, "", false))
+            for fi in range(len(bt.foreignKeys)) {
+                bfk = bt.foreignKeys[fi]
+                sig = fkSignature(bfk)
+                if !afterFkMap.has(sig) {
+                    ops.push(SchemaDiffOp(DiffOpKind.DropForeignKey, at.tableName, bfk.column, sig, "", false))
+                }
             }
-        }
-        for fi in range(len(at.foreignKeys)) {
-            afk = at.foreignKeys[fi]
-            sig = fkSignature(afk)
-            if !beforeFkMap.has(sig) {
-                ops.push(SchemaDiffOp(DiffOpKind.AddForeignKey, at.tableName, afk.column, "", sig, false))
+            for fi in range(len(at.foreignKeys)) {
+                afk = at.foreignKeys[fi]
+                sig = fkSignature(afk)
+                if !beforeFkMap.has(sig) {
+                    ops.push(SchemaDiffOp(DiffOpKind.AddForeignKey, at.tableName, afk.column, "", sig, false))
+                }
             }
         }
 
         # Check constraints diff
-        beforeChkMap = Map<str, CheckMeta>()
-        for ki in range(len(bt.checks)) { beforeChkMap[bt.checks[ki].name] = bt.checks[ki] }
-        afterChkMap = Map<str, CheckMeta>()
-        for ki in range(len(at.checks)) { afterChkMap[at.checks[ki].name] = at.checks[ki] }
+        if len(bt.checks) > 0 || len(at.checks) > 0 {
+            beforeChkMap = Map<str, CheckMeta>()
+            for ki in range(len(bt.checks)) { beforeChkMap[bt.checks[ki].name] = bt.checks[ki] }
+            afterChkMap = Map<str, CheckMeta>()
+            for ki in range(len(at.checks)) { afterChkMap[at.checks[ki].name] = at.checks[ki] }
 
-        for ki in range(len(bt.checks)) {
-            bck = bt.checks[ki]
-            if !afterChkMap.has(bck.name) || afterChkMap[bck.name].expr != bck.expr {
-                ops.push(SchemaDiffOp(DiffOpKind.DropCheck, at.tableName, bck.name, bck.expr, "", false))
+            for ki in range(len(bt.checks)) {
+                bck = bt.checks[ki]
+                if !afterChkMap.has(bck.name) || afterChkMap[bck.name].expr != bck.expr {
+                    ops.push(SchemaDiffOp(DiffOpKind.DropCheck, at.tableName, bck.name, bck.expr, "", false))
+                }
             }
-        }
-        for ki in range(len(at.checks)) {
-            ack = at.checks[ki]
-            if !beforeChkMap.has(ack.name) || beforeChkMap[ack.name].expr != ack.expr {
-                ops.push(SchemaDiffOp(DiffOpKind.AddCheck, at.tableName, ack.name, "", ack.expr, false))
+            for ki in range(len(at.checks)) {
+                ack = at.checks[ki]
+                if !beforeChkMap.has(ack.name) || beforeChkMap[ack.name].expr != ack.expr {
+                    ops.push(SchemaDiffOp(DiffOpKind.AddCheck, at.tableName, ack.name, "", ack.expr, false))
+                }
             }
         }
     }
@@ -1002,12 +1073,14 @@ func compileDiffDdl(diff: SchemaDiff, dialectKind: int, opts: DdlOptions = DdlOp
     isSqliteFamily = dialectKind == DialectKind.Sqlite || dialectKind == DialectKind.LibSql
 
     # Track tables that need full SQLite table-recreation (so multiple column edits emit one clean rebuild)
+    hasSqliteRebuild = false
     sqliteRebuildTables = Map<str, int>()
     if isSqliteFamily {
         for i in range(len(diff.ops)) {
             op = diff.ops[i]
             if op.kind == DiffOpKind.DropColumn || op.kind == DiffOpKind.AlterColumnType || op.kind == DiffOpKind.AlterColumnNullable || op.kind == DiffOpKind.AlterColumnDefault || op.kind == DiffOpKind.AddForeignKey || op.kind == DiffOpKind.DropForeignKey || op.kind == DiffOpKind.AddCheck || op.kind == DiffOpKind.DropCheck {
                 sqliteRebuildTables[op.tableName] = 1
+                hasSqliteRebuild = true
             }
         }
     }
@@ -1015,7 +1088,7 @@ func compileDiffDdl(diff: SchemaDiff, dialectKind: int, opts: DdlOptions = DdlOp
     rebuiltDone = Map<str, int>()
     for i in range(len(diff.ops)) {
         op = diff.ops[i]
-        if isSqliteFamily && sqliteRebuildTables.has(op.tableName) {
+        if hasSqliteRebuild && sqliteRebuildTables.has(op.tableName) {
             if !rebuiltDone.has(op.tableName) {
                 rebuiltDone[op.tableName] = 1
                 btOpt = diff.beforeGraph.findTable(op.tableName)

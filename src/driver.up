@@ -8,6 +8,7 @@ import {
     OrmErrorKind,
     ResultSet,
     Row,
+    SqlType,
     SqlValue,
     emptyResultSet,
     ormErr,
@@ -200,6 +201,68 @@ class RowReader {
     }
 }
 
+## Zero-boxing positional statement parameter binder used by high-throughput batch DML and prepared statements.
+class StmtBinder {
+    collected: List<SqlValue>
+
+    ## Construct a fallback StmtBinder collecting SqlValues into a list (overridden by native drivers for zero-copy C-ABI binding).
+    func init() {
+        this.collected = List<SqlValue>()
+    }
+
+    ## Reset the binder before binding a new row or batch.
+    virtual func reset() {
+        this.collected = List<SqlValue>()
+    }
+
+    ## Bind a 64-bit integer at 1-based parameter position `idx`.
+    ##
+    ## @param idx 1-based parameter index.
+    ## @param val 64-bit integer value.
+    virtual func bindInt(idx: int, val: int) {
+        this.collected.push(sqlInt(val))
+    }
+
+    ## Bind a 64-bit float at 1-based parameter position `idx`.
+    ##
+    ## @param idx 1-based parameter index.
+    ## @param val 64-bit floating-point value.
+    virtual func bindFloat(idx: int, val: float) {
+        this.collected.push(SqlValue(SqlType.Float64, false, 0, val, "", nil))
+    }
+
+    ## Bind a UTF-8 string at 1-based parameter position `idx`.
+    ##
+    ## @param idx 1-based parameter index.
+    ## @param val String value.
+    virtual func bindStr(idx: int, val: str) {
+        this.collected.push(SqlValue(SqlType.Str, false, 0, 0.0, val, nil))
+    }
+
+    ## Bind a boolean at 1-based parameter position `idx`.
+    ##
+    ## @param idx 1-based parameter index.
+    ## @param val Boolean value.
+    virtual func bindBool(idx: int, val: bool) {
+        this.collected.push(SqlValue(SqlType.Bool, val, 0, 0.0, "", nil))
+    }
+
+    ## Bind SQL NULL at 1-based parameter position `idx`.
+    ##
+    ## @param idx 1-based parameter index.
+    virtual func bindNull(idx: int) {
+        this.collected.push(SqlValue(SqlType.Null, false, 0, 0.0, "", nil))
+    }
+
+    ## Bind binary bytes at 1-based parameter position `idx`.
+    ##
+    ## @param idx 1-based parameter index.
+    ## @param val Bytes buffer.
+    virtual func bindBytes(idx: int, val: Bytes) {
+        this.collected.push(SqlValue(SqlType.Bytes, false, 0, 0.0, "", val))
+    }
+}
+
 ## Abstract base contract implemented by every `up.orm` database driver.
 abstract class DbDriver {
     ## Return the DialectKind associated with this driver.
@@ -249,6 +312,36 @@ abstract class DbDriver {
         if rOpt == nil { return false }
         onRow(RowReader(rOpt))
         return true
+    }
+
+    ## Stream rows for a SQL query whose parameters are a slice of integers `[startIdx, endIdx)` without SqlValue boxing when supported.
+    ##
+    ## @param sql Compiled parameterized SQL query.
+    ## @param keys Source integer key list.
+    ## @param startIdx Inclusive start offset into `keys`.
+    ## @param endIdx Exclusive end offset into `keys`.
+    ## @param onRow Callback invoked once per result row.
+    virtual func queryEachInts(sql: str, keys: List<int>, startIdx: int, endIdx: int, onRow: (RowReader) -> nil) {
+        params = List<SqlValue>()
+        for i in range(startIdx, endIdx) {
+            params.push(sqlInt(keys[i]))
+        }
+        this.queryEach(sql, params, onRow)
+    }
+
+    ## Execute a compiled DML statement directly using a zero-boxing StmtBinder callback.
+    ##
+    ## @param sql Compiled parameterized SQL statement.
+    ## @param bindFn Callback binding positional parameters into the provided StmtBinder.
+    ## @return ExecResult with affected row count.
+    virtual func executeWithBinder(sql: str, bindFn: (StmtBinder) -> nil) -> ExecResult {
+        b = StmtBinder()
+        bindFn(b)
+        return this.execute(sql, b.collected)
+    }
+
+    ## Invalidate any native prepared-statement cache held by this driver (invoked automatically after DDL).
+    virtual func invalidateStmtCache() {
     }
 
     ## Execute a parameterized DML/DDL SQL statement returning affected row metadata.

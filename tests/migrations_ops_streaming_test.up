@@ -1,0 +1,324 @@
+# up.orm: Migrations lifecycle, destructive guard, drift/checksum tamper, post-DDL stmt cache invalidation, and bounded-memory chunk streaming tests
+
+import bytes
+import {
+    ColumnMeta,
+    DdlOptions,
+    DialectKind,
+    IndexMeta,
+    Migration,
+    Migrator,
+    ResultSet,
+    Row,
+    RowReader,
+    SchemaGraph,
+    SqlType,
+    SqlValue,
+    StmtBinder,
+    TableMeta,
+    col,
+    compileDiffDdl,
+    dbMemory,
+    dbSqlite,
+    diffSchemaGraphs,
+    introspectDatabase,
+    sqlInt,
+    sqlStr,
+    validateTableMeta
+} from mod
+import { SqliteDriver } from drivers.sqlite
+
+## Mutable accumulator for RowReader and chunk streaming callbacks in tests.
+class OpsStreamAcc {
+    label: str
+    score: int
+    chunks: int
+    idSum: int
+
+    ## Create a zeroed OpsStreamAcc.
+    func init() {
+        this.label = ""
+        this.score = 0
+        this.chunks = 0
+        this.idSum = 0
+    }
+}
+
+## Verify full real-DB migration roundtrip (create, add column, rename, alter column via SQLite 12-step rebuild, index, FK) + DOWN rollback.
+test "migrations ops: real SQLite DDL lifecycle, table recreation, DOWN rollback, drift & tamper guard" {
+    v1 = TableMeta("Item", "items")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("name", "name", SqlType.Str, false))
+        .addColumn(ColumnMeta("price", "price", SqlType.Int64, false).withDefault("0"))
+
+    v2 = TableMeta("Item", "items")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("name", "name", SqlType.Str, false))
+        .addColumn(ColumnMeta("price", "price", SqlType.Float64, false).withDefault("0"))
+        .addColumn(ColumnMeta("sku", "sku", SqlType.Str, true))
+        .addIndex(IndexMeta("idx_items_sku", ["sku"], true))
+
+    g1 = SchemaGraph("v1", DialectKind.Sqlite, [v1])
+    g2 = SchemaGraph("v2", DialectKind.Sqlite, [v2])
+    diff12 = diffSchemaGraphs(g1, g2)
+    assertTrue(!diff12.isEmpty())
+    plan12 = compileDiffDdl(diff12, DialectKind.Sqlite)
+
+    # Destructive diff (dropping column + dropping table) must be blocked without allowDestructive
+    v3 = TableMeta("Item", "items")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("name", "name", SqlType.Str, false))
+    g3 = SchemaGraph("v3", DialectKind.Sqlite, [v3])
+    diffDestructive = diffSchemaGraphs(g2, g3)
+    assertTrue(diffDestructive.hasDestructive())
+    blocked = false
+    try { _ = compileDiffDdl(diffDestructive, DialectKind.Sqlite) } catch e { blocked = e.message().contains("--allow-destructive") && e.message().contains("Expand-Contract") }
+    assertTrue(blocked)
+    allowedPlan = compileDiffDdl(diffDestructive, DialectKind.Sqlite, DdlOptions(true))
+    assertTrue(len(allowedPlan.upSql) > 0)
+
+    with dbSqlite(":memory:") as db {
+        m1 = Migration("20260101_001", "create_items", [db.dialect().compileCreateTable(v1, true)], ["DROP TABLE IF EXISTS \"items\""])
+        m2 = Migration("20260102_002", "evolve_items", plan12.upSql, plan12.downSql)
+
+        mig = Migrator(db)
+        mig.add(m1)
+        mig.add(m2)
+
+        # Dry-run preview must not mutate schema
+        preview = mig.dryRun()
+        assertEq(len(preview.pendingVersions), 2)
+        assertEq(len(introspectDatabase(db).tables), 0)
+
+        # Apply m1, seed data, then apply m2 (triggers SQLite 12-step table recreation preserving rows!)
+        assertEq(len(mig.migrateTo("20260101_001")), 1)
+        _ = db.rawExec("INSERT INTO \"items\" (\"id\", \"name\", \"price\") VALUES (1, 'Keyboard', 120)", List<SqlValue>())
+        assertEq(len(mig.migrateUp()), 1)
+
+        # Verify preserved row + new column + zero schema drift against g2
+        row = db.findById("items", 1) as Row
+        assertEq(row.getStr("name"), "Keyboard")
+        assertTrue(row.isNull("sku"))
+        liveGraph = introspectDatabase(db)
+        assertTrue(liveGraph.findTable("items") != nil)
+        assertTrue((liveGraph.findTable("items") as TableMeta).findColumn("sku") != nil)
+
+        # Tamper detection: mutating an applied migration SQL must fail verify()
+        tampered = Migrator(db)
+        tampered.add(Migration("20260101_001", "create_items", ["CREATE TABLE \"items\" (\"id\" INTEGER PRIMARY KEY)"], ["DROP TABLE \"items\""]))
+        tampered.add(m2)
+        tamperHit = false
+        try { tampered.verify() } catch e { tamperHit = e.message().contains("checksum") }
+        assertTrue(tamperHit)
+
+        # Rollback m2 via migrateDown(1) and verify row still preserved
+        assertEq(len(mig.migrateDown(1)), 1)
+        assertEq(db.query("items").count(), 1)
+        assertEq(len(mig.migrateUp()), 1)
+    }
+}
+
+## Verify automatic Prepared Statement cache invalidation after DDL and bounded-memory chunk streaming + zero-boxing batch DML.
+test "ops: post-DDL statement cache invalidation, eachChunk streaming, PreparedQuery & zero-boxing batch DML" {
+    records = TableMeta("Record", "records")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("label", "label", SqlType.Str, false))
+        .addColumn(ColumnMeta("score", "score", SqlType.Int64, false))
+        .addColumn(ColumnMeta("version", "version", SqlType.Int64, false).versioned())
+
+    with dbSqlite(":memory:") as db {
+        db.createTable(records, true)
+
+        # Zero-boxing batch insert of 600 rows
+        inserted = db.insertBatchDirect("records", ["id", "label", "score", "version"], 600, 100, func(ri: int, base: int, b: StmtBinder) {
+            id = ri + 1
+            b.bindInt(base, id)
+            b.bindStr(base + 1, "rec_" + str(id))
+            b.bindInt(base + 2, id * 10)
+            b.bindInt(base + 3, 1)
+        })
+        assertEq(inserted, 600)
+
+        # Zero-boxing upsertDirect & updateVersionedDirect
+        _ = db.upsertDirect("records", ["id", "label", "score", "version"], ["id"], ["label"], func(b: StmtBinder) {
+            b.bindInt(1, 1)
+            b.bindStr(2, "rec_1_upserted")
+            b.bindInt(3, 10)
+            b.bindInt(4, 1)
+        })
+        _ = db.updateVersionedDirect("records", "id", "version", ["score"], func(b: StmtBinder) {
+            b.bindInt(1, 999)
+            b.bindInt(2, 2)
+            b.bindInt(3, 1)
+            b.bindInt(4, 1)
+        })
+
+        # PreparedQuery direct lookup (hit + miss) and db.prepare(sql)
+        pkStmt = db.prepareFindById("records")
+        acc = OpsStreamAcc()
+        found = pkStmt.queryOneIntEach(1, func(r: RowReader) {
+            acc.label = r.strAt(1)
+            acc.score = r.intAt(2)
+        })
+        assertTrue(found)
+        assertEq(acc.label, "rec_1_upserted")
+        assertEq(acc.score, 999)
+        assertTrue(!pkStmt.queryOneIntEach(999999, func(r: RowReader) { }))
+        rawPrep = db.prepare("SELECT COUNT(*) FROM \"records\"")
+        assertEq(rawPrep.all().rows[0].at(0).asInt(), 600)
+
+        # Optimistic lock conflict via updateVersionedDirect on SQLite
+        optConflict = false
+        try {
+            _ = db.updateVersionedDirect("records", "id", "version", ["score"], func(b: StmtBinder) {
+                b.bindInt(1, 111)
+                b.bindInt(2, 3)
+                b.bindInt(3, 1)
+                b.bindInt(4, 999)
+            })
+        } catch e {
+            optConflict = e.message().contains("OptimisticLockError")
+        }
+        assertTrue(optConflict)
+
+        # Constraint violation via executeWithBinder on SQLite
+        dupBindErr = false
+        try {
+            _ = db.router.primary.executeWithBinder("INSERT INTO \"records\" (\"id\", \"label\", \"score\", \"version\") VALUES (?, ?, ?, ?)", func(b: StmtBinder) {
+                b.bindInt(1, 1)
+                b.bindStr(2, "dup")
+                b.bindInt(3, 1)
+                b.bindInt(4, 1)
+            })
+        } catch e {
+            dupBindErr = e.message().contains("UniqueViolationError")
+        }
+        assertTrue(dupBindErr)
+
+        # Verify SQLite statement cache has cached entries, then verify DDL invalidates them cleanly
+        drv = db.router.primary as SqliteDriver
+        assertTrue(len(drv.stmtOrder) > 0)
+        _ = db.rawExec("ALTER TABLE \"records\" ADD COLUMN \"tag\" TEXT DEFAULT 'ok'", List<SqlValue>())
+        assertEq(len(drv.stmtOrder), 0)
+
+        # Re-query after DDL sees the newly added column cleanly without stale cached schema
+        afterDdl = db.findById("records", 1) as Row
+        assertEq(afterDdl.getStr("tag"), "ok")
+
+        # Bounded-memory chunk streaming (600 rows in chunks of 75 = 8 chunks)
+        streamed = db.query("records").orderBy("id").eachChunk(75, func(cIdx: int, chunk: ResultSet) {
+            acc.chunks += 1
+            for i in range(chunk.rowCount()) {
+                acc.idSum += chunk.rows[i].getInt("id")
+            }
+        })
+        assertEq(streamed, 600)
+        assertEq(acc.chunks, 8)
+        assertEq(acc.idSum, 180300)
+
+        # Exercise PreparedQuery.eachRow, eachRowWith, all(), preloadIntIn (SQLite direct int binding), and all StmtBinder types
+        pq = db.query("records").filter(col("id").ltInt(4)).orderBy("id").prepare()
+        assertEq(pq.all().rowCount(), 3)
+        assertEq(pq.all([sqlInt(3)]).rowCount(), 2)
+        pqAcc = OpsStreamAcc()
+        pq.eachRow(func(r: RowReader) { pqAcc.chunks += 1 })
+        assertEq(pqAcc.chunks, 3)
+        pq.eachRowWith([sqlInt(3)], func(r: RowReader) { pqAcc.score += r.intAt(0) })
+        assertEq(pqAcc.score, 3)
+
+        preAcc = OpsStreamAcc()
+        db.preloadIntIn("records", "id", [1, 2, 3, 4, 5], func(r: RowReader) {
+            preAcc.idSum += r.intAt(0)
+        }, 3)
+        assertEq(preAcc.idSum, 15)
+
+        # Exercise all SqliteStmtBinder typed setters (float, bool, null, bytes, reset)
+        typedTbl = TableMeta("TypedBind", "typed_bind")
+            .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+            .addColumn(ColumnMeta("flt", "flt", SqlType.Float64, false))
+            .addColumn(ColumnMeta("flg", "flg", SqlType.Bool, false))
+            .addColumn(ColumnMeta("opt", "opt", SqlType.Str, true))
+            .addColumn(ColumnMeta("raw", "raw", SqlType.Bytes, false))
+        db.createTable(typedTbl, true)
+        payload = bytes.alloc(2)
+        _ = payload.set(0, 65)
+        _ = payload.set(1, 66)
+        _ = db.insertBatchDirect("typed_bind", ["id", "flt", "flg", "opt", "raw"], 1, 10, func(ri: int, base: int, b: StmtBinder) {
+            b.reset()
+            b.bindInt(base, 1)
+            b.bindFloat(base + 1, 3.5)
+            b.bindBool(base + 2, true)
+            b.bindNull(base + 3)
+            b.bindBytes(base + 4, payload)
+        })
+        tRow = db.findById("typed_bind", 1) as Row
+        assertTrue(tRow.getFloat("flt") > 3.4 && tRow.getBool("flg") && tRow.isNull("opt"))
+        assertEq(tRow.getBytes("raw").len(), 2)
+    }
+
+    # Verify MemoryDriver parity for insertBatchDirect, upsertDirect, updateVersionedDirect, PreparedQuery, and StmtBinder fallback
+    with dbMemory() as mdb {
+        mdb.createTable(records, true)
+        _ = mdb.insertBatchDirect("records", ["id", "label", "score", "version"], 3, 2, func(ri: int, base: int, b: StmtBinder) {
+            b.bindInt(base, ri + 1)
+            b.bindStr(base + 1, "m_" + str(ri + 1))
+            b.bindInt(base + 2, (ri + 1) * 5)
+            b.bindInt(base + 3, 1)
+        })
+        _ = mdb.upsertDirect("records", ["id", "label", "score", "version"], ["id"], ["label"], func(b: StmtBinder) {
+            b.bindInt(1, 1)
+            b.bindStr(2, "m_1_up")
+            b.bindInt(3, 5)
+            b.bindInt(4, 1)
+        })
+        _ = mdb.updateVersionedDirect("records", "id", "version", ["score"], func(b: StmtBinder) {
+            b.bindInt(1, 55)
+            b.bindInt(2, 2)
+            b.bindInt(3, 1)
+            b.bindInt(4, 1)
+        })
+        mpq = mdb.prepareFindById("records")
+        mAcc = OpsStreamAcc()
+        assertTrue(mpq.queryOneIntEach(1, func(r: RowReader) { mAcc.score = r.intAt(2) }))
+        assertEq(mAcc.score, 55)
+
+        # Exercise uncached SQLite queryEachInts / executeWithBinder & cache invalidation paths
+        uncachedDrv = SqliteDriver(":memory:", 5000, false, true, 0)
+        _ = uncachedDrv.execute("CREATE TABLE t_uc (id INTEGER PRIMARY KEY, v TEXT)", List<SqlValue>())
+        _ = uncachedDrv.executeWithBinder("INSERT INTO t_uc (id, v) VALUES (?, ?)", func(b: StmtBinder) {
+            b.bindInt(1, 10)
+            b.bindStr(2, "uncached")
+        })
+        ucAcc = OpsStreamAcc()
+        uncachedDrv.queryEachInts("SELECT id, v FROM t_uc WHERE id IN (?)", [10], 0, 1, func(r: RowReader) {
+            ucAcc.score += r.intAt(0)
+            ucAcc.label = r.strAt(1)
+        })
+        assertEq(ucAcc.score, 10)
+        assertEq(ucAcc.label, "uncached")
+        uncachedDrv.invalidateStmtCache()
+        uncachedDrv.close()
+
+        # Verify DbDriver default queryEachInts / executeWithBinder / invalidateStmtCache on MemoryDriver
+        mDrv = mdb.router.primary
+        mDrv.invalidateStmtCache()
+        _ = mDrv.executeWithBinder("SELECT 1", func(b: StmtBinder) { })
+        mDrv.queryEachInts("SELECT 1", [1], 0, 1, func(r: RowReader) { })
+
+        # Fallback StmtBinder typed methods & schema validation edge codes
+        fb = StmtBinder()
+        fb.reset()
+        fb.bindFloat(1, 1.25)
+        fb.bindBool(2, false)
+        fb.bindNull(3)
+        fb.bindBytes(4, bytes.alloc(1))
+        assertEq(len(fb.collected), 4)
+
+        badMeta = TableMeta("Bad", "bad_tbl").inSchema("bad-schema!")
+            .addColumn(ColumnMeta("id", "id", SqlType.Int64, false))
+            .compositePrimaryKey(["id", "missing_col"])
+            .addCompositeForeignKey(["id"], "other", ["a", "b"])
+        assertTrue(!validateTableMeta(badMeta).isValid())
+        assertTrue(!badMeta.foreignKeys[0].isComposite())
+    }
+}

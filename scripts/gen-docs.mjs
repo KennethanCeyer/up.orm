@@ -19,159 +19,196 @@ const refMdPath = path.join(repoRoot, "docs", "REFERENCE.md");
 const refUpxPath = path.join(repoRoot, "website", "src", "data", "reference.upx");
 const checkMode = process.argv.includes("--check");
 
+const REFERENCE_GROUPS = [
+  "Core & Types",
+  "Schema & Reflection",
+  "Query & upquery",
+  "Dialects",
+  "Drivers",
+  "Transactions, Pools & Hooks",
+  "Migrations & ERD",
+  "Testing Toolkit"
+];
+
 const MODULE_META = [
   {
     id: "mod",
+    group: "Core & Types",
     file: "mod.up",
     title: "Package Entry Point",
     summary: "Unified re-export of all up.orm subsystems and package version metadata."
   },
   {
     id: "types",
+    group: "Core & Types",
     file: "types.up",
     title: "Core SQL Types, Values & Cursors",
-    summary: "12-kind SqlValue type system, OrmError taxonomy, IsolationLevel, LockMode, Row, ResultSet columnar cursor, ExecResult, and HydratedRow."
+    summary: "12-kind SqlValue type system, granular OrmError taxonomy, ExplainPlan, IsolationLevel, LockMode, Row, ResultSet columnar cursor, ExecResult, and nested HydratedRow."
   },
   {
     id: "schema",
+    group: "Schema & Reflection",
     file: "schema.up",
     title: "Declarative Schema & Compile-Time Reflection",
-    summary: "Compile-time @ annotation reflection via reflect, TableMeta/ColumnMeta/IndexMeta/ForeignKeyMeta/RelationMeta builders, validation, and AEAD field encryption."
+    summary: "Compile-time @ annotation reflection via reflect, schema namespaces, composite PK/FK/UNIQUE, expression/partial indexes, schema validation, and AEAD field encryption."
   },
   {
     id: "query",
+    group: "Query & upquery",
     file: "query.up",
-    title: "Query AST, Fluent QueryBuilder & upquery Pushdown",
-    summary: "Compositional Expr AST, QuerySpec IR, left-to-right QueryBuilder, UpQueryProvider/QueryableTable pushdown protocol, and in-memory expression/aggregate evaluators."
+    title: "Query AST, Fluent QueryBuilder & Set Operations",
+    summary: "Compositional Expr AST, QuerySpec IR, UNION/INTERSECT/EXCEPT set ops, aggregate FILTER (WHERE), window frames, JSON path extraction, and in-memory evaluators."
+  },
+  {
+    id: "upquery",
+    group: "Query & upquery",
+    file: "upquery.up",
+    title: "Native upquery SQL Pushdown",
+    summary: "First-class @upqueryProvider SQL pushdown compiler lowering native up v0.4.2 upquery clauses into parameterized multi-dialect DbQuery pipelines."
   },
   {
     id: "dialect",
+    group: "Dialects",
     file: "dialect.up",
     title: "SQL Dialect Compiler Core",
-    summary: "Abstract SqlDialect base class compiling parameterized SELECT, JOIN, CTE, Window, Subquery, INSERT, UPSERT, UPDATE, DELETE, and DDL statements."
+    summary: "Abstract SqlDialect base class compiling parameterized SELECT, JOIN, CTE, Window, Subquery, Set Ops, INSERT, UPSERT, UPDATE, DELETE, EXPLAIN, and DDL statements."
   },
   {
     id: "dialects-sqlite",
+    group: "Dialects",
     file: "dialects/sqlite.up",
     title: "SQLite 3 Dialect",
-    summary: "SQLite 3 SQL dialect (? placeholders, double-quote escaping, ON CONFLICT, RETURNING, JSON1)."
+    summary: "SQLite 3 SQL dialect (? placeholders, double-quote escaping, ON CONFLICT, RETURNING, JSON1, EXPLAIN QUERY PLAN)."
   },
   {
     id: "dialects-postgres",
+    group: "Dialects",
     file: "dialects/postgres.up",
     title: "PostgreSQL Dialect",
-    summary: "PostgreSQL SQL dialect ($1..$n placeholders, DISTINCT ON, ON CONFLICT, RETURNING, JSONB, SKIP LOCKED)."
+    summary: "PostgreSQL SQL dialect ($1..$n placeholders, DISTINCT ON, ON CONFLICT, RETURNING, JSONB #>>, SKIP LOCKED, EXPLAIN ANALYZE)."
   },
   {
     id: "dialects-mysql",
+    group: "Dialects",
     file: "dialects/mysql.up",
     title: "MySQL 8 & MariaDB Dialects",
     summary: "MySQL 8 and MariaDB SQL dialects (? placeholders, backtick quoting, ON DUPLICATE KEY UPDATE, MariaDB RETURNING)."
   },
   {
     id: "dialects-mssql",
+    group: "Dialects",
     file: "dialects/mssql.up",
     title: "Microsoft SQL Server Dialect",
     summary: "T-SQL dialect ([ident] quoting, @p1..@pn parameters, OFFSET/FETCH, OUTPUT INSERTED, MERGE INTO, UPDLOCK/READPAST)."
   },
   {
     id: "dialects-oracle",
+    group: "Dialects",
     file: "dialects/oracle.up",
     title: "Oracle Database Dialect",
-    summary: "Oracle SQL dialect (:1..:n placeholders, FETCH FIRST, MERGE INTO, IDENTITY/NUMBER/VARCHAR2/CLOB/RAW)."
+    summary: "Oracle SQL dialect (:1..:n placeholders, FETCH FIRST, MERGE INTO, MINUS, IDENTITY/NUMBER/VARCHAR2/CLOB/RAW)."
   },
   {
     id: "dialects-extras",
+    group: "Dialects",
     file: "dialects/extras.up",
     title: "DuckDB, CockroachDB, LibSQL & Memory Dialects",
     summary: "OLAP DuckDB, CockroachDB, LibSQL/Turso, and Pure-up Memory SQL dialects plus unified dialectFor factory."
   },
   {
     id: "driver",
+    group: "Drivers",
     file: "driver.up",
-    title: "Driver Contract & DSN Parser",
-    summary: "Abstract DbDriver interface, structured execution hooks, introspection hook, and URI DSN parser."
+    title: "Driver Contract, RowReader, StmtBinder & DSN Parser",
+    summary: "Abstract DbDriver interface, zero-copy RowReader, zero-boxing StmtBinder, statement cache invalidation, and URI DSN parser."
   },
   {
     id: "drivers-memory",
+    group: "Drivers",
     file: "drivers/memory.up",
     title: "Pure-up In-Memory Driver",
-    summary: "Zero-dependency in-memory relational engine with full JOIN, GROUP BY, HAVING, Window, CTE, Subquery, and Transaction/Savepoint support."
+    summary: "Zero-dependency in-memory relational engine with JOIN, GROUP BY, HAVING, Window, CTE, Subquery, Set Ops, composite constraints, and Savepoints."
   },
   {
     id: "drivers-sqlite",
+    group: "Drivers",
     file: "drivers/sqlite.up",
     title: "Native SQLite 3 C-ABI Driver",
-    summary: "Lazy @c.extern dynamic-loading SQLite 3 driver across Linux, macOS, and Windows (winsqlite3.dll/sqlite3.dll) with WAL and prepared bindings."
+    summary: "Lazy @c.extern SQLite 3 driver across Linux, macOS, and Windows with WAL, native prepared-statement LRU cache, zero-copy RowReader, and StmtBinder."
   },
   {
     id: "drivers-postgres",
+    group: "Drivers",
     file: "drivers/postgres.up",
     title: "PostgreSQL Wire Protocol v3 Driver",
-    summary: "Pure-up TCP Wire Protocol v3 driver with Startup, SCRAM-SHA-256/MD5/Cleartext auth, Simple & Extended Query, COPY, and LISTEN/NOTIFY."
+    summary: "Pure-up TCP Wire Protocol v3 driver with Startup, NUL-safe SCRAM-SHA-256/MD5/Cleartext auth, Simple & Extended Query, COPY, and LISTEN/NOTIFY."
   },
   {
     id: "drivers-mysql",
+    group: "Drivers",
     file: "drivers/mysql.up",
     title: "MySQL 8 / MariaDB Wire Protocol Driver",
-    summary: "Pure-up TCP Wire Protocol driver supporting Handshake v10, caching_sha2_password, mysql_native_password, COM_PING, and COM_QUERY."
+    summary: "Pure-up TCP Wire Protocol driver supporting Handshake v10, caching_sha2_password fast-auth, mysql_native_password, COM_PING, and COM_QUERY."
   },
   {
     id: "drivers-mssql",
+    group: "Drivers",
     file: "drivers/mssql.up",
     title: "MSSQL TDS / ODBC Driver",
     summary: "Microsoft SQL Server TDS 7.4 packet framing utilities and lazy @c.extern ODBC driver."
   },
   {
     id: "drivers-oracle",
+    group: "Drivers",
     file: "drivers/oracle.up",
     title: "Oracle EZConnect / ODPI-C Driver",
     summary: "Oracle EZConnect URI builder and lazy @c.extern ODPI-C / OCI driver."
   },
   {
     id: "drivers-duckdb",
+    group: "Drivers",
     file: "drivers/duckdb.up",
     title: "DuckDB, CockroachDB & LibSQL Drivers",
     summary: "DuckDB @c.extern OLAP driver, CockroachDB driver with SQLSTATE 40001 serializable retry, and LibSQL/Turso driver."
   },
   {
-    id: "hooks",
-    file: "hooks.up",
-    title: "Lifecycle Hooks & Structured Query Logger",
-    summary: "before/after Insert/Update/Delete hooks with cancellation plus JSON QueryLogger with slow-query tracing."
+    id: "database",
+    group: "Transactions, Pools & Hooks",
+    file: "database.up",
+    title: "High-Level Database, Transactions, DbQuery & PreparedQuery",
+    summary: "Unified Database facade, RAII Transaction/SavepointScope, fluent DbQuery, multi-level nested preload, chunk streaming, PreparedQuery, zero-boxing batch DML, EXPLAIN, timeouts, and retry."
   },
   {
     id: "pool",
+    group: "Transactions, Pools & Hooks",
     file: "pool.up",
     title: "Connection Pool, Statement LRU & Replica Router",
-    summary: "upflow-safe ConnectionPool with RAII PoolLease, idle eviction, health checks, PreparedStmtLru cache, and read/write ReplicaRouter."
+    summary: "upflow-safe ConnectionPool with RAII PoolLease, proactive healthCheckAll, idle eviction, PreparedStmtLru cache, and read/write ReplicaRouter."
   },
   {
-    id: "database",
-    file: "database.up",
-    title: "High-Level Database, Transactions & DbQuery",
-    summary: "Unified Database facade, RAII Transaction/SavepointScope, fluent DbQuery, bulk insertMany, upsert, optimistic locking, soft delete, and N+1-free preloading."
-  },
-  {
-    id: "upquery",
-    file: "upquery.up",
-    title: "Native upquery SQL Pushdown",
-    summary: "First-class @upqueryProvider SQL pushdown compiler lowering native up v0.4.2 upquery clauses into parameterized multi-dialect DbQuery pipelines."
+    id: "hooks",
+    group: "Transactions, Pools & Hooks",
+    file: "hooks.up",
+    title: "Lifecycle Hooks, Slow-Query Tracing & Masked Logger",
+    summary: "before/after Insert/Update/Delete hooks with cancellation plus structured JSON QueryLogger with slow-query callbacks and automatic sensitive parameter masking."
   },
   {
     id: "migrations-graph",
+    group: "Migrations & ERD",
     file: "migrations/graph.up",
     title: "Schema Snapshots, AST Diff & All-Dialect DDL",
-    summary: "Normalized SchemaGraph (JSON/TOML), structural AST Diff with destructive safety guards and Expand-Contract guidance, and multi-dialect UP/DOWN DDL compiler including SQLite table recreation."
+    summary: "Normalized SchemaGraph (JSON/TOML), O(T) merge AST Diff with destructive safety guards and Expand-Contract guidance, and multi-dialect UP/DOWN DDL compiler."
   },
   {
     id: "migrations-migrator",
+    group: "Migrations & ERD",
     file: "migrations/migrator.up",
-    title: "Migrator, Locking, Introspection & ERD Export",
-    summary: "Versioned Migrator with SHA-256 checksum verification, distributed locking, rollback/squash, live DB introspection, .up model codegen, and Mermaid/DOT ERD exporters."
+    title: "Migrator, Locking, Dry-Run, Introspection & ERD Export",
+    summary: "Versioned Migrator with SHA-256 checksum verification, distributed locking, dry-run previews, rollback/squash, live DB introspection, .up model codegen, and Mermaid/DOT ERD exporters."
   },
   {
     id: "testing-toolkit",
+    group: "Testing Toolkit",
     file: "testing/toolkit.up",
     title: "Testing Toolkit (Sandbox, Factories, QuerySpy, Faults)",
     summary: "Zero-setup inMemoryDb, IsolatedTx rollback sandbox, deterministic ModelFactory/Seeder/Fixtures, QuerySpy + N+1 detector, Fault Injection, and Migration Roundtrip tester."
@@ -522,6 +559,7 @@ function generateMarkdown(modules, stats) {
 function generateUpxData(modules, stats) {
   const modSummary = modules.map((m) => ({
     id: m.id,
+    group: m.group,
     file: `src/${m.file}`,
     title: m.title,
     summary: m.summary,
@@ -534,6 +572,7 @@ function generateUpxData(modules, stats) {
       items.push({
         id: s.id,
         module: s.module,
+        group: m.group,
         moduleTitle: s.moduleTitle,
         file: s.file,
         line: s.line,
@@ -552,11 +591,20 @@ function generateUpxData(modules, stats) {
   return [
     "// AUTO-GENERATED by scripts/gen-docs.mjs from src/**/*.up docstrings. Do not edit by hand.",
     "",
+    `export const REFERENCE_GROUPS = ${JSON.stringify(REFERENCE_GROUPS)}`,
+    "",
     `export const REFERENCE_STATS = ${JSON.stringify(stats, null, 4)}`,
     "",
-    `export const REFERENCE_MODULES = ${JSON.stringify(modSummary, null, 4)}`,
+    `export const REFERENCE_MODULES = ${JSON.stringify(modSummary, null, 2)}`,
     "",
-    `export const REFERENCE_ITEMS = ${JSON.stringify(items, null, 4)}`,
+    `export const REFERENCE_ITEMS = ${JSON.stringify(items)}`,
+    "",
+    "export func findReferenceModule(slug) {",
+    "    for (let i = 0; i < REFERENCE_MODULES.length; i = i + 1) {",
+    "        if REFERENCE_MODULES[i].id === slug { return REFERENCE_MODULES[i] }",
+    "    }",
+    "    return REFERENCE_MODULES[0]",
+    "}",
     ""
   ].join("\n");
 }

@@ -58,7 +58,11 @@ enum OrmErrorKind {
     Cancelled,
     Migration,
     QueryTimeout,
-    BindMismatch
+    BindMismatch,
+    UniqueViolation,
+    ForeignKeyViolation,
+    NotNullViolation,
+    CheckViolation
 }
 
 ## Return the numeric exit/error code for an OrmErrorKind variant.
@@ -91,8 +95,41 @@ func ormErrorKindName(kind: int) -> str {
         OrmErrorKind.Migration => return "MigrationError"
         OrmErrorKind.QueryTimeout => return "QueryTimeoutError"
         OrmErrorKind.BindMismatch => return "BindMismatchError"
+        OrmErrorKind.UniqueViolation => return "UniqueViolationError"
+        OrmErrorKind.ForeignKeyViolation => return "ForeignKeyViolationError"
+        OrmErrorKind.NotNullViolation => return "NotNullViolationError"
+        OrmErrorKind.CheckViolation => return "CheckViolationError"
         _ => return "OrmError"
     }
+}
+
+## Classify a database driver error message and optional SQLSTATE into a granular OrmErrorKind constraint or query error.
+##
+## @param msg Driver error message text.
+## @param sqlState Optional ANSI SQLSTATE code (for example "23505", "23503", "23502", "23514").
+## @return Specific OrmErrorKind variant (`UniqueViolation`, `ForeignKeyViolation`, `NotNullViolation`, `CheckViolation`, `Constraint`, or `Query`).
+func classifyConstraintError(msg: str, sqlState: str = "") -> int {
+    if sqlState == "23505" { return OrmErrorKind.UniqueViolation }
+    if sqlState == "23503" { return OrmErrorKind.ForeignKeyViolation }
+    if sqlState == "23502" { return OrmErrorKind.NotNullViolation }
+    if sqlState == "23514" { return OrmErrorKind.CheckViolation }
+    upper = msg.toUpper()
+    if upper.contains("UNIQUE CONSTRAINT") || upper.contains("DUPLICATE ENTRY") || upper.contains("DUPLICATE KEY") || upper.contains("PRIMARY KEY CONSTRAINT") {
+        return OrmErrorKind.UniqueViolation
+    }
+    if upper.contains("FOREIGN KEY CONSTRAINT") || upper.contains("FOREIGN KEY") || upper.contains("CANNOT ADD OR UPDATE A CHILD ROW") || upper.contains("CANNOT DELETE OR UPDATE A PARENT ROW") {
+        return OrmErrorKind.ForeignKeyViolation
+    }
+    if upper.contains("NOT NULL CONSTRAINT") || upper.contains("CANNOT BE NULL") || upper.contains("NULL VALUE IN COLUMN") {
+        return OrmErrorKind.NotNullViolation
+    }
+    if upper.contains("CHECK CONSTRAINT") {
+        return OrmErrorKind.CheckViolation
+    }
+    if upper.contains("CONSTRAINT") {
+        return OrmErrorKind.Constraint
+    }
+    return OrmErrorKind.Query
 }
 
 ## Rich structured error context produced by ORM operations, including SQL snippet, bind caret, and fix hint.
@@ -1137,10 +1174,11 @@ class ExecResult {
     }
 }
 
-## Parent row hydrated together with eagerly loaded relation rows.
+## Parent row hydrated together with eagerly loaded relation rows (supports 1-level and multi-level nested relations).
 class HydratedRow {
     row: Row
     relations: Map<str, List<Row>>
+    nested: Map<str, List<HydratedRow>>
 
     ## Construct a HydratedRow wrapping a parent Row.
     ##
@@ -1148,6 +1186,7 @@ class HydratedRow {
     func init(row: Row) {
         this.row = row
         this.relations = Map<str, List<Row>>()
+        this.nested = Map<str, List<HydratedRow>>()
     }
 
     ## Attach a list of related child rows under a relation name.
@@ -1156,6 +1195,19 @@ class HydratedRow {
     ## @param children Related rows.
     func setRelation(name: str, children: List<Row>) {
         this.relations[name] = children
+    }
+
+    ## Attach a list of nested HydratedRow children under a relation name (used by multi-level dot-path preloads).
+    ##
+    ## @param name Relation name.
+    ## @param children Related HydratedRow objects (each carrying its own child relations).
+    func setNestedRelation(name: str, children: List<HydratedRow>) {
+        this.nested[name] = children
+        flat = List<Row>()
+        for i in range(len(children)) {
+            flat.push(children[i].row)
+        }
+        this.relations[name] = flat
     }
 
     ## Fetch eagerly loaded related rows by relation name (empty list if none).
@@ -1167,6 +1219,17 @@ class HydratedRow {
             return this.relations[name]
         }
         return List<Row>()
+    }
+
+    ## Fetch eagerly loaded nested HydratedRow children by relation name (empty list if none).
+    ##
+    ## @param name Relation name.
+    ## @return List of HydratedRow children.
+    func nestedRelation(name: str) -> List<HydratedRow> {
+        if this.nested.has(name) {
+            return this.nested[name]
+        }
+        return List<HydratedRow>()
     }
 }
 
