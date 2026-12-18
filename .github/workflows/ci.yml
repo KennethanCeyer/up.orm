@@ -138,9 +138,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "up lint failed on Windows" }
           & up.exe doc --coverage --check --min-coverage 100 src/
           if ($LASTEXITCODE -ne 0) { throw "up doc failed on Windows" }
-          & up.exe test --coverage --min-coverage 95 --no-cache tests/
-          if ($LASTEXITCODE -ne 0) { throw "up test failed on Windows" }
+          # Warm runtime compat object cache in a single process before parallel `up test` workers on Windows
           & up.exe run examples/quickstart.up
           if ($LASTEXITCODE -ne 0) { throw "quickstart failed on Windows" }
           & up.exe run scripts/uporm-cli.up
           if ($LASTEXITCODE -ne 0) { throw "uporm-cli failed on Windows" }
+          & up.exe test --coverage --min-coverage 95 --no-cache tests/
+          if ($LASTEXITCODE -ne 0) { throw "up test failed on Windows" }
