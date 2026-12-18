@@ -340,7 +340,7 @@ func mysqlQuoteValue(v: SqlValue) -> str {
     }
     if v.kind == SqlType.Int64 { return str(v.intVal) }
     if v.kind == SqlType.Float64 { return str(v.floatVal) }
-    if v.kind == SqlType.Bytes { return "X'" + v.blobVal.toHex() + "'" }
+    if v.kind == SqlType.Bytes { return "X'" + v.asBytes().toHex() + "'" }
     esc = v.asStr().replace("\\", "\\\\").replace("'", "\\'")
     return "'" + esc + "'"
 }

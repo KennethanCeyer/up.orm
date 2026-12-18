@@ -7,8 +7,10 @@ import {
     ExecResult,
     OrmErrorKind,
     ResultSet,
+    Row,
     SqlType,
     SqlValue,
+    buildColIndex,
     emptyResultSet,
     ormErr,
     sqlBytes,
@@ -17,7 +19,7 @@ import {
     sqlNull,
     sqlStr
 } from types
-import { DbDriver, driverMissingErr } from driver
+import { DbDriver, RowReader, driverMissingErr } from driver
 
 ## Pipe-separated native library candidates for SQLite 3 across Linux, macOS, and Windows (preferring Windows System32 `winsqlite3.dll`).
 const SQLITE_LIBS: str = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll"
@@ -34,6 +36,8 @@ const SQLITE_OPEN_READWRITE: int = 2
 const SQLITE_OPEN_CREATE: int = 4
 ## SQLite open flag: URI filename interpretation.
 const SQLITE_OPEN_URI: int = 64
+## SQLite open flag: multi-thread no-mutex mode for single-owner connections (standard across Diesel, Drizzle, and Python sqlite3).
+const SQLITE_OPEN_NOMUTEX: int = 32768
 ## SQLite open flag: full mutex / serialized threading mode.
 const SQLITE_OPEN_FULLMUTEX: int = 65536
 
@@ -75,6 +79,14 @@ func sqliteStep(stmt: Ptr) -> int32
 ## C-ABI binding to `sqlite3_finalize`.
 @c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_finalize")
 func sqliteFinalize(stmt: Ptr) -> int32
+
+## C-ABI binding to `sqlite3_reset`.
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_reset")
+func sqliteReset(stmt: Ptr) -> int32
+
+## C-ABI binding to `sqlite3_clear_bindings`.
+@c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_clear_bindings")
+func sqliteClearBindings(stmt: Ptr) -> int32
 
 ## C-ABI binding to `sqlite3_bind_null`.
 @c.extern(lib = "libsqlite3.so.0|libsqlite3.so|libsqlite3.dylib|winsqlite3.dll|sqlite3.dll", sym = "sqlite3_bind_null")
@@ -164,7 +176,117 @@ func sqliteIsAvailable() -> bool {
     return c.hasSym(SQLITE_LIBS, "sqlite3_open_v2") && c.hasSym(SQLITE_LIBS, "sqlite3_prepare_v2") && c.hasSym(SQLITE_LIBS, "sqlite3_close_v2")
 }
 
-## Native SQLite 3 driver using lazy dynamic loading with WAL, busy_timeout, foreign_keys, and full prepared-statement binding.
+## Return true when a SQL statement should be retained in the native SQLite prepared-statement cache (zero-allocation byte check).
+##
+## @param sql SQL statement text.
+## @return True for SELECT, WITH, INSERT, UPDATE, and DELETE statements.
+func isCacheableSqliteSql(sql: str) -> bool {
+    if len(sql) < 6 { return false }
+    b0 = sql.byteAt(0)
+    b1 = sql.byteAt(1)
+    # S/s + E/e (SELECT)
+    if (b0 == 83 || b0 == 115) && (b1 == 69 || b1 == 101) { return true }
+    # I/i + N/n (INSERT)
+    if (b0 == 73 || b0 == 105) && (b1 == 78 || b1 == 110) { return true }
+    # U/u + P/p (UPDATE)
+    if (b0 == 85 || b0 == 117) && (b1 == 80 || b1 == 112) { return true }
+    # D/d + E/e (DELETE)
+    if (b0 == 68 || b0 == 100) && (b1 == 69 || b1 == 101) { return true }
+    # W/w + I/i (WITH)
+    if (b0 == 87 || b0 == 119) && (b1 == 73 || b1 == 105) { return true }
+    return false
+}
+
+## Zero-copy native RowReader decoding columns directly from an active `sqlite3_stmt*` with zero SqlValue boxing.
+class SqliteRowReader : RowReader {
+    stmt: Ptr
+    colCnt: int
+
+    ## Construct a reusable SqliteRowReader bound to a statement handle and column count.
+    ##
+    ## @param stmt Native `sqlite3_stmt*` pointer.
+    ## @param colCnt Number of columns in the prepared statement.
+    func init(stmt: Ptr, colCnt: int) {
+        this.fallbackRow = nil
+        this.stmt = stmt
+        this.colCnt = colCnt
+    }
+
+    ## Rebind this reader to a new statement pointer and column count without allocating.
+    ##
+    ## @param stmt Native `sqlite3_stmt*` pointer.
+    ## @param colCnt Result column count.
+    func bindStmt(stmt: Ptr, colCnt: int) {
+        this.stmt = stmt
+        this.colCnt = colCnt
+    }
+
+    ## Return the number of columns in the current SQLite result row.
+    override func colCount() -> int {
+        return this.colCnt
+    }
+
+    ## Return true when column `idx` is SQLITE_NULL.
+    override func isNullAt(idx: int) -> bool {
+        return int(sqliteColumnType(this.stmt, idx as int32)) == SQLITE_NULL
+    }
+
+    ## Read a 64-bit integer directly from SQLite via `sqlite3_column_int64`.
+    override func intAt(idx: int) -> int {
+        return sqliteColumnInt64(this.stmt, idx as int32)
+    }
+
+    ## Read a 64-bit float directly from SQLite via `sqlite3_column_double`.
+    override func floatAt(idx: int) -> float {
+        return sqliteColumnDouble(this.stmt, idx as int32)
+    }
+
+    ## Read a boolean directly from SQLite (`sqlite3_column_int64 != 0`).
+    override func boolAt(idx: int) -> bool {
+        return sqliteColumnInt64(this.stmt, idx as int32) != 0
+    }
+
+    ## Read a UTF-8 string directly from SQLite via `sqlite3_column_text` + `sqlite3_column_bytes`.
+    override func strAt(idx: int) -> str {
+        tp = sqliteColumnText(this.stmt, idx as int32)
+        tlen = int(sqliteColumnBytes(this.stmt, idx as int32))
+        if tp.isNull() || tlen <= 0 { return "" }
+        return tp.readStrN(tlen)
+    }
+
+    ## Read a binary BLOB directly from SQLite via `sqlite3_column_blob` + `sqlite3_column_bytes`.
+    override func bytesAt(idx: int) -> Bytes {
+        bp = sqliteColumnBlob(this.stmt, idx as int32)
+        blen = int(sqliteColumnBytes(this.stmt, idx as int32))
+        buf = bytes.alloc(blen)
+        if blen > 0 && !bp.isNull() {
+            buf.ptr().copyFrom(bp, blen)
+        }
+        return buf
+    }
+}
+
+## Cached native SQLite prepared statement bundled with precomputed column metadata.
+class SqliteCachedStmt {
+    stmt: Ptr
+    cols: List<str>
+    colIdx: Map<str, int>
+    colCount: int
+
+    ## Construct a SqliteCachedStmt entry.
+    ##
+    ## @param stmt Native `sqlite3_stmt*` pointer.
+    ## @param cols Ordered result column names.
+    ## @param colIdx Precomputed column-offset lookup table.
+    func init(stmt: Ptr, cols: List<str>, colIdx: Map<str, int>) {
+        this.stmt = stmt
+        this.cols = cols
+        this.colIdx = colIdx
+        this.colCount = len(cols)
+    }
+}
+
+## Native SQLite 3 driver using lazy dynamic loading with WAL, busy_timeout, foreign_keys, and a native prepared-statement cache.
 class SqliteDriver : DbDriver {
     path: str
     handle: Ptr
@@ -172,6 +294,14 @@ class SqliteDriver : DbDriver {
     busyTimeoutMs: int
     enableWal: bool
     enableForeignKeys: bool
+    stmtCache: Map<str, SqliteCachedStmt>
+    stmtOrder: List<str>
+    stmtCacheCap: int
+    stmtCacheHits: int
+    stmtCacheMisses: int
+    lastSql: str
+    lastCached: SqliteCachedStmt?
+    hotReader: SqliteRowReader
 
     ## Open a SQLite 3 database connection (use ":memory:" for an in-memory SQLite database).
     ##
@@ -179,13 +309,28 @@ class SqliteDriver : DbDriver {
     ## @param busyTimeoutMs Busy lock timeout in milliseconds (default 5000).
     ## @param enableWal Enable WAL journal mode on file-backed databases (default true).
     ## @param enableForeignKeys Enforce PRAGMA foreign_keys = ON (default true).
-    func init(path: str = ":memory:", busyTimeoutMs: int = 5000, enableWal: bool = true, enableForeignKeys: bool = true) {
+    ## @param stmtCacheCap Maximum native sqlite3_stmt handles cached on this connection (default 128).
+    func init(
+        path: str = ":memory:",
+        busyTimeoutMs: int = 5000,
+        enableWal: bool = true,
+        enableForeignKeys: bool = true,
+        stmtCacheCap: int = 128
+    ) {
         this.path = path
         this.handle = c.null()
         this.opened = false
         this.busyTimeoutMs = busyTimeoutMs
         this.enableWal = enableWal
         this.enableForeignKeys = enableForeignKeys
+        this.stmtCache = Map<str, SqliteCachedStmt>()
+        this.stmtOrder = List<str>()
+        this.stmtCacheCap = stmtCacheCap
+        this.stmtCacheHits = 0
+        this.stmtCacheMisses = 0
+        this.lastSql = ""
+        this.lastCached = nil
+        this.hotReader = SqliteRowReader(c.null(), 0)
 
         if !sqliteIsAvailable() {
             throw driverMissingErr("SQLite 3", SQLITE_LIBS)
@@ -193,7 +338,7 @@ class SqliteDriver : DbDriver {
         _ = sqliteInitialize()
         ppMem = c.alloc(8)
         ppMem.ptr().writeU64(0, 0)
-        flags = SQLITE_OPEN_READWRITE + SQLITE_OPEN_CREATE + SQLITE_OPEN_URI + SQLITE_OPEN_FULLMUTEX
+        flags = SQLITE_OPEN_READWRITE + SQLITE_OPEN_CREATE + SQLITE_OPEN_URI + SQLITE_OPEN_NOMUTEX
         rc = int(sqliteOpenV2(path, ppMem.ptr(), flags as int32, c.null()))
         dbPtr = ppMem.ptr().readPtr(0)
         if rc != SQLITE_OK || dbPtr.isNull() {
@@ -217,6 +362,23 @@ class SqliteDriver : DbDriver {
         }
     }
 
+    ## Finalize and evict all cached native `sqlite3_stmt*` handles on this connection.
+    func clearStmtCache() {
+        for i in range(len(this.stmtOrder)) {
+            k = this.stmtOrder[i]
+            if this.stmtCache.has(k) {
+                entry = this.stmtCache[k]
+                if !entry.stmt.isNull() {
+                    _ = sqliteFinalize(entry.stmt)
+                }
+            }
+        }
+        this.stmtCache = Map<str, SqliteCachedStmt>()
+        this.stmtOrder = List<str>()
+        this.lastSql = ""
+        this.lastCached = nil
+    }
+
     ## Return DialectKind.Sqlite.
     override func dialectKind() -> int { return DialectKind.Sqlite }
 
@@ -237,8 +399,9 @@ class SqliteDriver : DbDriver {
         }
     }
 
-    ## Close the SQLite 3 database handle cleanly.
+    ## Close the SQLite 3 database handle cleanly after finalizing all cached statements.
     override func close() {
+        this.clearStmtCache()
         if this.opened && !this.handle.isNull() {
             _ = sqliteCloseV2(this.handle)
             this.handle = c.null()
@@ -257,23 +420,28 @@ class SqliteDriver : DbDriver {
     ## Bind all SqlValue parameters onto a prepared sqlite3_stmt pointer (1-based).
     func bindParams(stmt: Ptr, params: List<SqlValue>) {
         transient = (-1) as Ptr
-        for i in range(len(params)) {
+        n = len(params)
+        for i in range(n) {
             idx = (i + 1) as int32
             v = params[i]
             rc = SQLITE_OK
-            if v.kind == SqlType.Null {
+            if v.kind == SqlType.Int64 {
+                rc = int(sqliteBindInt64(stmt, idx, v.intVal))
+            } else if v.kind == SqlType.Str {
+                s = v.strVal
+                rc = int(sqliteBindText(stmt, idx, s, len(s) as int32, transient))
+            } else if v.kind == SqlType.Float64 {
+                rc = int(sqliteBindDouble(stmt, idx, v.floatVal))
+            } else if v.kind == SqlType.Null {
                 rc = int(sqliteBindNull(stmt, idx))
             } else if v.kind == SqlType.Bool {
                 bv = 0
                 if v.boolVal { bv = 1 }
                 rc = int(sqliteBindInt64(stmt, idx, bv))
-            } else if v.kind == SqlType.Int64 {
-                rc = int(sqliteBindInt64(stmt, idx, v.intVal))
-            } else if v.kind == SqlType.Float64 {
-                rc = int(sqliteBindDouble(stmt, idx, v.floatVal))
             } else if v.kind == SqlType.Bytes {
-                nBytes = v.blobVal.len()
-                rc = int(sqliteBindBlob(stmt, idx, v.blobVal.ptr(), nBytes as int32, transient))
+                b = v.asBytes()
+                nBytes = b.len()
+                rc = int(sqliteBindBlob(stmt, idx, b.ptr(), nBytes as int32, transient))
             } else {
                 s = v.asStr()
                 rc = int(sqliteBindText(stmt, idx, s, len(s) as int32, transient))
@@ -302,50 +470,232 @@ class SqliteDriver : DbDriver {
         return stmt
     }
 
-    ## Execute a parameterized query returning a populated ResultSet.
-    override func query(sql: str, params: List<SqlValue>) -> ResultSet {
+    ## Look up or compile a cached native `SqliteCachedStmt` with O(1) hot-slot fast path.
+    func acquireCachedEntry(sql: str) -> SqliteCachedStmt {
+        if this.lastCached != nil && this.lastSql == sql {
+            this.stmtCacheHits += 1
+            return this.lastCached as SqliteCachedStmt
+        }
+        if this.stmtCache.has(sql) {
+            this.stmtCacheHits += 1
+            e = this.stmtCache[sql]
+            this.lastSql = sql
+            this.lastCached = e
+            return e
+        }
+        this.stmtCacheMisses += 1
         stmt = this.prepareStmt(sql)
+        if len(this.stmtOrder) >= this.stmtCacheCap && len(this.stmtOrder) > 0 {
+            evictKey = this.stmtOrder[0]
+            if this.stmtCache.has(evictKey) {
+                oldEntry = this.stmtCache[evictKey]
+                if !oldEntry.stmt.isNull() { _ = sqliteFinalize(oldEntry.stmt) }
+                this.stmtCache.delete(evictKey)
+                if this.lastSql == evictKey {
+                    this.lastSql = ""
+                    this.lastCached = nil
+                }
+            }
+            nextOrder = List<str>()
+            for oi in range(1, len(this.stmtOrder)) {
+                nextOrder.push(this.stmtOrder[oi])
+            }
+            this.stmtOrder = nextOrder
+        }
+        colCount = int(sqliteColumnCount(stmt))
         cols = List<str>()
-        rawRows = List<List<SqlValue>>()
+        for ci in range(colCount) {
+            np = sqliteColumnName(stmt, ci as int32)
+            if np.isNull() { cols.push("col_" + str(ci)) }
+            else { cols.push(np.readStr()) }
+        }
+        entry = SqliteCachedStmt(stmt, cols, buildColIndex(cols))
+        this.stmtCache[sql] = entry
+        this.stmtOrder.push(sql)
+        this.lastSql = sql
+        this.lastCached = entry
+        return entry
+    }
+
+    ## Decode the current stepped row from a native `sqlite3_stmt*` into a List<SqlValue>.
+    func decodeRowValues(stmt: Ptr, colCount: int) -> List<SqlValue> {
+        rowVals = List<SqlValue>()
+        for ci in range(colCount) {
+            ct = int(sqliteColumnType(stmt, ci as int32))
+            if ct == SQLITE_INTEGER {
+                rowVals.push(sqlInt(sqliteColumnInt64(stmt, ci as int32)))
+            } else if ct == SQLITE_TEXT {
+                tp = sqliteColumnText(stmt, ci as int32)
+                tlen = int(sqliteColumnBytes(stmt, ci as int32))
+                if tp.isNull() || tlen <= 0 {
+                    rowVals.push(sqlStr(""))
+                } else {
+                    rowVals.push(sqlStr(tp.readStrN(tlen)))
+                }
+            } else if ct == SQLITE_FLOAT {
+                rowVals.push(sqlFloat(sqliteColumnDouble(stmt, ci as int32)))
+            } else if ct == SQLITE_NULL {
+                rowVals.push(sqlNull())
+            } else {
+                bp = sqliteColumnBlob(stmt, ci as int32)
+                blen = int(sqliteColumnBytes(stmt, ci as int32))
+                buf = bytes.alloc(blen)
+                if blen > 0 && !bp.isNull() {
+                    buf.ptr().copyFrom(bp, blen)
+                }
+                rowVals.push(sqlBytes(buf))
+            }
+        }
+        return rowVals
+    }
+
+    ## Fast-path single-row lookup by a single 64-bit integer bind parameter (zero ResultSet or param-list allocations).
+    ##
+    ## @param sql Compiled SELECT query with one integer placeholder.
+    ## @param id 64-bit integer bind value.
+    ## @return First hydrated Row or nil.
+    override func queryOneInt(sql: str, id: int) -> Row? {
+        if this.stmtCacheCap <= 0 {
+            return this.query(sql, [sqlInt(id)]).first()
+        }
+        entry = this.acquireCachedEntry(sql)
+        stmt = entry.stmt
+        rcBind = int(sqliteBindInt64(stmt, 1 as int32, id))
+        if rcBind != SQLITE_OK {
+            _ = sqliteReset(stmt)
+            throw ormErr(OrmErrorKind.Query, "sqlite bind error: " + this.lastErrMsg())
+        }
+        stepRc = int(sqliteStep(stmt))
+        if stepRc == SQLITE_ROW {
+            vals = this.decodeRowValues(stmt, entry.colCount)
+            _ = sqliteReset(stmt)
+            return Row(entry.cols, entry.colIdx, vals)
+        }
+        _ = sqliteReset(stmt)
+        if stepRc == SQLITE_DONE {
+            return nil
+        }
+        throw ormErr(OrmErrorKind.Query, this.lastErrMsg(), "", sql)
+    }
+
+    ## Zero-copy single-row lookup by integer primary key streaming directly to `onRow` with zero SqlValue or Row boxing.
+    ##
+    ## @param sql Compiled SELECT query with one integer placeholder.
+    ## @param id 64-bit integer bind value.
+    ## @param onRow Callback receiving a reusable native SqliteRowReader.
+    ## @return True when a row was found.
+    override func queryOneIntEach(sql: str, id: int, onRow: (RowReader) -> nil) -> bool {
+        if this.stmtCacheCap <= 0 {
+            rOpt = this.query(sql, [sqlInt(id)]).first()
+            if rOpt == nil { return false }
+            onRow(RowReader(rOpt))
+            return true
+        }
+        entry = this.acquireCachedEntry(sql)
+        stmt = entry.stmt
+        rcBind = int(sqliteBindInt64(stmt, 1 as int32, id))
+        if rcBind != SQLITE_OK {
+            _ = sqliteReset(stmt)
+            throw ormErr(OrmErrorKind.Query, "sqlite bind error: " + this.lastErrMsg())
+        }
+        stepRc = int(sqliteStep(stmt))
+        if stepRc == SQLITE_ROW {
+            this.hotReader.bindStmt(stmt, entry.colCount)
+            try {
+                onRow(this.hotReader)
+            } catch e {
+                _ = sqliteReset(stmt)
+                throw e
+            }
+            _ = sqliteReset(stmt)
+            return true
+        }
+        _ = sqliteReset(stmt)
+        if stepRc == SQLITE_DONE {
+            return false
+        }
+        throw ormErr(OrmErrorKind.Query, this.lastErrMsg(), "", sql)
+    }
+
+    ## Zero-copy streaming query passing each stepped row directly through a reusable native SqliteRowReader.
+    ##
+    ## @param sql Parameterized SQL SELECT query.
+    ## @param params Ordered bound SqlValue list.
+    ## @param onRow Callback invoked once per result row.
+    override func queryEach(sql: str, params: List<SqlValue>, onRow: (RowReader) -> nil) {
+        useCache = this.stmtCacheCap > 0 && isCacheableSqliteSql(sql)
+        stmt = c.null()
+        colCount = 0
+        if useCache {
+            entry = this.acquireCachedEntry(sql)
+            stmt = entry.stmt
+            colCount = entry.colCount
+        } else {
+            stmt = this.prepareStmt(sql)
+            colCount = int(sqliteColumnCount(stmt))
+        }
+        this.hotReader.bindStmt(stmt, colCount)
         try {
-            this.bindParams(stmt, params)
+            if len(params) > 0 {
+                this.bindParams(stmt, params)
+            }
+            while true {
+                stepRc = int(sqliteStep(stmt))
+                if stepRc == SQLITE_ROW {
+                    onRow(this.hotReader)
+                } else if stepRc == SQLITE_DONE {
+                    break
+                } else {
+                    throw ormErr(OrmErrorKind.Query, this.lastErrMsg(), "", sql)
+                }
+            }
+        } catch e {
+            if useCache {
+                _ = sqliteReset(stmt)
+                _ = sqliteClearBindings(stmt)
+            } else {
+                _ = sqliteFinalize(stmt)
+            }
+            throw e
+        }
+        if useCache {
+            _ = sqliteReset(stmt)
+        } else {
+            _ = sqliteFinalize(stmt)
+        }
+    }
+
+    ## Execute a parameterized query returning a populated ResultSet (reusing cached native sqlite3_stmt handles).
+    override func query(sql: str, params: List<SqlValue>) -> ResultSet {
+        useCache = this.stmtCacheCap > 0 && isCacheableSqliteSql(sql)
+        stmt = c.null()
+        cols = List<str>()
+        colIdx: Map<str, int>? = nil
+        colCount = 0
+        if useCache {
+            entry = this.acquireCachedEntry(sql)
+            stmt = entry.stmt
+            cols = entry.cols
+            colIdx = entry.colIdx
+            colCount = entry.colCount
+        } else {
+            stmt = this.prepareStmt(sql)
             colCount = int(sqliteColumnCount(stmt))
             for ci in range(colCount) {
                 np = sqliteColumnName(stmt, ci as int32)
                 if np.isNull() { cols.push("col_" + str(ci)) }
                 else { cols.push(np.readStr()) }
             }
+        }
+        rawRows = List<List<SqlValue>>()
+        try {
+            if len(params) > 0 {
+                this.bindParams(stmt, params)
+            }
             while true {
                 stepRc = int(sqliteStep(stmt))
                 if stepRc == SQLITE_ROW {
-                    rowVals = List<SqlValue>()
-                    for ci in range(colCount) {
-                        ct = int(sqliteColumnType(stmt, ci as int32))
-                        if ct == SQLITE_NULL {
-                            rowVals.push(sqlNull())
-                        } else if ct == SQLITE_INTEGER {
-                            rowVals.push(sqlInt(sqliteColumnInt64(stmt, ci as int32)))
-                        } else if ct == SQLITE_FLOAT {
-                            rowVals.push(sqlFloat(sqliteColumnDouble(stmt, ci as int32)))
-                        } else if ct == SQLITE_BLOB {
-                            bp = sqliteColumnBlob(stmt, ci as int32)
-                            blen = int(sqliteColumnBytes(stmt, ci as int32))
-                            buf = bytes.alloc(blen)
-                            if blen > 0 && !bp.isNull() {
-                                buf.ptr().copyFrom(bp, blen)
-                            }
-                            rowVals.push(sqlBytes(buf))
-                        } else {
-                            tp = sqliteColumnText(stmt, ci as int32)
-                            tlen = int(sqliteColumnBytes(stmt, ci as int32))
-                            if tp.isNull() || tlen <= 0 {
-                                rowVals.push(sqlStr(""))
-                            } else {
-                                rowVals.push(sqlStr(tp.readStrN(tlen)))
-                            }
-                        }
-                    }
-                    rawRows.push(rowVals)
+                    rawRows.push(this.decodeRowValues(stmt, colCount))
                 } else if stepRc == SQLITE_DONE {
                     break
                 } else {
@@ -358,18 +708,79 @@ class SqliteDriver : DbDriver {
                 }
             }
         } catch e {
-            _ = sqliteFinalize(stmt)
+            if useCache {
+                _ = sqliteReset(stmt)
+                _ = sqliteClearBindings(stmt)
+            } else {
+                _ = sqliteFinalize(stmt)
+            }
             throw e
         }
-        _ = sqliteFinalize(stmt)
-        changes = int(sqliteChanges(this.handle))
-        lastId = sqliteLastInsertRowid(this.handle)
-        return ResultSet(cols, rawRows, changes, lastId)
+        if useCache {
+            _ = sqliteReset(stmt)
+        } else {
+            _ = sqliteFinalize(stmt)
+        }
+        isSelect = len(sql) > 0 && (sql.byteAt(0) == 83 || sql.byteAt(0) == 115 || sql.byteAt(0) == 87 || sql.byteAt(0) == 119)
+        changes = 0
+        lastId = 0
+        if !isSelect {
+            changes = int(sqliteChanges(this.handle))
+            lastId = sqliteLastInsertRowid(this.handle)
+        }
+        return ResultSet(cols, rawRows, changes, lastId, colIdx)
     }
 
-    ## Execute a parameterized DML or DDL statement returning affected rows and lastInsertId.
+    ## Execute a parameterized DML or DDL statement via a zero-row-allocation fast path.
     override func execute(sql: str, params: List<SqlValue>) -> ExecResult {
-        rs = this.query(sql, params)
-        return ExecResult(rs.affectedRows, rs.lastInsertId, rs)
+        useCache = this.stmtCacheCap > 0 && isCacheableSqliteSql(sql)
+        if !useCache && len(sql) >= 4 {
+            b0 = sql.byteAt(0)
+            if b0 == 68 || b0 == 100 || b0 == 65 || b0 == 97 {
+                this.clearStmtCache()
+            }
+        }
+        stmt = c.null()
+        if useCache {
+            stmt = this.acquireCachedEntry(sql).stmt
+        } else {
+            stmt = this.prepareStmt(sql)
+        }
+        try {
+            if len(params) > 0 {
+                this.bindParams(stmt, params)
+            }
+            while true {
+                stepRc = int(sqliteStep(stmt))
+                if stepRc == SQLITE_DONE {
+                    break
+                } else if stepRc == SQLITE_ROW {
+                    continue
+                } else {
+                    errText = this.lastErrMsg()
+                    kind = OrmErrorKind.Query
+                    if errText.contains("CONSTRAINT") || errText.contains("UNIQUE") || errText.contains("FOREIGN KEY") || errText.contains("NOT NULL") {
+                        kind = OrmErrorKind.Constraint
+                    }
+                    throw ormErr(kind, errText, "", sql)
+                }
+            }
+        } catch e {
+            if useCache {
+                _ = sqliteReset(stmt)
+                _ = sqliteClearBindings(stmt)
+            } else {
+                _ = sqliteFinalize(stmt)
+            }
+            throw e
+        }
+        if useCache {
+            _ = sqliteReset(stmt)
+        } else {
+            _ = sqliteFinalize(stmt)
+        }
+        changes = int(sqliteChanges(this.handle))
+        lastId = sqliteLastInsertRowid(this.handle)
+        return ExecResult(changes, lastId, emptyResultSet())
     }
 }

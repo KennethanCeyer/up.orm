@@ -13,3 +13,10 @@ website/node_modules/
 /tmp/
 __pycache__/
 *.pyc
+benchmarks/peers/rust_diesel/target/
+benchmarks/peers/rust_diesel/Cargo.lock
+benchmarks/peers/ts_drizzle/node_modules/
+benchmarks/peers/ts_drizzle/package-lock.json
+benchmarks/peers/go_gorm/bench_gorm
+benchmarks/peers/go_gorm/go.sum
+

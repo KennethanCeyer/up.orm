@@ -222,7 +222,7 @@ class SqlValue {
     intVal: int
     floatVal: float
     strVal: str
-    blobVal: Bytes
+    blobVal: Bytes?
 
     ## Construct a SqlValue with explicit storage slots (prefer sqlNull/sqlInt/sqlStr factories).
     ##
@@ -231,8 +231,8 @@ class SqlValue {
     ## @param intVal Integer payload when kind == SqlType.Int64.
     ## @param floatVal Float payload when kind == SqlType.Float64.
     ## @param strVal String payload for text, decimal, temporal, uuid, or json values.
-    ## @param blobVal Binary payload when kind == SqlType.Bytes.
-    func init(kind: int, boolVal: bool, intVal: int, floatVal: float, strVal: str, blobVal: Bytes) {
+    ## @param blobVal Optional binary payload when kind == SqlType.Bytes (nil avoids dummy allocations).
+    func init(kind: int, boolVal: bool, intVal: int, floatVal: float, strVal: str, blobVal: Bytes? = nil) {
         this.kind = kind
         this.boolVal = boolVal
         this.intVal = intVal
@@ -331,7 +331,10 @@ class SqlValue {
             if this.boolVal { return "true" }
             return "false"
         }
-        if this.kind == SqlType.Bytes { return this.blobVal.toStr() }
+        if this.kind == SqlType.Bytes {
+            if this.blobVal == nil { return "" }
+            return (this.blobVal as Bytes).toStr()
+        }
         throw ormErr(OrmErrorKind.Query, "cannot read SQL NULL as non-optional str")
     }
 
@@ -347,7 +350,10 @@ class SqlValue {
     ##
     ## @return Bytes buffer.
     func asBytes() -> Bytes {
-        if this.kind == SqlType.Bytes { return this.blobVal }
+        if this.kind == SqlType.Bytes {
+            if this.blobVal == nil { return bytes.alloc(0) }
+            return this.blobVal as Bytes
+        }
         if this.kind == SqlType.Str || this.kind == SqlType.Json { return bytes.fromStr(this.strVal) }
         throw ormErr(OrmErrorKind.Query, "cannot read SqlValue of kind " + sqlTypeName(this.kind) + " as Bytes")
     }
@@ -381,7 +387,7 @@ class SqlValue {
         }
         if this.kind == SqlType.Int64 { return str(this.intVal) }
         if this.kind == SqlType.Float64 { return str(this.floatVal) }
-        if this.kind == SqlType.Bytes { return "0x" + this.blobVal.toHex() }
+        if this.kind == SqlType.Bytes { return "0x" + this.asBytes().toHex() }
         return this.strVal
     }
 
@@ -396,7 +402,7 @@ class SqlValue {
         }
         if this.kind == SqlType.Int64 { return "I:" + str(this.intVal) }
         if this.kind == SqlType.Float64 { return "F:" + str(this.floatVal) }
-        if this.kind == SqlType.Bytes { return "X:" + this.blobVal.toHex() }
+        if this.kind == SqlType.Bytes { return "X:" + this.asBytes().toHex() }
         return "S:" + this.strVal
     }
 
@@ -423,7 +429,7 @@ class SqlValue {
             return this.intVal == other.asInt()
         }
         if this.kind == SqlType.Bytes && other.kind == SqlType.Bytes {
-            return this.blobVal.toHex() == other.blobVal.toHex()
+            return this.asBytes().toHex() == other.asBytes().toHex()
         }
         return this.asStr() == other.asStr()
     }
@@ -467,7 +473,7 @@ class SqlValue {
 ##
 ## @return SqlValue of kind SqlType.Null.
 func sqlNull() -> SqlValue {
-    return SqlValue(SqlType.Null, false, 0, 0.0, "", bytes.alloc(0))
+    return SqlValue(SqlType.Null, false, 0, 0.0, "", nil)
 }
 
 ## Construct a SQL boolean value.
@@ -475,7 +481,7 @@ func sqlNull() -> SqlValue {
 ## @param v Boolean payload.
 ## @return SqlValue of kind SqlType.Bool.
 func sqlBool(v: bool) -> SqlValue {
-    return SqlValue(SqlType.Bool, v, 0, 0.0, "", bytes.alloc(0))
+    return SqlValue(SqlType.Bool, v, 0, 0.0, "", nil)
 }
 
 ## Construct a SQL 64-bit integer value.
@@ -483,7 +489,7 @@ func sqlBool(v: bool) -> SqlValue {
 ## @param v Integer payload.
 ## @return SqlValue of kind SqlType.Int64.
 func sqlInt(v: int) -> SqlValue {
-    return SqlValue(SqlType.Int64, false, v, 0.0, "", bytes.alloc(0))
+    return SqlValue(SqlType.Int64, false, v, 0.0, "", nil)
 }
 
 ## Construct a SQL 64-bit floating-point value.
@@ -491,7 +497,7 @@ func sqlInt(v: int) -> SqlValue {
 ## @param v Floating-point payload.
 ## @return SqlValue of kind SqlType.Float64.
 func sqlFloat(v: float) -> SqlValue {
-    return SqlValue(SqlType.Float64, false, 0, v, "", bytes.alloc(0))
+    return SqlValue(SqlType.Float64, false, 0, v, "", nil)
 }
 
 ## Construct an arbitrary-precision SQL decimal value stored as a normalized string.
@@ -499,7 +505,7 @@ func sqlFloat(v: float) -> SqlValue {
 ## @param v Decimal string representation (for example "1234.56").
 ## @return SqlValue of kind SqlType.Decimal.
 func sqlDecimal(v: str) -> SqlValue {
-    return SqlValue(SqlType.Decimal, false, 0, 0.0, v, bytes.alloc(0))
+    return SqlValue(SqlType.Decimal, false, 0, 0.0, v, nil)
 }
 
 ## Construct a SQL UTF-8 text value.
@@ -507,7 +513,7 @@ func sqlDecimal(v: str) -> SqlValue {
 ## @param v String payload.
 ## @return SqlValue of kind SqlType.Str.
 func sqlStr(v: str) -> SqlValue {
-    return SqlValue(SqlType.Str, false, 0, 0.0, v, bytes.alloc(0))
+    return SqlValue(SqlType.Str, false, 0, 0.0, v, nil)
 }
 
 ## Construct a SQL binary BLOB/BYTEA value.
@@ -523,7 +529,7 @@ func sqlBytes(v: Bytes) -> SqlValue {
 ## @param v ISO-8601 date string.
 ## @return SqlValue of kind SqlType.Date.
 func sqlDate(v: str) -> SqlValue {
-    return SqlValue(SqlType.Date, false, 0, 0.0, v, bytes.alloc(0))
+    return SqlValue(SqlType.Date, false, 0, 0.0, v, nil)
 }
 
 ## Construct a SQL ISO-8601 time value ("HH:MM:SS").
@@ -531,7 +537,7 @@ func sqlDate(v: str) -> SqlValue {
 ## @param v ISO-8601 time string.
 ## @return SqlValue of kind SqlType.Time.
 func sqlTime(v: str) -> SqlValue {
-    return SqlValue(SqlType.Time, false, 0, 0.0, v, bytes.alloc(0))
+    return SqlValue(SqlType.Time, false, 0, 0.0, v, nil)
 }
 
 ## Construct a SQL timezone-aware timestamp value (RFC 3339 / ISO-8601).
@@ -539,7 +545,7 @@ func sqlTime(v: str) -> SqlValue {
 ## @param v ISO-8601 timestamp string.
 ## @return SqlValue of kind SqlType.TimestampTz.
 func sqlTimestamp(v: str) -> SqlValue {
-    return SqlValue(SqlType.TimestampTz, false, 0, 0.0, v, bytes.alloc(0))
+    return SqlValue(SqlType.TimestampTz, false, 0, 0.0, v, nil)
 }
 
 ## Construct a SQL UUID value.
@@ -547,7 +553,7 @@ func sqlTimestamp(v: str) -> SqlValue {
 ## @param v Canonical UUID string.
 ## @return SqlValue of kind SqlType.Uuid.
 func sqlUuid(v: str) -> SqlValue {
-    return SqlValue(SqlType.Uuid, false, 0, 0.0, v, bytes.alloc(0))
+    return SqlValue(SqlType.Uuid, false, 0, 0.0, v, nil)
 }
 
 ## Construct a SQL JSON/JSONB value from serialized JSON text.
@@ -555,7 +561,7 @@ func sqlUuid(v: str) -> SqlValue {
 ## @param v Valid JSON text string.
 ## @return SqlValue of kind SqlType.Json.
 func sqlJson(v: str) -> SqlValue {
-    return SqlValue(SqlType.Json, false, 0, 0.0, v, bytes.alloc(0))
+    return SqlValue(SqlType.Json, false, 0, 0.0, v, nil)
 }
 
 ## Construct a SQL value from an optional int (nil becomes SQL NULL).
@@ -803,9 +809,20 @@ class ResultSet {
     ## @param rawRows Matrix of SqlValue lists (one per row).
     ## @param affectedRows Affected row count when returned by DML.
     ## @param lastInsertId Last generated auto-increment ID if applicable.
-    func init(columns: List<str>, rawRows: List<List<SqlValue>>, affectedRows: int = 0, lastInsertId: int = 0) {
+    ## @param prebuiltColIndex Optional precomputed column-index map shared from a prepared-statement cache.
+    func init(
+        columns: List<str>,
+        rawRows: List<List<SqlValue>>,
+        affectedRows: int = 0,
+        lastInsertId: int = 0,
+        prebuiltColIndex: Map<str, int>? = nil
+    ) {
         this.columns = columns
-        this.colIndex = buildColIndex(columns)
+        if prebuiltColIndex != nil {
+            this.colIndex = prebuiltColIndex as Map<str, int>
+        } else {
+            this.colIndex = buildColIndex(columns)
+        }
         this.rows = List<Row>()
         for i in range(len(rawRows)) {
             this.rows.push(Row(this.columns, this.colIndex, rawRows[i]))

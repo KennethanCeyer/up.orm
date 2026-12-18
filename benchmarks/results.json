@@ -1,0 +1,380 @@
+{
+  "schemaVersion": 1,
+  "environment": {
+    "machineType": "local",
+    "cpuPlatform": "Intel(R) Xeon(R) CPU @ 2.20GHz",
+    "zone": "local",
+    "cpu": "Intel(R) Xeon(R) CPU @ 2.20GHz",
+    "vcpus": 4,
+    "memoryGb": 15.6,
+    "kernel": "7.0.0-1021-gcp",
+    "os": "Ubuntu 24.04.5 LTS (x86_64)",
+    "upVersion": "up 0.4.1",
+    "upCommit": "c069671",
+    "runId": "",
+    "runUrl": "",
+    "timestampUtc": "2026-12-18T11:50:04Z",
+    "methodology": "Isolated child-process runs on identical SQLite 3 WAL schema & pragmas, 1 warmup + 5 timed repeats, strict 6/6 checksum parity verification."
+  },
+  "dataset": {
+    "database": "SQLite 3 (WAL, synchronous=NORMAL, foreign_keys=ON, cache_size=-16000, temp_store=MEMORY)",
+    "users": 2000,
+    "pk_lookup_ops": 100000,
+    "bulk_insert_rows": 50000,
+    "bulk_insert_batch_size": 150,
+    "payments": 20000,
+    "join_agg_iterations": 20,
+    "eager_load_users": 2000,
+    "eager_load_orders": 20000,
+    "upsert_optlock_ops": 10000,
+    "schema_diff_tables": 50
+  },
+  "warmup": 1,
+  "repeats": 3,
+  "versions": {
+    "up": "up 0.4.1",
+    "up_orm": "0.1.0",
+    "sqlite3": "3.45.1",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "diesel": "2.4.1",
+    "gorm": "1.25.12",
+    "node": "v24.24.0",
+    "drizzle": "0.45.4",
+    "better_sqlite3": "13.2.0",
+    "python": "Python 3.12.3"
+  },
+  "parityVerified": true,
+  "parityReference": {
+    "pk_lookup": 101554650,
+    "bulk_insert": 50000262240500,
+    "join_agg": 292957500,
+    "eager_load": 107174000,
+    "upsert_optlock": 700022000,
+    "schema_diff": 16017
+  },
+  "engineOrder": [
+    "up.orm",
+    "diesel",
+    "drizzle"
+  ],
+  "engines": {
+    "up.orm": {
+      "cold_startup_ms": {
+        "min": 4.129,
+        "median": 7.304,
+        "mean": 7.357,
+        "p95": 10.305,
+        "p99": 10.572,
+        "max": 10.638,
+        "stddev": 3.255,
+        "cvPct": 44.24
+      },
+      "cold_total_ms": {
+        "min": 5212.97,
+        "median": 5362.237,
+        "mean": 5369.022,
+        "p95": 5514.897,
+        "p99": 5528.467,
+        "max": 5531.859,
+        "stddev": 159.553,
+        "cvPct": 2.97
+      },
+      "peak_rss_kib": 75420,
+      "peak_rss_mb": 73.65,
+      "checksums": {
+        "pk_lookup": 101554650,
+        "bulk_insert": 50000262240500,
+        "join_agg": 292957500,
+        "eager_load": 107174000,
+        "upsert_optlock": 700022000,
+        "schema_diff": 16017
+      },
+      "workloads": {
+        "pk_lookup": {
+          "min": 1251.64,
+          "median": 1265.74,
+          "mean": 1284.43,
+          "p95": 1328.893,
+          "p99": 1334.507,
+          "max": 1335.91,
+          "stddev": 45.137,
+          "cvPct": 3.51,
+          "checksum": 101554650
+        },
+        "bulk_insert": {
+          "min": 255.421,
+          "median": 291.492,
+          "mean": 280.818,
+          "p95": 295.135,
+          "p99": 295.459,
+          "max": 295.54,
+          "stddev": 22.087,
+          "cvPct": 7.87,
+          "checksum": 50000262240500
+        },
+        "join_agg": {
+          "min": 2814.54,
+          "median": 2898.0,
+          "mean": 2893.117,
+          "p95": 2959.929,
+          "p99": 2965.434,
+          "max": 2966.81,
+          "stddev": 76.252,
+          "cvPct": 2.64,
+          "checksum": 292957500
+        },
+        "eager_load": {
+          "min": 82.598,
+          "median": 85.05,
+          "mean": 85.463,
+          "p95": 88.372,
+          "p99": 88.667,
+          "max": 88.741,
+          "stddev": 3.092,
+          "cvPct": 3.62,
+          "checksum": 107174000
+        },
+        "upsert_optlock": {
+          "min": 205.948,
+          "median": 215.964,
+          "mean": 222.562,
+          "p95": 242.794,
+          "p99": 245.179,
+          "max": 245.775,
+          "stddev": 20.717,
+          "cvPct": 9.31,
+          "checksum": 700022000
+        },
+        "schema_diff": {
+          "min": 2.177,
+          "median": 2.311,
+          "mean": 2.959,
+          "p95": 4.18,
+          "p99": 4.346,
+          "max": 4.387,
+          "stddev": 1.239,
+          "cvPct": 41.88,
+          "checksum": 16017
+        }
+      },
+      "pk_lookup_ms": 1265.74,
+      "bulk_insert_ms": 291.492,
+      "join_agg_ms": 2898.0,
+      "eager_load_ms": 85.05,
+      "upsert_optlock_ms": 215.964,
+      "schema_diff_ms": 2.311
+    },
+    "diesel": {
+      "cold_startup_ms": {
+        "min": 6.153,
+        "median": 6.42,
+        "mean": 6.346,
+        "p95": 6.461,
+        "p99": 6.465,
+        "max": 6.466,
+        "stddev": 0.169,
+        "cvPct": 2.67
+      },
+      "cold_total_ms": {
+        "min": 3513.583,
+        "median": 4160.948,
+        "mean": 3963.35,
+        "p95": 4210.062,
+        "p99": 4214.428,
+        "max": 4215.52,
+        "stddev": 390.464,
+        "cvPct": 9.85
+      },
+      "peak_rss_kib": 18856,
+      "peak_rss_mb": 18.41,
+      "checksums": {
+        "pk_lookup": 101554650,
+        "bulk_insert": 50000262240500,
+        "join_agg": 292957500,
+        "eager_load": 107174000,
+        "upsert_optlock": 700022000,
+        "schema_diff": 16017
+      },
+      "workloads": {
+        "pk_lookup": {
+          "min": 797.009,
+          "median": 919.052,
+          "mean": 886.284,
+          "p95": 940.418,
+          "p99": 942.317,
+          "max": 942.792,
+          "stddev": 78.221,
+          "cvPct": 8.83,
+          "checksum": 101554650
+        },
+        "bulk_insert": {
+          "min": 435.826,
+          "median": 505.42,
+          "mean": 489.221,
+          "p95": 524.316,
+          "p99": 525.996,
+          "max": 526.416,
+          "stddev": 47.418,
+          "cvPct": 9.69,
+          "checksum": 50000262240500
+        },
+        "join_agg": {
+          "min": 1733.81,
+          "median": 2074.927,
+          "mean": 1965.571,
+          "p95": 2086.672,
+          "p99": 2087.716,
+          "max": 2087.977,
+          "stddev": 200.817,
+          "cvPct": 10.22,
+          "checksum": 292957500
+        },
+        "eager_load": {
+          "min": 44.932,
+          "median": 48.501,
+          "mean": 49.67,
+          "p95": 54.869,
+          "p99": 55.435,
+          "max": 55.577,
+          "stddev": 5.418,
+          "cvPct": 10.91,
+          "checksum": 107174000
+        },
+        "upsert_optlock": {
+          "min": 186.327,
+          "median": 220.376,
+          "mean": 230.324,
+          "p95": 277.88,
+          "p99": 282.991,
+          "max": 284.269,
+          "stddev": 49.723,
+          "cvPct": 21.59,
+          "checksum": 700022000
+        },
+        "schema_diff": {
+          "min": 0.18,
+          "median": 0.198,
+          "mean": 0.208,
+          "p95": 0.24,
+          "p99": 0.244,
+          "max": 0.245,
+          "stddev": 0.034,
+          "cvPct": 16.16,
+          "checksum": 16017
+        }
+      },
+      "pk_lookup_ms": 919.052,
+      "bulk_insert_ms": 505.42,
+      "join_agg_ms": 2074.927,
+      "eager_load_ms": 48.501,
+      "upsert_optlock_ms": 220.376,
+      "schema_diff_ms": 0.198
+    },
+    "drizzle": {
+      "cold_startup_ms": {
+        "min": 1739.324,
+        "median": 1787.972,
+        "mean": 2104.541,
+        "p95": 2686.49,
+        "p99": 2766.359,
+        "max": 2786.326,
+        "stddev": 590.944,
+        "cvPct": 28.08
+      },
+      "cold_total_ms": {
+        "min": 14424.286,
+        "median": 14728.661,
+        "mean": 15147.45,
+        "p95": 16133.33,
+        "p99": 16258.189,
+        "max": 16289.404,
+        "stddev": 1000.602,
+        "cvPct": 6.61
+      },
+      "peak_rss_kib": 414572,
+      "peak_rss_mb": 404.86,
+      "checksums": {
+        "pk_lookup": 101554650,
+        "bulk_insert": 50000262240500,
+        "join_agg": 292957500,
+        "eager_load": 107174000,
+        "upsert_optlock": 700022000,
+        "schema_diff": 16017
+      },
+      "workloads": {
+        "pk_lookup": {
+          "min": 3651.652,
+          "median": 3750.017,
+          "mean": 3851.481,
+          "p95": 4112.498,
+          "p99": 4144.719,
+          "max": 4152.774,
+          "stddev": 265.522,
+          "cvPct": 6.89,
+          "checksum": 101554650
+        },
+        "bulk_insert": {
+          "min": 2258.835,
+          "median": 2272.339,
+          "mean": 2268.431,
+          "p95": 2273.941,
+          "p99": 2274.083,
+          "max": 2274.119,
+          "stddev": 8.358,
+          "cvPct": 0.37,
+          "checksum": 50000262240500
+        },
+        "join_agg": {
+          "min": 1811.642,
+          "median": 1995.225,
+          "mean": 1955.346,
+          "p95": 2052.776,
+          "p99": 2057.892,
+          "max": 2059.171,
+          "stddev": 128.493,
+          "cvPct": 6.57,
+          "checksum": 292957500
+        },
+        "eager_load": {
+          "min": 93.276,
+          "median": 136.514,
+          "mean": 145.785,
+          "p95": 200.46,
+          "p99": 206.144,
+          "max": 207.565,
+          "stddev": 57.706,
+          "cvPct": 39.58,
+          "checksum": 107174000
+        },
+        "upsert_optlock": {
+          "min": 2615.459,
+          "median": 2801.17,
+          "mean": 2754.915,
+          "p95": 2843.421,
+          "p99": 2847.177,
+          "max": 2848.116,
+          "stddev": 123.032,
+          "cvPct": 4.47,
+          "checksum": 700022000
+        },
+        "schema_diff": {
+          "min": 1.43,
+          "median": 1.54,
+          "mean": 1.862,
+          "p95": 2.508,
+          "p99": 2.594,
+          "max": 2.615,
+          "stddev": 0.655,
+          "cvPct": 35.17,
+          "checksum": 16017
+        }
+      },
+      "pk_lookup_ms": 3750.017,
+      "bulk_insert_ms": 2272.339,
+      "join_agg_ms": 1995.225,
+      "eager_load_ms": 136.514,
+      "upsert_optlock_ms": 2801.17,
+      "schema_diff_ms": 1.54
+    }
+  }
+}

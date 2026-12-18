@@ -1,14 +1,17 @@
 # up.orm: Database driver interface, DSN parser, and shared wire/FFI utilities
 
+import bytes
 import {
     DialectKind,
     ExecResult,
     IsolationLevel,
     OrmErrorKind,
     ResultSet,
+    Row,
     SqlValue,
     emptyResultSet,
-    ormErr
+    ormErr,
+    sqlInt
 } from types
 import { TableMeta } from schema
 import { Expr, QuerySpec } from query
@@ -126,6 +129,77 @@ func parseDsn(dsn: str, defaultPort: int = 0) -> DsnConfig {
     return cfg
 }
 
+## Zero-copy direct-index row reader for high-throughput typed model hydration.
+## Native drivers (such as SqliteDriver) subclass RowReader to decode directly from C statement cursors without SqlValue boxing.
+class RowReader {
+    fallbackRow: Row?
+
+    ## Construct a RowReader backed by an existing hydrated Row (used by generic and in-memory drivers).
+    ##
+    ## @param fallbackRow Optional Row backing default positional reads.
+    func init(fallbackRow: Row? = nil) {
+        this.fallbackRow = fallbackRow
+    }
+
+    ## Return the number of columns in the current row.
+    ##
+    ## @return Column count.
+    virtual func colCount() -> int {
+        if this.fallbackRow == nil { return 0 }
+        return (this.fallbackRow as Row).len()
+    }
+
+    ## Return true when the column at `idx` is SQL NULL.
+    ##
+    ## @param idx Zero-based column index.
+    ## @return True when NULL.
+    virtual func isNullAt(idx: int) -> bool {
+        if this.fallbackRow == nil { return true }
+        return (this.fallbackRow as Row).at(idx).isNull()
+    }
+
+    ## Read a 64-bit integer directly at zero-based column offset `idx`.
+    ##
+    ## @param idx Zero-based column index.
+    ## @return 64-bit integer value.
+    virtual func intAt(idx: int) -> int {
+        return (this.fallbackRow as Row).at(idx).asInt()
+    }
+
+    ## Read a 64-bit float directly at zero-based column offset `idx`.
+    ##
+    ## @param idx Zero-based column index.
+    ## @return 64-bit floating-point value.
+    virtual func floatAt(idx: int) -> float {
+        return (this.fallbackRow as Row).at(idx).asFloat()
+    }
+
+    ## Read a boolean directly at zero-based column offset `idx`.
+    ##
+    ## @param idx Zero-based column index.
+    ## @return Boolean value.
+    virtual func boolAt(idx: int) -> bool {
+        return (this.fallbackRow as Row).at(idx).asBool()
+    }
+
+    ## Read a UTF-8 string directly at zero-based column offset `idx`.
+    ##
+    ## @param idx Zero-based column index.
+    ## @return String value.
+    virtual func strAt(idx: int) -> str {
+        return (this.fallbackRow as Row).at(idx).asStr()
+    }
+
+    ## Read raw binary bytes directly at zero-based column offset `idx`.
+    ##
+    ## @param idx Zero-based column index.
+    ## @return Bytes payload.
+    virtual func bytesAt(idx: int) -> Bytes {
+        if this.fallbackRow == nil { return bytes.alloc(0) }
+        return (this.fallbackRow as Row).at(idx).asBytes()
+    }
+}
+
 ## Abstract base contract implemented by every `up.orm` database driver.
 abstract class DbDriver {
     ## Return the DialectKind associated with this driver.
@@ -142,6 +216,40 @@ abstract class DbDriver {
 
     ## Execute a parameterized SQL query returning rows.
     abstract func query(sql: str, params: List<SqlValue>) -> ResultSet
+
+    ## Stream rows directly through a zero-copy RowReader callback without intermediate ResultSet allocation when supported.
+    ##
+    ## @param sql Parameterized SQL SELECT query.
+    ## @param params Ordered bound SqlValue list.
+    ## @param onRow Callback invoked once per result row with a RowReader positioned on that row.
+    virtual func queryEach(sql: str, params: List<SqlValue>, onRow: (RowReader) -> nil) {
+        rs = this.query(sql, params)
+        for i in range(rs.rowCount()) {
+            onRow(RowReader(rs.rows[i]))
+        }
+    }
+
+    ## Fast-path single-row lookup by a single integer parameter (overrideable by native drivers).
+    ##
+    ## @param sql Compiled SELECT query with a single integer bind placeholder.
+    ## @param id Integer parameter value.
+    ## @return First matching Row or nil.
+    virtual func queryOneInt(sql: str, id: int) -> Row? {
+        return this.query(sql, [sqlInt(id)]).first()
+    }
+
+    ## Zero-copy single-row lookup by a single integer parameter streaming directly to a RowReader callback.
+    ##
+    ## @param sql Compiled SELECT query with a single integer bind placeholder.
+    ## @param id Integer parameter value.
+    ## @param onRow Callback invoked with RowReader if a matching row exists.
+    ## @return True if a row was found and delivered to `onRow`.
+    virtual func queryOneIntEach(sql: str, id: int, onRow: (RowReader) -> nil) -> bool {
+        rOpt = this.queryOneInt(sql, id)
+        if rOpt == nil { return false }
+        onRow(RowReader(rOpt))
+        return true
+    }
 
     ## Execute a parameterized DML/DDL SQL statement returning affected row metadata.
     abstract func execute(sql: str, params: List<SqlValue>) -> ExecResult

@@ -37,6 +37,8 @@ import {
     RelationMeta,
     ReplicaRouter,
     ResultSet,
+    Row,
+    RowReader,
     SchemaDiff,
     SchemaDiffOp,
     SchemaGraph,
@@ -50,6 +52,7 @@ import {
     Transaction,
     col,
     dbCockroach,
+    dbFromDriver,
     dbMariaDb,
     dbMemory,
     dbMysql,
@@ -1143,6 +1146,249 @@ test "deep: cross-OS coverage margin booster (dialect, memory, migrator, graph, 
     assertTrue(myGreetFail)
     assertEq(down myErrSrv, 1)
     _ = myErrLst.close()
+}
+
+test "deep: RowReader zero-copy streaming, findById/findByPk, insertBatch, upsertCols, updateColsVersioned, preloadIntIn & SQLite stmt cache" {
+    # Base RowReader nil & populated fallback coverage
+    nilRr = RowReader(nil)
+    assertEq(nilRr.colCount(), 0)
+    assertTrue(nilRr.isNullAt(0))
+    assertEq(nilRr.bytesAt(0).len(), 0)
+
+    # MemoryDriver structured-exec paths for findByPk, findById, findByIdEach, eachRow, preloadIntIn, insertBatch, upsertCols, updateColsVersioned
+    with dbMemory() as mdb {
+        uMeta = TableMeta("User", "users")
+            .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+            .addColumn(ColumnMeta("name", "name", SqlType.Str, false))
+            .addColumn(ColumnMeta("score", "score", SqlType.Float64, false))
+            .addColumn(ColumnMeta("active", "active", SqlType.Bool, false))
+            .addColumn(ColumnMeta("version", "version", SqlType.Int64, false).versioned())
+        oMeta = TableMeta("Order", "orders")
+            .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+            .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64, false))
+            .addColumn(ColumnMeta("total", "total", SqlType.Int64, false))
+        mdb.createTable(uMeta, true)
+        mdb.createTable(oMeta, true)
+
+        assertEq(mdb.insertBatch("users", ["id", "name", "score", "active", "version"], [
+            [sqlInt(1), sqlStr("Alice"), sqlFloat(9.5), sqlBool(true), sqlInt(1)],
+            [sqlInt(2), sqlStr("Bob"), sqlFloat(7.0), sqlBool(false), sqlInt(1)]
+        ], 1), 2)
+        assertEq(mdb.insertBatch("users", ["id"], List<List<SqlValue>>(), 0), 0)
+        assertEq(mdb.insertBatch("orders", ["id", "user_id", "total"], [
+            [sqlInt(10), sqlInt(1), sqlInt(100)],
+            [sqlInt(11), sqlInt(1), sqlInt(200)],
+            [sqlInt(12), sqlInt(2), sqlInt(50)]
+        ], 2), 3)
+
+        r1 = mdb.findById("users", 1)
+        assertTrue(r1 != nil)
+        assertEq((r1 as Row).getStr("name"), "Alice")
+        assertTrue(mdb.findById("users", 999) == nil)
+
+        memHits = List<int>()
+        assertTrue(mdb.findByIdEach("users", 1, func(rr: RowReader) {
+            assertEq(rr.colCount(), 5)
+            assertFalse(rr.isNullAt(0))
+            assertEq(rr.intAt(0), 1)
+            assertEq(rr.strAt(1), "Alice")
+            assertTrue(rr.floatAt(2) > 9.0)
+            assertTrue(rr.boolAt(3))
+            assertTrue(rr.bytesAt(1).len() == 5)
+            memHits.push(rr.intAt(0))
+        }))
+        assertFalse(mdb.findByIdEach("users", 999, func(rr: RowReader) { _ = rr.colCount() }))
+        assertEq(len(memHits), 1)
+
+        streamIds = List<int>()
+        mdb.query("users").orderBy("id").eachRow(func(rr: RowReader) { streamIds.push(rr.intAt(0)) })
+        assertEq(len(streamIds), 2)
+
+        preTotals = List<int>()
+        mdb.preloadIntIn("orders", "user_id", [1, 2], func(rr: RowReader) { preTotals.push(rr.intAt(2)) }, 1)
+        assertEq(len(preTotals), 3)
+        mdb.preloadIntIn("orders", "user_id", List<int>(), func(rr: RowReader) { _ = rr.colCount() }, 0)
+
+        _ = mdb.upsertCols("users", ["id", "name", "score", "active", "version"], [sqlInt(1), sqlStr("Alice2"), sqlFloat(9.5), sqlBool(true), sqlInt(1)], ["id"], ["name"])
+        assertEq((mdb.findById("users", 1) as Row).getStr("name"), "Alice2")
+        _ = mdb.updateColsVersioned("users", sqlInt(1), 1, ["name"], [sqlStr("Alice3")])
+        assertEq((mdb.findById("users", 1) as Row).getInt("version"), 2)
+        memLockFail = false
+        try { _ = mdb.updateColsVersioned("users", sqlInt(1), 1, ["name"], [sqlStr("Stale")]) } catch e { memLockFail = e.message().contains("optimistic") }
+        assertTrue(memLockFail)
+        # Also exercise DbDriver default virtual queryEach / queryOneInt / queryOneIntEach via MemoryDriver
+        mDrv = MemoryDriver()
+        _ = mDrv.query("SELECT 1", List<SqlValue>())
+        mHitCnt = List<int>()
+        mDrv.queryEach("SELECT 1", List<SqlValue>(), func(rr: RowReader) { mHitCnt.push(rr.intAt(0)) })
+        assertEq(len(mHitCnt), 1)
+        assertTrue(mDrv.queryOneInt("SELECT 1", 1) != nil)
+        mOneHit = List<int>()
+        assertTrue(mDrv.queryOneIntEach("SELECT 1", 1, func(rr: RowReader) { mOneHit.push(rr.intAt(0)) }))
+        assertEq(len(mOneHit), 1)
+        mDrv.close()
+    }
+
+    # Native SQLite 3 fast paths + prepared statement cache eviction + SqliteRowReader all types + softDelete/encryption + disabled cache
+    if sqliteIsAvailable() {
+        # Small cache cap=2 to exercise LRU eviction and DDL invalidation
+        sDrv = SqliteDriver(":memory:", 5000, false, true, 2)
+        with dbFromDriver(sDrv) as sdb {
+            sdb.schema.encryptionKey = "secret-key-32bytes-for-test-only"
+            tMeta = TableMeta("Item", "items")
+                .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+                .addColumn(ColumnMeta("title", "title", SqlType.Str, false).encrypted())
+                .addColumn(ColumnMeta("price", "price", SqlType.Float64, true))
+                .addColumn(ColumnMeta("active", "active", SqlType.Bool, false))
+                .addColumn(ColumnMeta("payload", "payload", SqlType.Bytes, true))
+                .addColumn(ColumnMeta("version", "version", SqlType.Int64, false).versioned())
+                .addColumn(ColumnMeta("deletedAt", "deleted_at", SqlType.TimestampTz, true).softDelete())
+            cMeta = TableMeta("Tag", "tags")
+                .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+                .addColumn(ColumnMeta("itemId", "item_id", SqlType.Int64, false))
+                .addColumn(ColumnMeta("label", "label", SqlType.Str, false))
+            sdb.createTable(tMeta, true)
+            sdb.createTable(cMeta, true)
+
+            # Insert via map (encrypts title) and via insertBatch
+            m1 = Map<str, SqlValue>()
+            m1["id"] = sqlInt(1)
+            m1["title"] = sqlStr("Widget")
+            m1["price"] = sqlFloat(12.5)
+            m1["active"] = sqlBool(true)
+            m1["payload"] = sqlBytes(bytes.fromStr("bin"))
+            m1["version"] = sqlInt(1)
+            _ = sdb.insert("items", m1)
+
+            # Exercise DbDriver virtual execInsertRows / execUpsertRow / execUpdateRows / execDeleteRows (with and without RETURNING)
+            er1 = sDrv.execInsertRows("tags", ["id", "item_id", "label"], [[sqlInt(90), sqlInt(1), sqlStr("v1")]], ["id"])
+            assertEq(er1.affectedRows, 1)
+            assertEq(er1.lastInsertId, 90)
+            er2 = sDrv.execInsertRows("tags", ["id", "item_id", "label"], [[sqlInt(91), sqlInt(1), sqlStr("v2")]])
+            assertEq(er2.affectedRows, 1)
+            er3 = sDrv.execUpsertRow("tags", ["id", "item_id", "label"], [sqlInt(90), sqlInt(1), sqlStr("v1b")], ["id"], ["label"], ["id"])
+            assertEq(er3.affectedRows, 1)
+            er4 = sDrv.execUpsertRow("tags", ["id", "item_id", "label"], [sqlInt(91), sqlInt(1), sqlStr("v2b")], ["id"], ["label"])
+            assertEq(er4.affectedRows, 1)
+            er5 = sDrv.execUpdateRows("tags", ["label"], [sqlStr("v1c")], [col("id").eqInt(90)], ["id"])
+            assertEq(er5.affectedRows, 1)
+            er6 = sDrv.execUpdateRows("tags", ["label"], [sqlStr("v2c")], [col("id").eqInt(91)])
+            assertEq(er6.affectedRows, 1)
+            er7 = sDrv.execDeleteRows("tags", [col("id").eqInt(90)], ["id"])
+            assertEq(er7.affectedRows, 1)
+            er8 = sDrv.execDeleteRows("tags", [col("id").eqInt(91)])
+            assertEq(er8.affectedRows, 1)
+
+            assertEq(sdb.insertBatch("tags", ["id", "item_id", "label"], [
+                [sqlInt(10), sqlInt(1), sqlStr("alpha")],
+                [sqlInt(11), sqlInt(1), sqlStr("beta")]
+            ], 1), 2)
+
+            # findByPk / findById decrypts @encrypted and filters @softDelete
+            rFound = sdb.findById("items", 1)
+            assertTrue(rFound != nil)
+            assertEq((rFound as Row).getStr("title"), "Widget")
+            assertTrue(sdb.findById("items", 404) == nil)
+            rPk = sdb.findByPk("items", sqlInt(1))
+            assertTrue(rPk != nil)
+
+            # SqliteRowReader direct decode of all column types (int, str, float, bool, bytes, null)
+            rrSeen = List<int>()
+            assertTrue(sdb.findByIdEach("items", 1, func(rr: RowReader) {
+                assertEq(rr.colCount(), 7)
+                assertEq(rr.intAt(0), 1)
+                assertTrue(len(rr.strAt(1)) > 0)
+                assertTrue(rr.floatAt(2) > 12.0)
+                assertTrue(rr.boolAt(3))
+                assertEq(rr.bytesAt(4).toStr(), "bin")
+                assertEq(rr.intAt(5), 1)
+                assertTrue(rr.isNullAt(6))
+                rrSeen.push(1)
+            }))
+            assertFalse(sdb.findByIdEach("items", 404, func(rr: RowReader) { _ = rr.colCount() }))
+            assertEq(len(rrSeen), 1)
+
+            # eachRow & preloadIntIn on SQLite
+            tagLabels = List<str>()
+            sdb.query("tags").orderBy("id").eachRow(func(rr: RowReader) { tagLabels.push(rr.strAt(2)) })
+            assertEq(len(tagLabels), 2)
+            preLabels = List<str>()
+            sdb.preloadIntIn("tags", "item_id", [1], func(rr: RowReader) { preLabels.push(rr.strAt(2)) }, 1)
+            assertEq(len(preLabels), 2)
+
+            # upsertCols + updateColsVersioned + optimistic lock conflict on SQLite
+            _ = sdb.upsertCols("tags", ["id", "item_id", "label"], [sqlInt(10), sqlInt(1), sqlStr("alpha2")], ["id"], ["label"])
+            _ = sdb.updateColsVersioned("items", sqlInt(1), 1, ["active"], [sqlBool(false)])
+            assertEq((sdb.findById("items", 1) as Row).getInt("version"), 2)
+            sqlLockFail = false
+            try { _ = sdb.updateColsVersioned("items", sqlInt(1), 1, ["active"], [sqlBool(true)]) } catch e { sqlLockFail = e.message().contains("optimistic") }
+            assertTrue(sqlLockFail)
+
+            # Exercise Database RETURNING + error catch branches on SQLite
+            upPatch = Map<str, SqlValue>()
+            upPatch["label"] = sqlStr("alpha3")
+            uwRet = sdb.updateWhere("tags", col("id").eqInt(10), upPatch, ["id"])
+            assertEq(uwRet.affectedRows, 1)
+            dwRet = sdb.deleteWhere("tags", col("id").eqInt(11), ["id"])
+            assertEq(dwRet.affectedRows, 1)
+
+            errCnt = 0
+            try { _ = sdb.findByPk("no_such_tbl", sqlInt(1)) } catch e { errCnt += 1 }
+            try { _ = sdb.findById("no_such_tbl", 1) } catch e { errCnt += 1 }
+            try { _ = sdb.findByIdEach("no_such_tbl", 1, func(rr: RowReader) { _ = rr.colCount() }) } catch e { errCnt += 1 }
+            try { sdb.query("no_such_tbl").eachRow(func(rr: RowReader) { _ = rr.colCount() }) } catch e { errCnt += 1 }
+            try { sdb.preloadIntIn("no_such_tbl", "id", [1], func(rr: RowReader) { _ = rr.colCount() }, 1) } catch e { errCnt += 1 }
+            try { _ = sdb.insertBatch("no_such_tbl", ["id"], [[sqlInt(1)]], 1) } catch e { errCnt += 1 }
+            try { _ = sdb.upsertCols("no_such_tbl", ["id"], [sqlInt(1)], ["id"], ["id"]) } catch e { errCnt += 1 }
+            try { _ = sdb.updateColsVersioned("no_such_tbl", sqlInt(1), 1, ["x"], [sqlInt(1)]) } catch e { errCnt += 1 }
+            try { _ = sdb.updateWhere("no_such_tbl", col("id").eqInt(1), upPatch) } catch e { errCnt += 1 }
+            try { _ = sdb.deleteWhere("no_such_tbl", col("id").eqInt(1)) } catch e { errCnt += 1 }
+            assertEq(errCnt, 10)
+
+            # Trigger cache eviction (cap=2) by preparing 4 distinct cached SELECTs
+            _ = sdb.rawQuery("SELECT 1", List<SqlValue>())
+            _ = sdb.rawQuery("SELECT 2", List<SqlValue>())
+            _ = sdb.rawQuery("SELECT 3", List<SqlValue>())
+            _ = sdb.rawQuery("SELECT 4", List<SqlValue>())
+            assertTrue(sDrv.stmtCacheHits >= 1)
+
+            # Error inside callback resets cached statement cleanly
+            cbErr = false
+            try {
+                _ = sdb.findByIdEach("items", 1, func(rr: RowReader) {
+                    _ = rr.intAt(0)
+                    throw Error(1, "cb boom")
+                })
+            } catch e { cbErr = e.message().contains("cb boom") }
+            assertTrue(cbErr)
+
+            # Error inside queryEach callback resets cached statement cleanly
+            qeErr = false
+            try {
+                sdb.query("tags").eachRow(func(rr: RowReader) {
+                    _ = rr.intAt(0)
+                    throw Error(1, "qe boom")
+                })
+            } catch e { qeErr = e.message().contains("qe boom") }
+            assertTrue(qeErr)
+
+            # DDL DROP invalidates statement cache cleanly
+            sdb.dropTable("tags", true)
+        }
+
+        # Uncached SqliteDriver (stmtCacheCap = 0) branch coverage
+        sNoCache = SqliteDriver(":memory:", 5000, false, true, 0)
+        with dbFromDriver(sNoCache) as ndb {
+            _ = ndb.rawExec("CREATE TABLE t0 (id INTEGER PRIMARY KEY, v TEXT)", List<SqlValue>())
+            _ = ndb.rawExec("INSERT INTO t0 (id, v) VALUES (?, ?)", [sqlInt(1), sqlStr("ok")])
+            assertTrue(ndb.findById("t0", 1) != nil)
+            ncHits = List<int>()
+            assertTrue(ndb.findByIdEach("t0", 1, func(rr: RowReader) { ncHits.push(rr.intAt(0)) }))
+            assertFalse(ndb.findByIdEach("t0", 99, func(rr: RowReader) { _ = rr.intAt(0) }))
+            assertEq(len(ncHits), 1)
+            ndb.query("t0").eachRow(func(rr: RowReader) { assertEq(rr.strAt(1), "ok") })
+        }
+    }
 }
 
 ## Mock Postgres server immediately returning ErrorResponse ('E') during startup handshake.

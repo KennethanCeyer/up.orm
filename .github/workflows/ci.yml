@@ -84,15 +84,16 @@ jobs:
           $ver = & (Join-Path $UpBinDir "up.exe") version --verbose
           Write-Host ($ver -join "`n")
 
-      - name: Lint, 100% docstrings, gen-docs drift, >=95% coverage & CLI (Linux)
+      - name: Lint, 100% docstrings, gen-docs & bench-charts drift, >=95% coverage & CLI (Linux)
         if: matrix.linux_gate
         working-directory: pkg
         shell: bash
         run: |
           set -euo pipefail
-          up lint src/ tests/ examples/ scripts/
+          up lint src/ tests/ examples/ scripts/ benchmarks/
           up doc --coverage --check --min-coverage 100 src/
           node scripts/gen-docs.mjs --check
+          node benchmarks/gen_charts.mjs --check
           up test --coverage --min-coverage 95 --no-cache tests/
           up run -O2 examples/quickstart.up
           up run scripts/uporm-cli.up
@@ -120,7 +121,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          up lint src/ tests/ examples/ scripts/
+          up lint src/ tests/ examples/ scripts/ benchmarks/
           up doc --coverage --check --min-coverage 100 src/
           up test --coverage --min-coverage 95 --no-cache tests/
           up run examples/quickstart.up
@@ -133,7 +134,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $env:UP_BACKEND = "embedded"
-          & up.exe lint src/ tests/ examples/ scripts/
+          & up.exe lint src/ tests/ examples/ scripts/ benchmarks/
           if ($LASTEXITCODE -ne 0) { throw "up lint failed on Windows" }
           & up.exe doc --coverage --check --min-coverage 100 src/
           if ($LASTEXITCODE -ne 0) { throw "up doc failed on Windows" }

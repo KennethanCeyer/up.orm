@@ -245,7 +245,7 @@ func pgEncodeExtendedQuery(stmtName: str, sql: str, params: List<SqlValue>) -> B
         if v.isNull() {
             pgPushBe32(bBody, -1)
         } else if v.kind == SqlType.Bytes {
-            hexStr = "\\x" + v.blobVal.toHex()
+            hexStr = "\\x" + v.asBytes().toHex()
             pgPushBe32(bBody, len(hexStr))
             pgPushStr(bBody, hexStr)
         } else {

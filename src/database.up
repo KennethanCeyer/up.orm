@@ -40,7 +40,7 @@ import {
     paramExpr
 } from query
 import { CompiledSql, SqlDialect } from dialect
-import { DbDriver } from driver
+import { DbDriver, RowReader } from driver
 import { MemoryDriver } from drivers.memory
 import { SqliteDriver } from drivers.sqlite
 import { PostgresDriver } from drivers.postgres
@@ -107,6 +107,9 @@ class Database {
     faultKinds: List<int>
     faultMessages: List<str>
     faultStates: List<str>
+    sqlTemplates: Map<str, str>
+    lastPkTable: str
+    lastPkSql: str
 
     ## Construct a Database wrapping a primary DbDriver and optional configuration.
     ##
@@ -125,6 +128,9 @@ class Database {
         this.faultKinds = List<int>()
         this.faultMessages = List<str>()
         this.faultStates = List<str>()
+        this.sqlTemplates = Map<str, str>()
+        this.lastPkTable = ""
+        this.lastPkSql = ""
     }
 
     ## Return the primary SqlDialect instance.
@@ -368,7 +374,9 @@ class Database {
         drv = this.router.forRead(forcePrimary)
         compiled = drv.dialect().compileSelect(effSpec)
         _ = this.stmtCache.getOrPrepare(compiled.sql)
-        t0 = time.nowNs()
+        logOn = this.logger.enabled
+        t0 = 0
+        if logOn { t0 = time.nowNs() }
         try {
             rs = emptyResultSet()
             if drv.supportsStructuredExec() {
@@ -377,11 +385,245 @@ class Database {
                 rs = drv.query(compiled.sql, compiled.params)
             }
             rs = this.decryptResultSet(effSpec.table, rs)
-            this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, rs.rowCount(), true)
+            if logOn {
+                this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, rs.rowCount(), true)
+            }
             return rs
         } catch e {
-            this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            if logOn {
+                this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            }
             throw e
+        }
+    }
+
+    ## Resolve or compile the cached primary-key SELECT SQL template for a table on the given driver.
+    func resolvePkSql(drv: DbDriver, table: str) -> str {
+        if this.lastPkTable == table && len(this.lastPkSql) > 0 {
+            return this.lastPkSql
+        }
+        tplKey = "pk:" + str(drv.dialectKind()) + ":" + table
+        sql = ""
+        if this.sqlTemplates.has(tplKey) {
+            sql = this.sqlTemplates[tplKey]
+        } else {
+            pkCol = "id"
+            sdCol = ""
+            metaOpt = this.schema.get(table)
+            if metaOpt != nil {
+                meta = metaOpt as TableMeta
+                pkOpt = meta.primaryKeyColumn()
+                if pkOpt != nil { pkCol = (pkOpt as ColumnMeta).columnName }
+                sdOpt = meta.softDeleteColumn()
+                if sdOpt != nil { sdCol = (sdOpt as ColumnMeta).columnName }
+            }
+            qb = QueryBuilder(table).filter(col(pkCol).eqInt(0)).limit(1)
+            if len(sdCol) > 0 {
+                _ = qb.filter(col(sdCol).isNull())
+            }
+            sql = drv.dialect().compileSelect(qb.spec).sql
+            this.sqlTemplates[tplKey] = sql
+        }
+        this.lastPkTable = table
+        this.lastPkSql = sql
+        return sql
+    }
+
+    ## Look up a single row by primary key using a cached parameterized SQL template and prepared statement.
+    ##
+    ## @param table Target table name.
+    ## @param pkVal Primary key SqlValue.
+    ## @return Matching Row or nil if not found.
+    func findByPk(table: str, pkVal: SqlValue) -> Row? {
+        this.checkCancelled()
+        drv = this.router.forRead(this.inTx)
+        if drv.supportsStructuredExec() {
+            pkColMem = "id"
+            mOpt = this.schema.get(table)
+            if mOpt != nil {
+                pkOptM = (mOpt as TableMeta).primaryKeyColumn()
+                if pkOptM != nil { pkColMem = (pkOptM as ColumnMeta).columnName }
+            }
+            return this.query(table).filter(col(pkColMem).eqVal(pkVal)).first()
+        }
+        sql = this.resolvePkSql(drv, table)
+        params = [pkVal]
+        logOn = this.logger.enabled
+        t0 = 0
+        if logOn { t0 = time.nowNs() }
+        try {
+            rs = drv.query(sql, params)
+            if len(this.schema.encryptionKey) > 0 && !rs.isEmpty() {
+                rs = this.decryptResultSet(table, rs)
+            }
+            if logOn {
+                this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, rs.rowCount(), true)
+            }
+            return rs.first()
+        } catch e {
+            if logOn {
+                this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            }
+            throw e
+        }
+    }
+
+    ## Look up a single row by integer primary key ID using a zero-ResultSet native fast path.
+    ##
+    ## @param table Target table name.
+    ## @param id Integer primary key value.
+    ## @return Matching Row or nil if not found.
+    func findById(table: str, id: int) -> Row? {
+        this.checkCancelled()
+        drv = this.router.forRead(this.inTx)
+        if drv.supportsStructuredExec() {
+            return this.findByPk(table, sqlInt(id))
+        }
+        sql = this.resolvePkSql(drv, table)
+        logOn = this.logger.enabled
+        t0 = 0
+        if logOn { t0 = time.nowNs() }
+        try {
+            rowOpt = drv.queryOneInt(sql, id)
+            if rowOpt != nil && len(this.schema.encryptionKey) > 0 {
+                rowOpt = this.schema.decryptRow(table, rowOpt as Row)
+            }
+            if logOn {
+                rc = 0
+                if rowOpt != nil { rc = 1 }
+                this.logger.record(sql, [sqlInt(id)], drv.dialect().name(), (time.nowNs() - t0) / 1000, rc, true)
+            }
+            return rowOpt
+        } catch e {
+            if logOn {
+                this.logger.record(sql, [sqlInt(id)], drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            }
+            throw e
+        }
+    }
+
+    ## Look up a single row by integer primary key ID and stream it directly to `onRow` without ResultSet or SqlValue boxing.
+    ##
+    ## @param table Target table name.
+    ## @param id Integer primary key value.
+    ## @param onRow Callback receiving a zero-copy RowReader positioned on the matched row.
+    ## @return True when a row was found.
+    func findByIdEach(table: str, id: int, onRow: (RowReader) -> nil) -> bool {
+        this.checkCancelled()
+        drv = this.router.forRead(this.inTx)
+        if drv.supportsStructuredExec() {
+            rOpt = this.findByPk(table, sqlInt(id))
+            if rOpt == nil { return false }
+            onRow(RowReader(rOpt))
+            return true
+        }
+        sql = this.resolvePkSql(drv, table)
+        logOn = this.logger.enabled
+        t0 = 0
+        if logOn { t0 = time.nowNs() }
+        try {
+            found = drv.queryOneIntEach(sql, id, onRow)
+            if logOn {
+                rc = 0
+                if found { rc = 1 }
+                this.logger.record(sql, [sqlInt(id)], drv.dialect().name(), (time.nowNs() - t0) / 1000, rc, true)
+            }
+            return found
+        } catch e {
+            if logOn {
+                this.logger.record(sql, [sqlInt(id)], drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            }
+            throw e
+        }
+    }
+
+    ## Stream all rows matching a QuerySpec directly through a zero-copy RowReader callback.
+    ##
+    ## @param spec QuerySpec IR to execute.
+    ## @param onRow Callback invoked once per result row.
+    func queryEachSpec(spec: QuerySpec, onRow: (RowReader) -> nil) {
+        this.checkCancelled()
+        effSpec = this.applySoftDeleteFilter(spec)
+        forcePrimary = this.inTx || effSpec.lockMode != LockMode.None
+        drv = this.router.forRead(forcePrimary)
+        compiled = drv.dialect().compileSelect(effSpec)
+        _ = this.stmtCache.getOrPrepare(compiled.sql)
+        logOn = this.logger.enabled
+        t0 = 0
+        if logOn { t0 = time.nowNs() }
+        try {
+            if drv.supportsStructuredExec() {
+                rs = drv.execQuerySpec(effSpec)
+                for i in range(rs.rowCount()) {
+                    onRow(RowReader(rs.rows[i]))
+                }
+            } else {
+                drv.queryEach(compiled.sql, compiled.params, onRow)
+            }
+            if logOn {
+                this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, true)
+            }
+        } catch e {
+            if logOn {
+                this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            }
+            throw e
+        }
+    }
+
+    ## Preload child rows matching an integer foreign-key set via chunked batched `IN (...)` queries and zero-copy RowReader streaming (0 N+1).
+    ##
+    ## @param table Child table name.
+    ## @param fkCol Foreign key column name on the child table.
+    ## @param keys Ordered list of parent integer keys.
+    ## @param onRow Callback invoked once per child row.
+    ## @param chunkSize Maximum keys per `IN (...)` batch (default 500).
+    func preloadIntIn(table: str, fkCol: str, keys: List<int>, onRow: (RowReader) -> nil, chunkSize: int = 500) {
+        this.checkCancelled()
+        if len(keys) == 0 { return }
+        step = chunkSize
+        if step < 1 { step = 1 }
+        drv = this.router.forRead(this.inTx)
+        dKind = drv.dialectKind()
+        kIdx = 0
+        while kIdx < len(keys) {
+            kEnd = kIdx + step
+            if kEnd > len(keys) { kEnd = len(keys) }
+            nChunk = kEnd - kIdx
+            params = List<SqlValue>()
+            for ki in range(kIdx, kEnd) {
+                params.push(sqlInt(keys[ki]))
+            }
+            if drv.supportsStructuredExec() {
+                spec = QueryBuilder(table).filter(col(fkCol).inValues(params)).spec
+                this.queryEachSpec(spec, onRow)
+            } else {
+                tplKey = "in:" + str(dKind) + ":" + table + ":" + fkCol + ":" + str(nChunk)
+                sql = ""
+                if this.sqlTemplates.has(tplKey) {
+                    sql = this.sqlTemplates[tplKey]
+                } else {
+                    spec = QueryBuilder(table).filter(col(fkCol).inValues(params)).spec
+                    eff = this.applySoftDeleteFilter(spec)
+                    sql = drv.dialect().compileSelect(eff).sql
+                    this.sqlTemplates[tplKey] = sql
+                }
+                logOn = this.logger.enabled
+                t0 = 0
+                if logOn { t0 = time.nowNs() }
+                try {
+                    drv.queryEach(sql, params, onRow)
+                    if logOn {
+                        this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, nChunk, true)
+                    }
+                } catch e {
+                    if logOn {
+                        this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+                    }
+                    throw e
+                }
+            }
+            kIdx = kEnd
         }
     }
 
@@ -413,15 +655,20 @@ class Database {
         return hydrated
     }
 
-    ## Preload a single RelationMeta across all parent HydratedRows using a single batched `IN (...)` query (0 N+1).
+    ## Preload a single RelationMeta across all parent HydratedRows using chunked batched `IN (...)` queries (0 N+1).
     func preloadRelationBatch(rel: RelationMeta, parents: List<HydratedRow>) {
         if len(parents) == 0 { return }
+        inChunk = 500
         if rel.kind == RelationKind.HasMany || rel.kind == RelationKind.HasOne {
             keys = List<SqlValue>()
             seen = Map<str, int>()
+            localOff = parents[0].row.offsetOf(rel.localKey)
             for i in range(len(parents)) {
-                if parents[i].row.has(rel.localKey) {
-                    kv = parents[i].row.get(rel.localKey)
+                pr = parents[i].row
+                off = localOff
+                if off < 0 || off >= len(pr.values) { off = pr.offsetOf(rel.localKey) }
+                if off >= 0 {
+                    kv = pr.values[off]
                     ks = kv.keyStr()
                     if !kv.isNull() && !seen.has(ks) {
                         seen[ks] = 1
@@ -430,20 +677,34 @@ class Database {
                 }
             }
             if len(keys) == 0 { return }
-            childSpec = QueryBuilder(rel.targetTable).filter(col(rel.foreignKey).inValues(keys)).spec
-            childRs = this.executeQuerySpec(childSpec)
             grouped = Map<str, List<Row>>()
-            for ci in range(childRs.rowCount()) {
-                cr = childRs.rows[ci]
-                if cr.has(rel.foreignKey) {
-                    gk = cr.get(rel.foreignKey).keyStr()
-                    if !grouped.has(gk) { grouped[gk] = List<Row>() }
-                    grouped[gk].push(cr)
+            kIdx = 0
+            while kIdx < len(keys) {
+                kEnd = kIdx + inChunk
+                if kEnd > len(keys) { kEnd = len(keys) }
+                subKeys = List<SqlValue>()
+                for ki in range(kIdx, kEnd) { subKeys.push(keys[ki]) }
+                childSpec = QueryBuilder(rel.targetTable).filter(col(rel.foreignKey).inValues(subKeys)).spec
+                childRs = this.executeQuerySpec(childSpec)
+                if childRs.rowCount() > 0 {
+                    fkOff = childRs.rows[0].offsetOf(rel.foreignKey)
+                    if fkOff >= 0 {
+                        for ci in range(childRs.rowCount()) {
+                            cr = childRs.rows[ci]
+                            gk = cr.values[fkOff].keyStr()
+                            if !grouped.has(gk) { grouped[gk] = List<Row>() }
+                            grouped[gk].push(cr)
+                        }
+                    }
                 }
+                kIdx = kEnd
             }
             for i in range(len(parents)) {
-                if parents[i].row.has(rel.localKey) {
-                    pk = parents[i].row.get(rel.localKey).keyStr()
+                pr = parents[i].row
+                off = localOff
+                if off < 0 || off >= len(pr.values) { off = pr.offsetOf(rel.localKey) }
+                if off >= 0 {
+                    pk = pr.values[off].keyStr()
                     if grouped.has(pk) {
                         parents[i].setRelation(rel.name, grouped[pk])
                     } else {
@@ -465,14 +726,25 @@ class Database {
                 }
             }
             if len(fkVals) == 0 { return }
-            ownerSpec = QueryBuilder(rel.targetTable).filter(col(rel.localKey).inValues(fkVals)).spec
-            ownerRs = this.executeQuerySpec(ownerSpec)
             byKey = Map<str, Row>()
-            for oi in range(ownerRs.rowCount()) {
-                ow = ownerRs.rows[oi]
-                if ow.has(rel.localKey) {
-                    byKey[ow.get(rel.localKey).keyStr()] = ow
+            kIdx = 0
+            while kIdx < len(fkVals) {
+                kEnd = kIdx + inChunk
+                if kEnd > len(fkVals) { kEnd = len(fkVals) }
+                subFk = List<SqlValue>()
+                for ki in range(kIdx, kEnd) { subFk.push(fkVals[ki]) }
+                ownerSpec = QueryBuilder(rel.targetTable).filter(col(rel.localKey).inValues(subFk)).spec
+                ownerRs = this.executeQuerySpec(ownerSpec)
+                if ownerRs.rowCount() > 0 {
+                    lkOff = ownerRs.rows[0].offsetOf(rel.localKey)
+                    if lkOff >= 0 {
+                        for oi in range(ownerRs.rowCount()) {
+                            ow = ownerRs.rows[oi]
+                            byKey[ow.values[lkOff].keyStr()] = ow
+                        }
+                    }
                 }
+                kIdx = kEnd
             }
             for i in range(len(parents)) {
                 if parents[i].row.has(rel.foreignKey) {
@@ -570,36 +842,144 @@ class Database {
     func insert(table: str, values: Map<str, SqlValue>, returningCols: List<str> = List<str>()) -> ExecResult {
         this.checkCancelled()
         prepared = this.schema.prepareInsertValues(table, values)
-        beforeCtx = HookContext(HookEvent.BeforeInsert, table, prepared)
-        this.hooks.emit(beforeCtx)
-        if beforeCtx.cancelled {
-            throw ormErr(OrmErrorKind.Cancelled, "beforeInsert cancelled: " + beforeCtx.cancelReason)
+        hasHooks = len(this.hooks.entries) > 0
+        valsMap = prepared
+        if hasHooks {
+            beforeCtx = HookContext(HookEvent.BeforeInsert, table, prepared)
+            this.hooks.emit(beforeCtx)
+            if beforeCtx.cancelled {
+                throw ormErr(OrmErrorKind.Cancelled, "beforeInsert cancelled: " + beforeCtx.cancelReason)
+            }
+            valsMap = beforeCtx.values
         }
-        cols = beforeCtx.values.keys()
+        cols = valsMap.keys()
         cols.sort()
         rowVals = List<SqlValue>()
         for i in range(len(cols)) {
-            rowVals.push(beforeCtx.values[cols[i]])
+            rowVals.push(valsMap[cols[i]])
         }
         drv = this.router.forWrite()
-        compiled = drv.dialect().compileInsert(table, cols, rowVals, returningCols)
-        _ = this.stmtCache.getOrPrepare(compiled.sql)
-        t0 = time.nowNs()
+        logOn = this.logger.enabled
+        t0 = 0
+        if logOn { t0 = time.nowNs() }
         res = ExecResult(0, 0, emptyResultSet())
+        sqlText = ""
         try {
-            res = drv.execInsertRows(table, cols, [rowVals], returningCols)
+            if drv.supportsStructuredExec() {
+                if logOn { sqlText = drv.dialect().compileInsert(table, cols, rowVals, returningCols).sql }
+                res = drv.execInsertRows(table, cols, [rowVals], returningCols)
+            } else {
+                compiled = drv.dialect().compileInsert(table, cols, rowVals, returningCols)
+                sqlText = compiled.sql
+                _ = this.stmtCache.getOrPrepare(sqlText)
+                if len(returningCols) > 0 && (drv.dialect().supportsReturning() || drv.dialect().supportsOutputInserted()) {
+                    rs = drv.query(sqlText, compiled.params)
+                    lid = 0
+                    if rs.rowCount() > 0 && rs.rows[0].has("id") && !rs.rows[0].isNull("id") {
+                        lid = rs.rows[0].getInt("id")
+                    }
+                    res = ExecResult(rs.rowCount(), lid, rs)
+                } else {
+                    res = drv.execute(sqlText, compiled.params)
+                }
+            }
             if len(returningCols) > 0 && !res.returning.isEmpty() {
                 res = ExecResult(res.affectedRows, res.lastInsertId, this.decryptResultSet(table, res.returning))
             }
-            this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, res.affectedRows, true)
+            if logOn {
+                this.logger.record(sqlText, rowVals, drv.dialect().name(), (time.nowNs() - t0) / 1000, res.affectedRows, true)
+            }
         } catch e {
-            this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            if logOn {
+                this.logger.record(sqlText, rowVals, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            }
             throw e
         }
-        afterPk: SqlValue? = nil
-        if res.lastInsertId > 0 { afterPk = sqlInt(res.lastInsertId) }
-        this.hooks.emit(HookContext(HookEvent.AfterInsert, table, beforeCtx.values, afterPk))
+        if hasHooks {
+            afterPk: SqlValue? = nil
+            if res.lastInsertId > 0 { afterPk = sqlInt(res.lastInsertId) }
+            this.hooks.emit(HookContext(HookEvent.AfterInsert, table, valsMap, afterPk))
+        }
         return res
+    }
+
+    ## High-throughput batch insert from a fixed column list and typed row value matrix using cached multi-row SQL templates.
+    ##
+    ## @param table Target table name.
+    ## @param cols Ordered physical SQL column names.
+    ## @param rows Matrix of SqlValue lists matching `cols`.
+    ## @param batchSize Maximum rows per multi-row INSERT statement (default 150).
+    ## @return Total inserted row count.
+    func insertBatch(table: str, cols: List<str>, rows: List<List<SqlValue>>, batchSize: int = 150) -> int {
+        this.checkCancelled()
+        if len(rows) == 0 || len(cols) == 0 { return 0 }
+        chunkSz = batchSize
+        if chunkSz < 1 { chunkSz = 1 }
+        drv = this.router.forWrite()
+        dKind = drv.dialectKind()
+        colSig = cols.join(",")
+        logOn = this.logger.enabled
+        totalInserted = 0
+        idx = 0
+        while idx < len(rows) {
+            end = idx + chunkSz
+            if end > len(rows) { end = len(rows) }
+            nChunk = end - idx
+            if drv.supportsStructuredExec() {
+                batchMatrix = List<List<SqlValue>>()
+                for ri in range(idx, end) { batchMatrix.push(rows[ri]) }
+                t0 = 0
+                if logOn { t0 = time.nowNs() }
+                try {
+                    er = drv.execInsertRows(table, cols, batchMatrix)
+                    totalInserted += er.affectedRows
+                    if logOn {
+                        cMem = drv.dialect().compileInsertMany(table, cols, batchMatrix)
+                        this.logger.record(cMem.sql, cMem.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
+                    }
+                } catch e {
+                    if logOn {
+                        this.logger.record("INSERT INTO " + table, List<SqlValue>(), drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+                    }
+                    throw e
+                }
+            } else {
+                tplKey = "insb:" + str(dKind) + ":" + table + ":" + colSig + ":" + str(nChunk)
+                sql = ""
+                if this.sqlTemplates.has(tplKey) {
+                    sql = this.sqlTemplates[tplKey]
+                } else {
+                    dummyMatrix = List<List<SqlValue>>()
+                    for ri in range(idx, end) { dummyMatrix.push(rows[ri]) }
+                    sql = drv.dialect().compileInsertMany(table, cols, dummyMatrix).sql
+                    this.sqlTemplates[tplKey] = sql
+                }
+                flatParams = List<SqlValue>()
+                nCols = len(cols)
+                for ri in range(idx, end) {
+                    r = rows[ri]
+                    for ci in range(nCols) {
+                        flatParams.push(r[ci])
+                    }
+                }
+                t0 = 0
+                if logOn { t0 = time.nowNs() }
+                try {
+                    er = drv.execute(sql, flatParams)
+                    totalInserted += er.affectedRows
+                    if logOn {
+                        this.logger.record(sql, flatParams, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
+                    }
+                } catch e {
+                    if logOn {
+                        this.logger.record(sql, flatParams, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+                    }
+                    throw e
+                }
+            }
+            idx = end
+        }
+        return totalInserted
     }
 
     ## Insert many rows using automatic batch chunking for optimal throughput and parameter-limit safety.
@@ -615,52 +995,38 @@ class Database {
         if chunkSz < 1 { chunkSz = 1 }
 
         # Normalize all rows & compute union column order
+        hasHooks = len(this.hooks.entries) > 0
         preparedRows = List<Map<str, SqlValue>>()
         colSet = Map<str, int>()
         for i in range(len(rows)) {
             pr = this.schema.prepareInsertValues(table, rows[i])
-            bCtx = HookContext(HookEvent.BeforeInsert, table, pr)
-            this.hooks.emit(bCtx)
-            if bCtx.cancelled {
-                throw ormErr(OrmErrorKind.Cancelled, "beforeInsert cancelled at row " + str(i) + ": " + bCtx.cancelReason)
+            if hasHooks {
+                bCtx = HookContext(HookEvent.BeforeInsert, table, pr)
+                this.hooks.emit(bCtx)
+                if bCtx.cancelled {
+                    throw ormErr(OrmErrorKind.Cancelled, "beforeInsert cancelled at row " + str(i) + ": " + bCtx.cancelReason)
+                }
+                pr = bCtx.values
             }
-            ks = bCtx.values.keys()
+            ks = pr.keys()
             for ki in range(len(ks)) { colSet[ks[ki]] = 1 }
-            preparedRows.push(bCtx.values)
+            preparedRows.push(pr)
         }
         cols = colSet.keys()
         cols.sort()
 
-        drv = this.router.forWrite()
-        totalInserted = 0
-        idx = 0
-        while idx < len(preparedRows) {
-            end = idx + chunkSz
-            if end > len(preparedRows) { end = len(preparedRows) }
-            batchMatrix = List<List<SqlValue>>()
-            for ri in range(idx, end) {
-                r = preparedRows[ri]
-                vals = List<SqlValue>()
-                for ci in range(len(cols)) {
-                    cn = cols[ci]
-                    if r.has(cn) { vals.push(r[cn]) }
-                    else { vals.push(sqlNull()) }
-                }
-                batchMatrix.push(vals)
+        matrix = List<List<SqlValue>>()
+        for ri in range(len(preparedRows)) {
+            r = preparedRows[ri]
+            vals = List<SqlValue>()
+            for ci in range(len(cols)) {
+                cn = cols[ci]
+                if r.has(cn) { vals.push(r[cn]) }
+                else { vals.push(sqlNull()) }
             }
-            compiled = drv.dialect().compileInsertMany(table, cols, batchMatrix)
-            t0 = time.nowNs()
-            try {
-                er = drv.execInsertRows(table, cols, batchMatrix)
-                totalInserted += er.affectedRows
-                this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
-            } catch e {
-                this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
-                throw e
-            }
-            idx = end
+            matrix.push(vals)
         }
-        return totalInserted
+        return this.insertBatch(table, cols, matrix, chunkSz)
     }
 
     ## Execute a portable UPSERT (`ON CONFLICT`, `ON DUPLICATE KEY UPDATE`, or `MERGE INTO`).
@@ -685,14 +1051,59 @@ class Database {
         vals = List<SqlValue>()
         for i in range(len(cols)) { vals.push(prepared[cols[i]]) }
         drv = this.router.forWrite()
-        compiled = drv.dialect().compileUpsert(table, cols, vals, conflictCols, updateCols, returningCols)
-        t0 = time.nowNs()
+        logOn = this.logger.enabled
+        t0 = 0
+        if logOn { t0 = time.nowNs() }
+        if drv.supportsStructuredExec() {
+            sqlMem = ""
+            if logOn { sqlMem = drv.dialect().compileUpsert(table, cols, vals, conflictCols, updateCols, returningCols).sql }
+            try {
+                er = drv.execUpsertRow(table, cols, vals, conflictCols, updateCols, returningCols)
+                if logOn {
+                    this.logger.record(sqlMem, vals, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
+                }
+                return er
+            } catch e {
+                if logOn {
+                    this.logger.record(sqlMem, vals, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+                }
+                throw e
+            }
+        }
+        dKind = drv.dialectKind()
+        canTpl = dKind == DialectKind.Sqlite || dKind == DialectKind.Postgres || dKind == DialectKind.CockroachDb || dKind == DialectKind.LibSql || dKind == DialectKind.DuckDb
+        sql = ""
+        params = vals
+        if canTpl {
+            tplKey = "ups:" + str(dKind) + ":" + table + ":" + cols.join(",") + ":" + conflictCols.join(",") + ":" + updateCols.join(",") + ":" + returningCols.join(",")
+            if this.sqlTemplates.has(tplKey) {
+                sql = this.sqlTemplates[tplKey]
+            } else {
+                compiled = drv.dialect().compileUpsert(table, cols, vals, conflictCols, updateCols, returningCols)
+                sql = compiled.sql
+                this.sqlTemplates[tplKey] = sql
+            }
+        } else {
+            compiled = drv.dialect().compileUpsert(table, cols, vals, conflictCols, updateCols, returningCols)
+            sql = compiled.sql
+            params = compiled.params
+        }
         try {
-            er = drv.execUpsertRow(table, cols, vals, conflictCols, updateCols, returningCols)
-            this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
+            er = ExecResult(0, 0, emptyResultSet())
+            if len(returningCols) > 0 && drv.dialect().supportsReturning() {
+                rs = drv.query(sql, params)
+                er = ExecResult(rs.rowCount(), 0, rs)
+            } else {
+                er = drv.execute(sql, params)
+            }
+            if logOn {
+                this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
+            }
             return er
         } catch e {
-            this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            if logOn {
+                this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            }
             throw e
         }
     }
@@ -714,10 +1125,15 @@ class Database {
     ) -> ExecResult {
         this.checkCancelled()
         prepared = this.schema.prepareUpdateValues(table, values)
-        bCtx = HookContext(HookEvent.BeforeUpdate, table, prepared, pkVal)
-        this.hooks.emit(bCtx)
-        if bCtx.cancelled {
-            throw ormErr(OrmErrorKind.Cancelled, "beforeUpdate cancelled: " + bCtx.cancelReason)
+        hasHooks = len(this.hooks.entries) > 0
+        valsMap = prepared
+        if hasHooks {
+            bCtx = HookContext(HookEvent.BeforeUpdate, table, prepared, pkVal)
+            this.hooks.emit(bCtx)
+            if bCtx.cancelled {
+                throw ormErr(OrmErrorKind.Cancelled, "beforeUpdate cancelled: " + bCtx.cancelReason)
+            }
+            valsMap = bCtx.values
         }
         pkCol = "id"
         verCol = ""
@@ -729,26 +1145,68 @@ class Database {
             vOpt = meta.versionColumn()
             if vOpt != nil { verCol = (vOpt as ColumnMeta).columnName }
         }
-        wheres = [col(pkCol).eqVal(pkVal)]
         checkOptLock = len(verCol) > 0 && expectedVersion >= 0
         if checkOptLock {
-            wheres.push(col(verCol).eqInt(expectedVersion))
-            bCtx.values[verCol] = sqlInt(expectedVersion + 1)
+            valsMap[verCol] = sqlInt(expectedVersion + 1)
         }
-        cols = bCtx.values.keys()
+        cols = valsMap.keys()
         cols.sort()
         vals = List<SqlValue>()
-        for i in range(len(cols)) { vals.push(bCtx.values[cols[i]]) }
+        for i in range(len(cols)) { vals.push(valsMap[cols[i]]) }
         drv = this.router.forWrite()
-        compiled = drv.dialect().compileUpdate(table, cols, vals, wheres, returningCols)
-        t0 = time.nowNs()
+        logOn = this.logger.enabled
+        t0 = 0
+        if logOn { t0 = time.nowNs() }
         er = ExecResult(0, 0, emptyResultSet())
-        try {
-            er = drv.execUpdateRows(table, cols, vals, wheres, returningCols)
-            this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
-        } catch e {
-            this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
-            throw e
+        if drv.supportsStructuredExec() {
+            wheres = [col(pkCol).eqVal(pkVal)]
+            if checkOptLock { wheres.push(col(verCol).eqInt(expectedVersion)) }
+            sqlMem = ""
+            if logOn { sqlMem = drv.dialect().compileUpdate(table, cols, vals, wheres, returningCols).sql }
+            try {
+                er = drv.execUpdateRows(table, cols, vals, wheres, returningCols)
+                if logOn {
+                    this.logger.record(sqlMem, vals, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
+                }
+            } catch e {
+                if logOn {
+                    this.logger.record(sqlMem, vals, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+                }
+                throw e
+            }
+        } else {
+            optTag = "0"
+            if checkOptLock { optTag = "1:" + verCol }
+            tplKey = "upd:" + str(drv.dialectKind()) + ":" + table + ":" + cols.join(",") + ":" + pkCol + ":" + optTag + ":" + returningCols.join(",")
+            sql = ""
+            if this.sqlTemplates.has(tplKey) {
+                sql = this.sqlTemplates[tplKey]
+            } else {
+                wheres = [col(pkCol).eqVal(pkVal)]
+                if checkOptLock { wheres.push(col(verCol).eqInt(expectedVersion)) }
+                sql = drv.dialect().compileUpdate(table, cols, vals, wheres, returningCols).sql
+                this.sqlTemplates[tplKey] = sql
+            }
+            params = List<SqlValue>()
+            for i in range(len(vals)) { params.push(vals[i]) }
+            params.push(pkVal)
+            if checkOptLock { params.push(sqlInt(expectedVersion)) }
+            try {
+                if len(returningCols) > 0 && (drv.dialect().supportsReturning() || drv.dialect().supportsOutputInserted()) {
+                    rs = drv.query(sql, params)
+                    er = ExecResult(rs.rowCount(), 0, rs)
+                } else {
+                    er = drv.execute(sql, params)
+                }
+                if logOn {
+                    this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
+                }
+            } catch e {
+                if logOn {
+                    this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+                }
+                throw e
+            }
         }
         if checkOptLock && er.affectedRows == 0 {
             throw ormErr(
@@ -756,7 +1214,142 @@ class Database {
                 "optimistic lock conflict updating " + table + " (" + pkCol + "=" + pkVal.toDisplay() + ", expected version=" + str(expectedVersion) + ")"
             )
         }
-        this.hooks.emit(HookContext(HookEvent.AfterUpdate, table, bCtx.values, pkVal))
+        if hasHooks {
+            this.hooks.emit(HookContext(HookEvent.AfterUpdate, table, valsMap, pkVal))
+        }
+        return er
+    }
+
+    ## High-throughput positional UPSERT skipping intermediate Map construction and caching the compiled SQL template.
+    ##
+    ## @param table Target table name.
+    ## @param cols Ordered physical SQL column names.
+    ## @param vals Ordered SqlValue list matching `cols`.
+    ## @param conflictCols Unique/PK columns identifying conflict.
+    ## @param updateCols Columns updated on conflict.
+    ## @return ExecResult.
+    func upsertCols(
+        table: str,
+        cols: List<str>,
+        vals: List<SqlValue>,
+        conflictCols: List<str>,
+        updateCols: List<str>
+    ) -> ExecResult {
+        this.checkCancelled()
+        drv = this.router.forWrite()
+        if drv.supportsStructuredExec() {
+            return drv.execUpsertRow(table, cols, vals, conflictCols, updateCols)
+        }
+        dKind = drv.dialectKind()
+        canTpl = dKind == DialectKind.Sqlite || dKind == DialectKind.Postgres || dKind == DialectKind.CockroachDb || dKind == DialectKind.LibSql || dKind == DialectKind.DuckDb
+        sql = ""
+        params = vals
+        if canTpl {
+            tplKey = "ups:" + str(dKind) + ":" + table + ":" + cols.join(",") + ":" + conflictCols.join(",") + ":" + updateCols.join(",") + ":"
+            if this.sqlTemplates.has(tplKey) {
+                sql = this.sqlTemplates[tplKey]
+            } else {
+                compiled = drv.dialect().compileUpsert(table, cols, vals, conflictCols, updateCols)
+                sql = compiled.sql
+                this.sqlTemplates[tplKey] = sql
+            }
+        } else {
+            compiled = drv.dialect().compileUpsert(table, cols, vals, conflictCols, updateCols)
+            sql = compiled.sql
+            params = compiled.params
+        }
+        logOn = this.logger.enabled
+        t0 = 0
+        if logOn { t0 = time.nowNs() }
+        try {
+            er = drv.execute(sql, params)
+            if logOn {
+                this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
+            }
+            return er
+        } catch e {
+            if logOn {
+                this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            }
+            throw e
+        }
+    }
+
+    ## High-throughput positional PK UPDATE with automatic `@version` optimistic locking and cached SQL templates.
+    ##
+    ## @param table Target table name.
+    ## @param pkVal Primary key SqlValue.
+    ## @param expectedVersion Expected `@version` counter value (auto-incremented by 1 on success).
+    ## @param cols Ordered column names to update (excluding the version column).
+    ## @param vals Ordered SqlValue list matching `cols`.
+    ## @return ExecResult (throws OptimisticLockError on version mismatch).
+    func updateColsVersioned(
+        table: str,
+        pkVal: SqlValue,
+        expectedVersion: int,
+        cols: List<str>,
+        vals: List<SqlValue>
+    ) -> ExecResult {
+        this.checkCancelled()
+        pkCol = "id"
+        verCol = "version"
+        metaOpt = this.schema.get(table)
+        if metaOpt != nil {
+            meta = metaOpt as TableMeta
+            pkOpt = meta.primaryKeyColumn()
+            if pkOpt != nil { pkCol = (pkOpt as ColumnMeta).columnName }
+            vOpt = meta.versionColumn()
+            if vOpt != nil { verCol = (vOpt as ColumnMeta).columnName }
+        }
+        allCols = List<str>()
+        params = List<SqlValue>()
+        for i in range(len(cols)) {
+            allCols.push(cols[i])
+            params.push(vals[i])
+        }
+        allCols.push(verCol)
+        params.push(sqlInt(expectedVersion + 1))
+        drv = this.router.forWrite()
+        if drv.supportsStructuredExec() {
+            wheres = [col(pkCol).eqVal(pkVal), col(verCol).eqInt(expectedVersion)]
+            er = drv.execUpdateRows(table, allCols, params, wheres)
+            if er.affectedRows == 0 {
+                throw ormErr(OrmErrorKind.OptimisticLock, "optimistic lock conflict updating " + table)
+            }
+            return er
+        }
+        tplKey = "updv:" + str(drv.dialectKind()) + ":" + table + ":" + allCols.join(",") + ":" + pkCol + ":" + verCol
+        sql = ""
+        if this.sqlTemplates.has(tplKey) {
+            sql = this.sqlTemplates[tplKey]
+        } else {
+            wheres = [col(pkCol).eqVal(pkVal), col(verCol).eqInt(expectedVersion)]
+            sql = drv.dialect().compileUpdate(table, allCols, params, wheres).sql
+            this.sqlTemplates[tplKey] = sql
+        }
+        params.push(pkVal)
+        params.push(sqlInt(expectedVersion))
+        logOn = this.logger.enabled
+        t0 = 0
+        if logOn { t0 = time.nowNs() }
+        er = ExecResult(0, 0, emptyResultSet())
+        try {
+            er = drv.execute(sql, params)
+            if logOn {
+                this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
+            }
+        } catch e {
+            if logOn {
+                this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            }
+            throw e
+        }
+        if er.affectedRows == 0 {
+            throw ormErr(
+                OrmErrorKind.OptimisticLock,
+                "optimistic lock conflict updating " + table + " (" + pkCol + "=" + pkVal.toDisplay() + ", expected version=" + str(expectedVersion) + ")"
+            )
+        }
         return er
     }
 
@@ -775,14 +1368,42 @@ class Database {
         vals = List<SqlValue>()
         for i in range(len(cols)) { vals.push(prepared[cols[i]]) }
         drv = this.router.forWrite()
+        logOn = this.logger.enabled
+        t0 = 0
+        if logOn { t0 = time.nowNs() }
+        if drv.supportsStructuredExec() {
+            sqlMem = ""
+            if logOn { sqlMem = drv.dialect().compileUpdate(table, cols, vals, [pred], returningCols).sql }
+            try {
+                er = drv.execUpdateRows(table, cols, vals, [pred], returningCols)
+                if logOn {
+                    this.logger.record(sqlMem, vals, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
+                }
+                return er
+            } catch e {
+                if logOn {
+                    this.logger.record(sqlMem, vals, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+                }
+                throw e
+            }
+        }
         compiled = drv.dialect().compileUpdate(table, cols, vals, [pred], returningCols)
-        t0 = time.nowNs()
         try {
-            er = drv.execUpdateRows(table, cols, vals, [pred], returningCols)
-            this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
+            er = ExecResult(0, 0, emptyResultSet())
+            if len(returningCols) > 0 && (drv.dialect().supportsReturning() || drv.dialect().supportsOutputInserted()) {
+                rs = drv.query(compiled.sql, compiled.params)
+                er = ExecResult(rs.rowCount(), 0, rs)
+            } else {
+                er = drv.execute(compiled.sql, compiled.params)
+            }
+            if logOn {
+                this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
+            }
             return er
         } catch e {
-            this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            if logOn {
+                this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            }
             throw e
         }
     }
@@ -861,14 +1482,42 @@ class Database {
     func deleteWhere(table: str, pred: Expr, returningCols: List<str> = List<str>()) -> ExecResult {
         this.checkCancelled()
         drv = this.router.forWrite()
+        logOn = this.logger.enabled
+        t0 = 0
+        if logOn { t0 = time.nowNs() }
+        if drv.supportsStructuredExec() {
+            sqlMem = ""
+            if logOn { sqlMem = drv.dialect().compileDelete(table, [pred], returningCols).sql }
+            try {
+                er = drv.execDeleteRows(table, [pred], returningCols)
+                if logOn {
+                    this.logger.record(sqlMem, List<SqlValue>(), drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
+                }
+                return er
+            } catch e {
+                if logOn {
+                    this.logger.record(sqlMem, List<SqlValue>(), drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+                }
+                throw e
+            }
+        }
         compiled = drv.dialect().compileDelete(table, [pred], returningCols)
-        t0 = time.nowNs()
         try {
-            er = drv.execDeleteRows(table, [pred], returningCols)
-            this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
+            er = ExecResult(0, 0, emptyResultSet())
+            if len(returningCols) > 0 && drv.dialect().supportsReturning() {
+                rs = drv.query(compiled.sql, compiled.params)
+                er = ExecResult(rs.rowCount(), 0, rs)
+            } else {
+                er = drv.execute(compiled.sql, compiled.params)
+            }
+            if logOn {
+                this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
+            }
             return er
         } catch e {
-            this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            if logOn {
+                this.logger.record(compiled.sql, compiled.params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            }
             throw e
         }
     }
@@ -881,13 +1530,19 @@ class Database {
     func rawQuery(sql: str, params: List<SqlValue>) -> ResultSet {
         this.checkCancelled()
         drv = this.router.forRead(this.inTx)
-        t0 = time.nowNs()
+        logOn = this.logger.enabled
+        t0 = 0
+        if logOn { t0 = time.nowNs() }
         try {
             rs = drv.query(sql, params)
-            this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, rs.rowCount(), true)
+            if logOn {
+                this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, rs.rowCount(), true)
+            }
             return rs
         } catch e {
-            this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            if logOn {
+                this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            }
             throw e
         }
     }
@@ -900,13 +1555,19 @@ class Database {
     func rawExec(sql: str, params: List<SqlValue>) -> ExecResult {
         this.checkCancelled()
         drv = this.router.forWrite()
-        t0 = time.nowNs()
+        logOn = this.logger.enabled
+        t0 = 0
+        if logOn { t0 = time.nowNs() }
         try {
             er = drv.execute(sql, params)
-            this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
+            if logOn {
+                this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, er.affectedRows, true)
+            }
             return er
         } catch e {
-            this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            if logOn {
+                this.logger.record(sql, params, drv.dialect().name(), (time.nowNs() - t0) / 1000, 0, false, e.message())
+            }
             throw e
         }
     }
@@ -1135,6 +1796,13 @@ class DbQuery {
     ## @return ResultSet.
     func all() -> ResultSet {
         return this.db.executeQuerySpec(this.qb.spec)
+    }
+
+    ## Stream every matching row directly through a zero-copy RowReader callback.
+    ##
+    ## @param onRow Callback invoked once per result row.
+    func eachRow(onRow: (RowReader) -> nil) {
+        this.db.queryEachSpec(this.qb.spec, onRow)
     }
 
     ## Execute the query and eagerly hydrate all requested `.include()`/`.preload()` relations.

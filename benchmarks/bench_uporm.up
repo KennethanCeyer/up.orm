@@ -1,0 +1,388 @@
+# up.orm: Fair 6-workload SQLite 3 WAL benchmark runner (native -O3, LLVM 18)
+
+import json
+import os
+import time
+import {
+    ColumnMeta,
+    Database,
+    DialectKind,
+    IndexMeta,
+    RelationKind,
+    RelationMeta,
+    RowReader,
+    SchemaGraph,
+    SqlType,
+    SqlValue,
+    TableMeta,
+    col,
+    compileDiffDdl,
+    dbSqlite,
+    diffSchemaGraphs,
+    fnCount,
+    fnSum,
+    sqlInt,
+    sqlStr
+} from mod
+
+## Mutable integer accumulator passed into streaming RowReader callbacks.
+class BenchAcc {
+    total: int
+    count: int
+
+    ## Construct a zeroed BenchAcc.
+    func init() {
+        this.total = 0
+        this.count = 0
+    }
+}
+
+## Typed User entity hydrated during point lookups and relation graph benchmarks.
+class BenchUser {
+    id: int
+    name: str
+    email: str
+    region: str
+    active: int
+    version: int
+
+    ## Construct a BenchUser entity from hydrated columns.
+    func init(id: int, name: str, email: str, region: str, active: int, version: int) {
+        this.id = id
+        this.name = name
+        this.email = email
+        this.region = region
+        this.active = active
+        this.version = version
+    }
+}
+
+## Typed Order entity hydrated during 1:N eager relation loading benchmarks.
+class BenchOrder {
+    id: int
+    userId: int
+    amountCents: int
+    status: str
+
+    ## Construct a BenchOrder entity from hydrated columns.
+    func init(id: int, userId: int, amountCents: int, status: str) {
+        this.id = id
+        this.userId = userId
+        this.amountCents = amountCents
+        this.status = status
+    }
+}
+
+## Build deterministic schema TableMeta definitions shared across all 6 benchmark workloads.
+##
+## @return Ordered list of [usersMeta, ordersMeta, paymentsMeta, eagerOrdersMeta].
+func buildBenchTables() -> List<TableMeta> {
+    users = TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("name", "name", SqlType.Str, false))
+        .addColumn(ColumnMeta("email", "email", SqlType.Str, false).unique())
+        .addColumn(ColumnMeta("region", "region", SqlType.Str, false))
+        .addColumn(ColumnMeta("active", "active", SqlType.Int64, false))
+        .addColumn(ColumnMeta("version", "version", SqlType.Int64, false).versioned().withDefault("1"))
+        .addRelation(RelationMeta("orders", RelationKind.HasMany, "EagerOrder", "eager_orders", "id", "user_id"))
+
+    orders = TableMeta("Order", "orders")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64, false).references("users", "id"))
+        .addColumn(ColumnMeta("amountCents", "amount_cents", SqlType.Int64, false))
+        .addColumn(ColumnMeta("status", "status", SqlType.Str, false))
+        .addColumn(ColumnMeta("createdDay", "created_day", SqlType.Int64, false))
+        .addIndex(IndexMeta("idx_orders_user_id", ["user_id"], false))
+
+    payments = TableMeta("Payment", "payments")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("orderId", "order_id", SqlType.Int64, false).references("orders", "id"))
+        .addColumn(ColumnMeta("method", "method", SqlType.Str, false))
+        .addColumn(ColumnMeta("settledCents", "settled_cents", SqlType.Int64, false))
+        .addIndex(IndexMeta("idx_payments_order_id", ["order_id"], false))
+
+    eagerOrders = TableMeta("EagerOrder", "eager_orders")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64, false).references("users", "id"))
+        .addColumn(ColumnMeta("amountCents", "amount_cents", SqlType.Int64, false))
+        .addColumn(ColumnMeta("status", "status", SqlType.Str, false))
+        .addIndex(IndexMeta("idx_eager_orders_user_id", ["user_id"], false))
+
+    return [users, orders, payments, eagerOrders]
+}
+
+## Configure identical SQLite 3 WAL pragmas used by all peer ORMs.
+##
+## @param db Open Database backed by SqliteDriver.
+func configureBenchPragmas(db: Database) {
+    _ = db.rawQuery("PRAGMA journal_mode = WAL", List<SqlValue>())
+    _ = db.rawExec("PRAGMA synchronous = NORMAL", List<SqlValue>())
+    _ = db.rawExec("PRAGMA foreign_keys = ON", List<SqlValue>())
+    _ = db.rawExec("PRAGMA cache_size = -16000", List<SqlValue>())
+    _ = db.rawExec("PRAGMA temp_store = MEMORY", List<SqlValue>())
+    _ = db.rawExec("PRAGMA busy_timeout = 5000", List<SqlValue>())
+}
+
+## Build a synthetic 50-table SchemaGraph for migration diff and DDL planning benchmarks.
+##
+## @param version Schema version (1 = baseline, 2 = 15 schema mutations across 50 tables).
+## @return Populated SchemaGraph with 50 tables.
+func buildFiftyTableGraph(version: int) -> SchemaGraph {
+    tables = List<TableMeta>()
+    for ti in range(50) {
+        tName = "entity_" + str(ti)
+        tm = TableMeta("Entity" + str(ti), tName)
+            .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+            .addColumn(ColumnMeta("tenantId", "tenant_id", SqlType.Int64, false))
+            .addColumn(ColumnMeta("code", "code", SqlType.Str, false).unique())
+            .addColumn(ColumnMeta("title", "title", SqlType.Str, false))
+            .addColumn(ColumnMeta("amount", "amount", SqlType.Int64, false).withDefault("0"))
+            .addColumn(ColumnMeta("score", "score", SqlType.Float64, true))
+            .addColumn(ColumnMeta("active", "active", SqlType.Bool, false).withDefault("1"))
+            .addColumn(ColumnMeta("updatedAt", "updated_at", SqlType.TimestampTz, true))
+            .addIndex(IndexMeta("idx_" + tName + "_tenant", ["tenant_id", "active"], false))
+        if version >= 2 && ti < 10 {
+            _ = tm.addColumn(ColumnMeta("auditTag", "audit_tag", SqlType.Str, true))
+        }
+        if version >= 2 && ti >= 10 && ti < 15 {
+            _ = tm.addIndex(IndexMeta("idx_" + tName + "_code_active", ["code", "active"], false))
+        }
+        tables.push(tm)
+    }
+    if version >= 2 {
+        extra = TableMeta("AuditEvent", "audit_events")
+            .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+            .addColumn(ColumnMeta("entityId", "entity_id", SqlType.Int64, false))
+            .addColumn(ColumnMeta("payload", "payload", SqlType.Json, false))
+            .addIndex(IndexMeta("idx_audit_entity", ["entity_id"], false))
+        tables.push(extra)
+    }
+    return SchemaGraph("v" + str(version), DialectKind.Sqlite, tables)
+}
+
+## Entry point executing either cold-startup probe or the full 6-workload benchmark suite.
+func main() {
+    args = os.args()
+    dbPath = ":memory:"
+    mode = "all"
+    if len(args) >= 2 { dbPath = args[1] }
+    if len(args) >= 3 { mode = args[2] }
+
+    if mode == "cold" {
+        with dbSqlite(dbPath) as db {
+            db.logger.enabled = false
+            rs = db.rawQuery("SELECT 1", List<SqlValue>())
+            print(str(rs.rows[0].at(0).asInt()))
+        }
+        return
+    }
+
+    regions = ["us", "eu", "apac", "latam"]
+    statuses = ["paid", "pending", "refunded"]
+    methods = ["card", "wire", "wallet"]
+
+    with dbSqlite(dbPath) as db {
+        db.logger.enabled = false
+        configureBenchPragmas(db)
+        tbls = buildBenchTables()
+        for i in range(len(tbls)) {
+            db.createTable(tbls[i], true)
+        }
+
+        # Seed 2,000 users (setup, untimed)
+        userCols = ["id", "name", "email", "region", "active", "version"]
+        userRows = List<List<SqlValue>>()
+        for uid in range(1, 2001) {
+            act = 1
+            if uid % 5 == 0 { act = 0 }
+            userRows.push([
+                sqlInt(uid),
+                sqlStr("User_" + str(uid)),
+                sqlStr("user" + str(uid) + "@bench.dev"),
+                sqlStr(regions[uid % 4]),
+                sqlInt(act),
+                sqlInt(1)
+            ])
+        }
+        with db.tx() as tx {
+            _ = db.insertBatch("users", userCols, userRows, 150)
+            tx.commit()
+        }
+
+        # Seed 20,000 eager_orders (10 per user, untimed setup for W4)
+        eoCols = ["id", "user_id", "amount_cents", "status"]
+        eoRows = List<List<SqlValue>>()
+        for oid in range(1, 20001) {
+            uid = ((oid - 1) % 2000) + 1
+            amt = 500 + ((oid * 29) % 9500)
+            eoRows.push([
+                sqlInt(oid),
+                sqlInt(uid),
+                sqlInt(amt),
+                sqlStr(statuses[oid % 3])
+            ])
+        }
+        with db.tx() as tx {
+            _ = db.insertBatch("eager_orders", eoCols, eoRows, 200)
+            tx.commit()
+        }
+
+        # --- Workload 1: PK Point Lookup (100,000 ops, full 6-field typed BenchUser hydration) ---
+        t1Start = time.nowNs()
+        acc1 = BenchAcc()
+        for i in range(100000) {
+            uid = ((i * 48271 + 17) % 2000) + 1
+            _ = db.findByIdEach("users", uid, func(r: RowReader) {
+                u = BenchUser(r.intAt(0), r.strAt(1), r.strAt(2), r.strAt(3), r.intAt(4), r.intAt(5))
+                acc1.total += u.id + u.active * 7 + len(u.name) + u.version
+            })
+        }
+        w1Checksum = acc1.total
+        w1Ms = float(time.nowNs() - t1Start) / 1000000.0
+
+        # --- Workload 2: Bulk Insert (50,000 rows, single transaction batch) ---
+        orderCols = ["id", "user_id", "amount_cents", "status", "created_day"]
+        orderRows = List<List<SqlValue>>()
+        for i in range(50000) {
+            oid = i + 1
+            uid = ((i * 7 + 3) % 2000) + 1
+            amt = 500 + ((i * 37) % 9500)
+            st = statuses[i % 3]
+            day = 1 + (i % 365)
+            orderRows.push([sqlInt(oid), sqlInt(uid), sqlInt(amt), sqlStr(st), sqlInt(day)])
+        }
+        t2Start = time.nowNs()
+        with db.tx() as tx {
+            _ = db.insertBatch("orders", orderCols, orderRows, 150)
+            tx.commit()
+        }
+        w2Ms = float(time.nowNs() - t2Start) / 1000000.0
+        w2Verify = db.rawQuery("SELECT COUNT(*), SUM(amount_cents) FROM orders", List<SqlValue>())
+        w2Checksum = w2Verify.rows[0].at(0).asInt() * 1000000000 + w2Verify.rows[0].at(1).asInt()
+
+        # Seed 20,000 payments for W3 (untimed setup)
+        payCols = ["id", "order_id", "method", "settled_cents"]
+        payRows = List<List<SqlValue>>()
+        for pid in range(1, 20001) {
+            amt = 500 + (((pid - 1) * 37) % 9500)
+            settled = amt - (pid % 100)
+            payRows.push([sqlInt(pid), sqlInt(pid), sqlStr(methods[pid % 3]), sqlInt(settled)])
+        }
+        with db.tx() as tx {
+            _ = db.insertBatch("payments", payCols, payRows, 200)
+            tx.commit()
+        }
+
+        # --- Workload 3: 3-Way JOIN + GROUP BY + HAVING + Aggregation (20 iterations) ---
+        t3Start = time.nowNs()
+        w3Checksum = 0
+        for _ in range(20) {
+            acc3 = BenchAcc()
+            db.query("users", "u")
+                .select(["u.region"])
+                .selectExpr(fnCount(col("o.id")).asAlias("order_cnt"))
+                .selectExpr(fnSum(col("o.amount_cents")).asAlias("gross_cents"))
+                .selectExpr(fnSum(col("p.settled_cents")).asAlias("settled_cents"))
+                .join("orders", col("u.id").eq(col("o.user_id")), "o")
+                .leftJoin("payments", col("o.id").eq(col("p.order_id")), "p")
+                .filter(col("u.active").eqInt(1))
+                .groupBy(["u.region"])
+                .having(fnSum(col("o.amount_cents")).gtInt(1000000))
+                .orderByDesc("gross_cents")
+                .eachRow(func(r: RowReader) {
+                    _ = r.strAt(0)
+                    acc3.count += 1
+                    acc3.total += r.intAt(1) + r.intAt(2) + r.intAt(3)
+                })
+            w3Checksum = acc3.count * 1000 + acc3.total
+        }
+        w3Ms = float(time.nowNs() - t3Start) / 1000000.0
+
+        # --- Workload 4: 1:N Eager Loading Relation Graph (2,000 Users + 20,000 Orders, 0 N+1) ---
+        t4Start = time.nowNs()
+        loadedUsers = List<BenchUser>()
+        userIds = List<int>()
+        ordersByUser = Map<int, List<BenchOrder>>()
+        db.query("users").orderBy("id").eachRow(func(r: RowReader) {
+            u = BenchUser(r.intAt(0), r.strAt(1), r.strAt(2), r.strAt(3), r.intAt(4), r.intAt(5))
+            loadedUsers.push(u)
+            userIds.push(u.id)
+            ordersByUser[u.id] = List<BenchOrder>()
+        })
+        db.preloadIntIn("eager_orders", "user_id", userIds, func(r: RowReader) {
+            o = BenchOrder(r.intAt(0), r.intAt(1), r.intAt(2), r.strAt(3))
+            ordersByUser[o.userId].push(o)
+        }, 500)
+        w4Checksum = 0
+        for ui in range(len(loadedUsers)) {
+            u = loadedUsers[ui]
+            os = ordersByUser[u.id]
+            w4Checksum += u.id + len(os) * 13
+            for oi in range(len(os)) {
+                w4Checksum += os[oi].amountCents
+            }
+        }
+        w4Ms = float(time.nowNs() - t4Start) / 1000000.0
+
+        # --- Workload 5: Transactional Upsert + Optimistic Lock Update Churn (10,000 ops) ---
+        vers = List<int>()
+        for _ in range(2001) { vers.push(1) }
+        upsCols = ["id", "name", "email", "region", "active", "version"]
+        upsConflict = ["id"]
+        upsUpdate = ["name"]
+        updCols = ["active"]
+        t5Start = time.nowNs()
+        opIdx = 0
+        for _ in range(100) {
+            with db.tx() as tx {
+                for _ in range(50) {
+                    uid = (opIdx % 2000) + 1
+                    curVer = vers[uid]
+                    actVal = (opIdx + uid) % 2
+                    _ = db.upsertCols("users", upsCols, [
+                        sqlInt(uid),
+                        sqlStr("User_" + str(uid) + "_u" + str(opIdx)),
+                        sqlStr("user" + str(uid) + "@bench.dev"),
+                        sqlStr(regions[uid % 4]),
+                        sqlInt(actVal),
+                        sqlInt(curVer)
+                    ], upsConflict, upsUpdate)
+                    _ = db.updateColsVersioned("users", sqlInt(uid), curVer, updCols, [sqlInt(actVal)])
+                    vers[uid] = curVer + 1
+                    opIdx += 1
+                }
+                tx.commit()
+            }
+        }
+        w5Ms = float(time.nowNs() - t5Start) / 1000000.0
+        w5Verify = db.rawQuery("SELECT SUM(version), SUM(active), COUNT(*) FROM users", List<SqlValue>())
+        w5Checksum = w5Verify.rows[0].at(0).asInt() * 100000 + w5Verify.rows[0].at(1).asInt() * 10 + w5Verify.rows[0].at(2).asInt()
+
+        # --- Workload 6: 50-Table Schema Diff & Migration DDL Planning ---
+        t6Start = time.nowNs()
+        g1 = buildFiftyTableGraph(1)
+        g2 = buildFiftyTableGraph(2)
+        diff = diffSchemaGraphs(g1, g2)
+        ddl = compileDiffDdl(diff, DialectKind.Sqlite)
+        w6Ms = float(time.nowNs() - t6Start) / 1000000.0
+        w6Checksum = len(diff.ops) * 1000 + len(ddl.upSql)
+
+        out = json.object()
+        _ = out.setStr("engine", "up.orm")
+        _ = out.setFloat("pk_lookup_ms", w1Ms)
+        _ = out.setFloat("bulk_insert_ms", w2Ms)
+        _ = out.setFloat("join_agg_ms", w3Ms)
+        _ = out.setFloat("eager_load_ms", w4Ms)
+        _ = out.setFloat("upsert_optlock_ms", w5Ms)
+        _ = out.setFloat("schema_diff_ms", w6Ms)
+        chk = json.object()
+        _ = chk.setInt("pk_lookup", w1Checksum)
+        _ = chk.setInt("bulk_insert", w2Checksum)
+        _ = chk.setInt("join_agg", w3Checksum)
+        _ = chk.setInt("eager_load", w4Checksum)
+        _ = chk.setInt("upsert_optlock", w5Checksum)
+        _ = chk.setInt("schema_diff", w6Checksum)
+        _ = out.set("checksums", chk)
+        print(out.stringify())
+    }
+}

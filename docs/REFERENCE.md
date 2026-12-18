@@ -1,6 +1,6 @@
 # up.orm API Reference
 
-Complete API reference for `up.orm` covering 1038 exported symbols across 25 modules.
+Complete API reference for `up.orm` covering 1082 exported symbols across 25 modules.
 
 ## Modules
 
@@ -17,9 +17,9 @@ Complete API reference for `up.orm` covering 1038 exported symbols across 25 mod
 | [Microsoft SQL Server Dialect](#dialects-mssql) | `src/dialects/mssql.up` | 18 | T-SQL dialect ([ident] quoting, @p1..@pn parameters, OFFSET/FETCH, OUTPUT INSERTED, MERGE INTO, UPDLOCK/READPAST). |
 | [Oracle Database Dialect](#dialects-oracle) | `src/dialects/oracle.up` | 13 | Oracle SQL dialect (:1..:n placeholders, FETCH FIRST, MERGE INTO, IDENTITY/NUMBER/VARCHAR2/CLOB/RAW). |
 | [DuckDB, CockroachDB, LibSQL & Memory Dialects](#dialects-extras) | `src/dialects/extras.up` | 22 | OLAP DuckDB, CockroachDB, LibSQL/Turso, and Pure-up Memory SQL dialects plus unified dialectFor factory. |
-| [Driver Contract & DSN Parser](#driver) | `src/driver.up` | 29 | Abstract DbDriver interface, structured execution hooks, introspection hook, and URI DSN parser. |
+| [Driver Contract & DSN Parser](#driver) | `src/driver.up` | 41 | Abstract DbDriver interface, structured execution hooks, introspection hook, and URI DSN parser. |
 | [Pure-up In-Memory Driver](#drivers-memory) | `src/drivers/memory.up` | 42 | Zero-dependency in-memory relational engine with full JOIN, GROUP BY, HAVING, Window, CTE, Subquery, and Transaction/Savepoint support. |
-| [Native SQLite 3 C-ABI Driver](#drivers-sqlite) | `src/drivers/sqlite.up` | 51 | Lazy @c.extern dynamic-loading SQLite 3 driver across Linux, macOS, and Windows (winsqlite3.dll/sqlite3.dll) with WAL and prepared bindings. |
+| [Native SQLite 3 C-ABI Driver](#drivers-sqlite) | `src/drivers/sqlite.up` | 73 | Lazy @c.extern dynamic-loading SQLite 3 driver across Linux, macOS, and Windows (winsqlite3.dll/sqlite3.dll) with WAL and prepared bindings. |
 | [PostgreSQL Wire Protocol v3 Driver](#drivers-postgres) | `src/drivers/postgres.up` | 50 | Pure-up TCP Wire Protocol v3 driver with Startup, SCRAM-SHA-256/MD5/Cleartext auth, Simple & Extended Query, COPY, and LISTEN/NOTIFY. |
 | [MySQL 8 / MariaDB Wire Protocol Driver](#drivers-mysql) | `src/drivers/mysql.up` | 40 | Pure-up TCP Wire Protocol driver supporting Handshake v10, caching_sha2_password, mysql_native_password, COM_PING, and COM_QUERY. |
 | [MSSQL TDS / ODBC Driver](#drivers-mssql) | `src/drivers/mssql.up` | 32 | Microsoft SQL Server TDS 7.4 packet framing utilities and lazy @c.extern ODBC driver. |
@@ -27,7 +27,7 @@ Complete API reference for `up.orm` covering 1038 exported symbols across 25 mod
 | [DuckDB, CockroachDB & LibSQL Drivers](#drivers-duckdb) | `src/drivers/duckdb.up` | 35 | DuckDB @c.extern OLAP driver, CockroachDB driver with SQLSTATE 40001 serializable retry, and LibSQL/Turso driver. |
 | [Lifecycle Hooks & Structured Query Logger](#hooks) | `src/hooks.up` | 26 | before/after Insert/Update/Delete hooks with cancellation plus JSON QueryLogger with slow-query tracing. |
 | [Connection Pool, Statement LRU & Replica Router](#pool) | `src/pool.up` | 30 | upflow-safe ConnectionPool with RAII PoolLease, idle eviction, health checks, PreparedStmtLru cache, and read/write ReplicaRouter. |
-| [High-Level Database, Transactions & DbQuery](#database) | `src/database.up` | 118 | Unified Database facade, RAII Transaction/SavepointScope, fluent DbQuery, bulk insertMany, upsert, optimistic locking, soft delete, and N+1-free preloading. |
+| [High-Level Database, Transactions & DbQuery](#database) | `src/database.up` | 128 | Unified Database facade, RAII Transaction/SavepointScope, fluent DbQuery, bulk insertMany, upsert, optimistic locking, soft delete, and N+1-free preloading. |
 | [Schema Snapshots, AST Diff & All-Dialect DDL](#migrations-graph) | `src/migrations/graph.up` | 39 | Normalized SchemaGraph (JSON/TOML), structural AST Diff with destructive safety guards and Expand-Contract guidance, and multi-dialect UP/DOWN DDL compiler including SQLite table recreation. |
 | [Migrator, Locking, Introspection & ERD Export](#migrations-migrator) | `src/migrations/migrator.up` | 45 | Versioned Migrator with SHA-256 checksum verification, distributed locking, rollback/squash, live DB introspection, .up model codegen, and Mermaid/DOT ERD exporters. |
 | [Testing Toolkit (Sandbox, Factories, QuerySpy, Faults)](#testing-toolkit) | `src/testing/toolkit.up` | 54 | Zero-setup inMemoryDb, IsolatedTx rollback sandbox, deterministic ModelFactory/Seeder/Fixtures, QuerySpy + N+1 detector, Fault Injection, and Migration Roundtrip tester. |
@@ -237,12 +237,12 @@ Fields:
 - `intVal: int`
 - `floatVal: float`
 - `strVal: str`
-- `blobVal: Bytes`
+- `blobVal: Bytes?`
 
 ### `SqlValue.init`
 
 ```up
-func SqlValue.init(kind: int, boolVal: bool, intVal: int, floatVal: float, strVal: str, blobVal: Bytes) -> SqlValue
+func SqlValue.init(kind: int, boolVal: bool, intVal: int, floatVal: float, strVal: str, blobVal: Bytes? = nil) -> SqlValue
 ```
 
 Construct a SqlValue with explicit storage slots (prefer sqlNull/sqlInt/sqlStr factories).
@@ -253,7 +253,7 @@ Parameters:
 - `intVal`: Integer payload when kind == SqlType.Int64.
 - `floatVal`: Float payload when kind == SqlType.Float64.
 - `strVal`: String payload for text, decimal, temporal, uuid, or json values.
-- `blobVal`: Binary payload when kind == SqlType.Bytes.
+- `blobVal`: Optional binary payload when kind == SqlType.Bytes (nil avoids dummy allocations).
 
 ### `SqlValue.isNull`
 
@@ -908,11 +908,13 @@ Fields:
 - `affectedRows: int`
 - `lastInsertId: int`
 - `cursorIndex: int`
+- `columns: List<str>,`
+- `rawRows: List<List<SqlValue>>,`
 
 ### `ResultSet.init`
 
 ```up
-func ResultSet.init(columns: List<str>, rawRows: List<List<SqlValue>>, affectedRows: int = 0, lastInsertId: int = 0) -> ResultSet
+func ResultSet.init(columns: List<str>, rawRows: List<List<SqlValue>>, affectedRows: int = 0, lastInsertId: int = 0, prebuiltColIndex: Map<str, int>? = nil) -> ResultSet
 ```
 
 Construct a ResultSet from column names and raw row value lists.
@@ -922,6 +924,7 @@ Parameters:
 - `rawRows`: Matrix of SqlValue lists (one per row).
 - `affectedRows`: Affected row count when returned by DML.
 - `lastInsertId`: Last generated auto-increment ID if applicable.
+- `prebuiltColIndex`: Optional precomputed column-index map shared from a prepared-statement cache.
 
 ### `ResultSet.rowCount`
 
@@ -5028,6 +5031,116 @@ Parameters:
 
 Returns: Populated DsnConfig.
 
+### `RowReader`
+
+```up
+class RowReader
+```
+
+Zero-copy direct-index row reader for high-throughput typed model hydration. Native drivers (such as SqliteDriver) subclass RowReader to decode directly from C statement cursors without SqlValue boxing.
+
+Fields:
+- `fallbackRow: Row?`
+
+### `RowReader.init`
+
+```up
+func RowReader.init(fallbackRow: Row? = nil) -> RowReader
+```
+
+Construct a RowReader backed by an existing hydrated Row (used by generic and in-memory drivers).
+
+Parameters:
+- `fallbackRow`: Optional Row backing default positional reads.
+
+### `RowReader.colCount`
+
+```up
+func RowReader.colCount() -> int
+```
+
+Return the number of columns in the current row.
+
+Returns: Column count.
+
+### `RowReader.isNullAt`
+
+```up
+func RowReader.isNullAt(idx: int) -> bool
+```
+
+Return true when the column at `idx` is SQL NULL.
+
+Parameters:
+- `idx`: Zero-based column index.
+
+Returns: True when NULL.
+
+### `RowReader.intAt`
+
+```up
+func RowReader.intAt(idx: int) -> int
+```
+
+Read a 64-bit integer directly at zero-based column offset `idx`.
+
+Parameters:
+- `idx`: Zero-based column index.
+
+Returns: 64-bit integer value.
+
+### `RowReader.floatAt`
+
+```up
+func RowReader.floatAt(idx: int) -> float
+```
+
+Read a 64-bit float directly at zero-based column offset `idx`.
+
+Parameters:
+- `idx`: Zero-based column index.
+
+Returns: 64-bit floating-point value.
+
+### `RowReader.boolAt`
+
+```up
+func RowReader.boolAt(idx: int) -> bool
+```
+
+Read a boolean directly at zero-based column offset `idx`.
+
+Parameters:
+- `idx`: Zero-based column index.
+
+Returns: Boolean value.
+
+### `RowReader.strAt`
+
+```up
+func RowReader.strAt(idx: int) -> str
+```
+
+Read a UTF-8 string directly at zero-based column offset `idx`.
+
+Parameters:
+- `idx`: Zero-based column index.
+
+Returns: String value.
+
+### `RowReader.bytesAt`
+
+```up
+func RowReader.bytesAt(idx: int) -> Bytes
+```
+
+Read raw binary bytes directly at zero-based column offset `idx`.
+
+Parameters:
+- `idx`: Zero-based column index.
+
+Returns: Bytes payload.
+
 ### `DbDriver`
 
 ```up
@@ -5086,6 +5199,48 @@ func DbDriver.query(sql: str, params: List<SqlValue>) -> ResultSet
 ```
 
 Execute a parameterized SQL query returning rows.
+
+### `DbDriver.queryEach`
+
+```up
+func DbDriver.queryEach(sql: str, params: List<SqlValue>, onRow: (RowReader) -> nil) -> nil
+```
+
+Stream rows directly through a zero-copy RowReader callback without intermediate ResultSet allocation when supported.
+
+Parameters:
+- `sql`: Parameterized SQL SELECT query.
+- `params`: Ordered bound SqlValue list.
+- `onRow`: Callback invoked once per result row with a RowReader positioned on that row.
+
+### `DbDriver.queryOneInt`
+
+```up
+func DbDriver.queryOneInt(sql: str, id: int) -> Row?
+```
+
+Fast-path single-row lookup by a single integer parameter (overrideable by native drivers).
+
+Parameters:
+- `sql`: Compiled SELECT query with a single integer bind placeholder.
+- `id`: Integer parameter value.
+
+Returns: First matching Row or nil.
+
+### `DbDriver.queryOneIntEach`
+
+```up
+func DbDriver.queryOneIntEach(sql: str, id: int, onRow: (RowReader) -> nil) -> bool
+```
+
+Zero-copy single-row lookup by a single integer parameter streaming directly to a RowReader callback.
+
+Parameters:
+- `sql`: Compiled SELECT query with a single integer bind placeholder.
+- `id`: Integer parameter value.
+- `onRow`: Callback invoked with RowReader if a matching row exists.
+
+Returns: True if a row was found and delivered to `onRow`.
 
 ### `DbDriver.execute`
 
@@ -5683,6 +5838,14 @@ const SQLITE_OPEN_URI: int = 64
 
 SQLite open flag: URI filename interpretation.
 
+### `SQLITE_OPEN_NOMUTEX`
+
+```up
+const SQLITE_OPEN_NOMUTEX: int = 32768
+```
+
+SQLite open flag: multi-thread no-mutex mode for single-owner connections (standard across Diesel, Drizzle, and Python sqlite3).
+
 ### `SQLITE_OPEN_FULLMUTEX`
 
 ```up
@@ -5786,6 +5949,22 @@ func sqliteFinalize(stmt: Ptr) -> int32
 ```
 
 C-ABI binding to `sqlite3_finalize`.
+
+### `sqliteReset`
+
+```up
+func sqliteReset(stmt: Ptr) -> int32
+```
+
+C-ABI binding to `sqlite3_reset`.
+
+### `sqliteClearBindings`
+
+```up
+func sqliteClearBindings(stmt: Ptr) -> int32
+```
+
+C-ABI binding to `sqlite3_clear_bindings`.
 
 ### `sqliteBindNull`
 
@@ -5943,13 +6122,145 @@ Check whether a native SQLite 3 shared library with required C-ABI symbols is av
 
 Returns: True when libsqlite3 / winsqlite3 can be loaded dynamically and exposes `sqlite3_open_v2` / `sqlite3_prepare_v2`.
 
+### `isCacheableSqliteSql`
+
+```up
+func isCacheableSqliteSql(sql: str) -> bool
+```
+
+Return true when a SQL statement should be retained in the native SQLite prepared-statement cache (zero-allocation byte check).
+
+Parameters:
+- `sql`: SQL statement text.
+
+Returns: True for SELECT, WITH, INSERT, UPDATE, and DELETE statements.
+
+### `SqliteRowReader`
+
+```up
+class SqliteRowReader
+```
+
+Zero-copy native RowReader decoding columns directly from an active `sqlite3_stmt*` with zero SqlValue boxing.
+
+Fields:
+- `stmt: Ptr`
+- `colCnt: int`
+
+### `SqliteRowReader.init`
+
+```up
+func SqliteRowReader.init(stmt: Ptr, colCnt: int) -> SqliteRowReader
+```
+
+Construct a reusable SqliteRowReader bound to a statement handle and column count.
+
+Parameters:
+- `stmt`: Native `sqlite3_stmt*` pointer.
+- `colCnt`: Number of columns in the prepared statement.
+
+### `SqliteRowReader.bindStmt`
+
+```up
+func SqliteRowReader.bindStmt(stmt: Ptr, colCnt: int) -> nil
+```
+
+Rebind this reader to a new statement pointer and column count without allocating.
+
+Parameters:
+- `stmt`: Native `sqlite3_stmt*` pointer.
+- `colCnt`: Result column count.
+
+### `SqliteRowReader.colCount`
+
+```up
+func SqliteRowReader.colCount() -> int
+```
+
+Return the number of columns in the current SQLite result row.
+
+### `SqliteRowReader.isNullAt`
+
+```up
+func SqliteRowReader.isNullAt(idx: int) -> bool
+```
+
+Return true when column `idx` is SQLITE_NULL.
+
+### `SqliteRowReader.intAt`
+
+```up
+func SqliteRowReader.intAt(idx: int) -> int
+```
+
+Read a 64-bit integer directly from SQLite via `sqlite3_column_int64`.
+
+### `SqliteRowReader.floatAt`
+
+```up
+func SqliteRowReader.floatAt(idx: int) -> float
+```
+
+Read a 64-bit float directly from SQLite via `sqlite3_column_double`.
+
+### `SqliteRowReader.boolAt`
+
+```up
+func SqliteRowReader.boolAt(idx: int) -> bool
+```
+
+Read a boolean directly from SQLite (`sqlite3_column_int64 != 0`).
+
+### `SqliteRowReader.strAt`
+
+```up
+func SqliteRowReader.strAt(idx: int) -> str
+```
+
+Read a UTF-8 string directly from SQLite via `sqlite3_column_text` + `sqlite3_column_bytes`.
+
+### `SqliteRowReader.bytesAt`
+
+```up
+func SqliteRowReader.bytesAt(idx: int) -> Bytes
+```
+
+Read a binary BLOB directly from SQLite via `sqlite3_column_blob` + `sqlite3_column_bytes`.
+
+### `SqliteCachedStmt`
+
+```up
+class SqliteCachedStmt
+```
+
+Cached native SQLite prepared statement bundled with precomputed column metadata.
+
+Fields:
+- `stmt: Ptr`
+- `cols: List<str>`
+- `colIdx: Map<str, int>`
+- `colCount: int`
+
+### `SqliteCachedStmt.init`
+
+```up
+func SqliteCachedStmt.init(stmt: Ptr, cols: List<str>, colIdx: Map<str, int>) -> SqliteCachedStmt
+```
+
+Construct a SqliteCachedStmt entry.
+
+Parameters:
+- `stmt`: Native `sqlite3_stmt*` pointer.
+- `cols`: Ordered result column names.
+- `colIdx`: Precomputed column-offset lookup table.
+
 ### `SqliteDriver`
 
 ```up
 class SqliteDriver
 ```
 
-Native SQLite 3 driver using lazy dynamic loading with WAL, busy_timeout, foreign_keys, and full prepared-statement binding.
+Native SQLite 3 driver using lazy dynamic loading with WAL, busy_timeout, foreign_keys, and a native prepared-statement cache.
 
 Fields:
 - `path: str`
@@ -5958,11 +6269,19 @@ Fields:
 - `busyTimeoutMs: int`
 - `enableWal: bool`
 - `enableForeignKeys: bool`
+- `stmtCache: Map<str, SqliteCachedStmt>`
+- `stmtOrder: List<str>`
+- `stmtCacheCap: int`
+- `stmtCacheHits: int`
+- `stmtCacheMisses: int`
+- `lastSql: str`
+- `lastCached: SqliteCachedStmt?`
+- `hotReader: SqliteRowReader`
 
 ### `SqliteDriver.init`
 
 ```up
-func SqliteDriver.init(path: str = ":memory:", busyTimeoutMs: int = 5000, enableWal: bool = true, enableForeignKeys: bool = true) -> SqliteDriver
+func SqliteDriver.init(path: str = ":memory:", busyTimeoutMs: int = 5000, enableWal: bool = true, enableForeignKeys: bool = true, stmtCacheCap: int = 128) -> SqliteDriver
 ```
 
 Open a SQLite 3 database connection (use ":memory:" for an in-memory SQLite database).
@@ -5972,6 +6291,15 @@ Parameters:
 - `busyTimeoutMs`: Busy lock timeout in milliseconds (default 5000).
 - `enableWal`: Enable WAL journal mode on file-backed databases (default true).
 - `enableForeignKeys`: Enforce PRAGMA foreign_keys = ON (default true).
+- `stmtCacheCap`: Maximum native sqlite3_stmt handles cached on this connection (default 128).
+
+### `SqliteDriver.clearStmtCache`
+
+```up
+func SqliteDriver.clearStmtCache() -> nil
+```
+
+Finalize and evict all cached native `sqlite3_stmt*` handles on this connection.
 
 ### `SqliteDriver.dialectKind`
 
@@ -6011,7 +6339,7 @@ Verify the SQLite connection with `SELECT 1`.
 func SqliteDriver.close() -> nil
 ```
 
-Close the SQLite 3 database handle cleanly.
+Close the SQLite 3 database handle cleanly after finalizing all cached statements.
 
 ### `SqliteDriver.lastErrMsg`
 
@@ -6037,13 +6365,71 @@ func SqliteDriver.prepareStmt(sql: str) -> Ptr
 
 Prepare a SQLite statement and return its native `sqlite3_stmt*` pointer.
 
+### `SqliteDriver.acquireCachedEntry`
+
+```up
+func SqliteDriver.acquireCachedEntry(sql: str) -> SqliteCachedStmt
+```
+
+Look up or compile a cached native `SqliteCachedStmt` with O(1) hot-slot fast path.
+
+### `SqliteDriver.decodeRowValues`
+
+```up
+func SqliteDriver.decodeRowValues(stmt: Ptr, colCount: int) -> List<SqlValue>
+```
+
+Decode the current stepped row from a native `sqlite3_stmt*` into a List<SqlValue>.
+
+### `SqliteDriver.queryOneInt`
+
+```up
+func SqliteDriver.queryOneInt(sql: str, id: int) -> Row?
+```
+
+Fast-path single-row lookup by a single 64-bit integer bind parameter (zero ResultSet or param-list allocations).
+
+Parameters:
+- `sql`: Compiled SELECT query with one integer placeholder.
+- `id`: 64-bit integer bind value.
+
+Returns: First hydrated Row or nil.
+
+### `SqliteDriver.queryOneIntEach`
+
+```up
+func SqliteDriver.queryOneIntEach(sql: str, id: int, onRow: (RowReader) -> nil) -> bool
+```
+
+Zero-copy single-row lookup by integer primary key streaming directly to `onRow` with zero SqlValue or Row boxing.
+
+Parameters:
+- `sql`: Compiled SELECT query with one integer placeholder.
+- `id`: 64-bit integer bind value.
+- `onRow`: Callback receiving a reusable native SqliteRowReader.
+
+Returns: True when a row was found.
+
+### `SqliteDriver.queryEach`
+
+```up
+func SqliteDriver.queryEach(sql: str, params: List<SqlValue>, onRow: (RowReader) -> nil) -> nil
+```
+
+Zero-copy streaming query passing each stepped row directly through a reusable native SqliteRowReader.
+
+Parameters:
+- `sql`: Parameterized SQL SELECT query.
+- `params`: Ordered bound SqlValue list.
+- `onRow`: Callback invoked once per result row.
+
 ### `SqliteDriver.query`
 
 ```up
 func SqliteDriver.query(sql: str, params: List<SqlValue>) -> ResultSet
 ```
 
-Execute a parameterized query returning a populated ResultSet.
+Execute a parameterized query returning a populated ResultSet (reusing cached native sqlite3_stmt handles).
 
 ### `SqliteDriver.execute`
 
@@ -6051,7 +6437,7 @@ Execute a parameterized query returning a populated ResultSet.
 func SqliteDriver.execute(sql: str, params: List<SqlValue>) -> ExecResult
 ```
 
-Execute a parameterized DML or DDL statement returning affected rows and lastInsertId.
+Execute a parameterized DML or DDL statement via a zero-row-allocation fast path.
 
 <a id="drivers-postgres"></a>
 ## PostgreSQL Wire Protocol v3 Driver
@@ -8591,6 +8977,9 @@ Fields:
 - `faultKinds: List<int>`
 - `faultMessages: List<str>`
 - `faultStates: List<str>`
+- `sqlTemplates: Map<str, str>`
+- `lastPkTable: str`
+- `lastPkSql: str`
 - `table: str,`
 - `values: Map<str, SqlValue>,`
 - `conflictCols: List<str>,`
@@ -8598,6 +8987,16 @@ Fields:
 - `table: str,`
 - `pkVal: SqlValue,`
 - `values: Map<str, SqlValue>,`
+- `table: str,`
+- `cols: List<str>,`
+- `vals: List<SqlValue>,`
+- `conflictCols: List<str>,`
+- `updateCols: List<str>`
+- `table: str,`
+- `pkVal: SqlValue,`
+- `expectedVersion: int,`
+- `cols: List<str>,`
+- `vals: List<SqlValue>`
 
 ### `Database.init`
 
@@ -8851,6 +9250,84 @@ Parameters:
 
 Returns: ResultSet.
 
+### `Database.resolvePkSql`
+
+```up
+func Database.resolvePkSql(drv: DbDriver, table: str) -> str
+```
+
+Resolve or compile the cached primary-key SELECT SQL template for a table on the given driver.
+
+### `Database.findByPk`
+
+```up
+func Database.findByPk(table: str, pkVal: SqlValue) -> Row?
+```
+
+Look up a single row by primary key using a cached parameterized SQL template and prepared statement.
+
+Parameters:
+- `table`: Target table name.
+- `pkVal`: Primary key SqlValue.
+
+Returns: Matching Row or nil if not found.
+
+### `Database.findById`
+
+```up
+func Database.findById(table: str, id: int) -> Row?
+```
+
+Look up a single row by integer primary key ID using a zero-ResultSet native fast path.
+
+Parameters:
+- `table`: Target table name.
+- `id`: Integer primary key value.
+
+Returns: Matching Row or nil if not found.
+
+### `Database.findByIdEach`
+
+```up
+func Database.findByIdEach(table: str, id: int, onRow: (RowReader) -> nil) -> bool
+```
+
+Look up a single row by integer primary key ID and stream it directly to `onRow` without ResultSet or SqlValue boxing.
+
+Parameters:
+- `table`: Target table name.
+- `id`: Integer primary key value.
+- `onRow`: Callback receiving a zero-copy RowReader positioned on the matched row.
+
+Returns: True when a row was found.
+
+### `Database.queryEachSpec`
+
+```up
+func Database.queryEachSpec(spec: QuerySpec, onRow: (RowReader) -> nil) -> nil
+```
+
+Stream all rows matching a QuerySpec directly through a zero-copy RowReader callback.
+
+Parameters:
+- `spec`: QuerySpec IR to execute.
+- `onRow`: Callback invoked once per result row.
+
+### `Database.preloadIntIn`
+
+```up
+func Database.preloadIntIn(table: str, fkCol: str, keys: List<int>, onRow: (RowReader) -> nil, chunkSize: int = 500) -> nil
+```
+
+Preload child rows matching an integer foreign-key set via chunked batched `IN (...)` queries and zero-copy RowReader streaming (0 N+1).
+
+Parameters:
+- `table`: Child table name.
+- `fkCol`: Foreign key column name on the child table.
+- `keys`: Ordered list of parent integer keys.
+- `onRow`: Callback invoked once per child row.
+- `chunkSize`: Maximum keys per `IN (...)` batch (default 500).
+
 ### `Database.executeQueryWithRelations`
 
 ```up
@@ -8870,7 +9347,7 @@ Returns: List of HydratedRow objects containing parent rows and attached child r
 func Database.preloadRelationBatch(rel: RelationMeta, parents: List<HydratedRow>) -> nil
 ```
 
-Preload a single RelationMeta across all parent HydratedRows using a single batched `IN (...)` query (0 N+1).
+Preload a single RelationMeta across all parent HydratedRows using chunked batched `IN (...)` queries (0 N+1).
 
 ### `Database.lazyLoadRelation`
 
@@ -8901,6 +9378,22 @@ Parameters:
 - `returningCols`: Optional RETURNING columns.
 
 Returns: ExecResult with affectedRows, lastInsertId, and optional returning ResultSet.
+
+### `Database.insertBatch`
+
+```up
+func Database.insertBatch(table: str, cols: List<str>, rows: List<List<SqlValue>>, batchSize: int = 150) -> int
+```
+
+High-throughput batch insert from a fixed column list and typed row value matrix using cached multi-row SQL templates.
+
+Parameters:
+- `table`: Target table name.
+- `cols`: Ordered physical SQL column names.
+- `rows`: Matrix of SqlValue lists matching `cols`.
+- `batchSize`: Maximum rows per multi-row INSERT statement (default 150).
+
+Returns: Total inserted row count.
 
 ### `Database.insertMany`
 
@@ -8950,6 +9443,40 @@ Parameters:
 - `returningCols`: Optional RETURNING columns.
 
 Returns: ExecResult (throws OptimisticLockError when expectedVersion mismatches).
+
+### `Database.upsertCols`
+
+```up
+func Database.upsertCols(table: str, cols: List<str>, vals: List<SqlValue>, conflictCols: List<str>, updateCols: List<str>) -> ExecResult
+```
+
+High-throughput positional UPSERT skipping intermediate Map construction and caching the compiled SQL template.
+
+Parameters:
+- `table`: Target table name.
+- `cols`: Ordered physical SQL column names.
+- `vals`: Ordered SqlValue list matching `cols`.
+- `conflictCols`: Unique/PK columns identifying conflict.
+- `updateCols`: Columns updated on conflict.
+
+Returns: ExecResult.
+
+### `Database.updateColsVersioned`
+
+```up
+func Database.updateColsVersioned(table: str, pkVal: SqlValue, expectedVersion: int, cols: List<str>, vals: List<SqlValue>) -> ExecResult
+```
+
+High-throughput positional PK UPDATE with automatic `@version` optimistic locking and cached SQL templates.
+
+Parameters:
+- `table`: Target table name.
+- `pkVal`: Primary key SqlValue.
+- `expectedVersion`: Expected `@version` counter value (auto-incremented by 1 on success).
+- `cols`: Ordered column names to update (excluding the version column).
+- `vals`: Ordered SqlValue list matching `cols`.
+
+Returns: ExecResult (throws OptimisticLockError on version mismatch).
 
 ### `Database.updateWhere`
 
@@ -9566,6 +10093,17 @@ func DbQuery.all() -> ResultSet
 Execute the query and return the full ResultSet.
 
 Returns: ResultSet.
+
+### `DbQuery.eachRow`
+
+```up
+func DbQuery.eachRow(onRow: (RowReader) -> nil) -> nil
+```
+
+Stream every matching row directly through a zero-copy RowReader callback.
+
+Parameters:
+- `onRow`: Callback invoked once per result row.
 
 ### `DbQuery.allWithRelations`
 
