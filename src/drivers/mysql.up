@@ -1,8 +1,6 @@
 # up.orm: Pure-up MySQL 8 and MariaDB Wire Protocol driver (Handshake v10, mysql_native_password / caching_sha2_password, COM_QUERY, COM_STMT_PREPARE/EXECUTE)
 
 import bytes
-import crypto
-import encoding
 import tcp
 import {
     DialectKind,
@@ -18,9 +16,10 @@ import {
     sqlStr
 } from types
 import { DbDriver, DsnConfig, parseDsn } from driver
+import { pgSha256Bytes } from drivers.postgres
 
-## MySQL client capability flags (CLIENT_PROTOCOL_41 | CLIENT_SECURE_CONNECTION | CLIENT_PLUGIN_AUTH | CLIENT_CONNECT_WITH_DB | CLIENT_DEPRECATE_EOF).
-const MYSQL_CAP_DEFAULT: int = 17309704
+## MySQL client capability flags (CLIENT_CONNECT_WITH_DB | CLIENT_PROTOCOL_41 | CLIENT_TRANSACTIONS | CLIENT_SECURE_CONNECTION | CLIENT_PLUGIN_AUTH | CLIENT_DEPRECATE_EOF).
+const MYSQL_CAP_DEFAULT: int = 17342984
 
 ## MySQL command byte constants.
 const MYSQL_COM_QUIT: int = 1
@@ -154,29 +153,98 @@ func mysqlFramePacket(seqId: int, payload: Bytes) -> Bytes {
     return out
 }
 
-## Decode a hex string into raw Bytes (100% NUL-byte safe).
-func myHexToBytes(h: str) -> Bytes {
-    n = len(h) / 2
-    out = bytes.alloc(n)
-    for i in range(n) {
-        hi = h.byteAt(i * 2)
-        lo = h.byteAt(i * 2 + 1)
-        hv = 0
-        if hi >= 48 && hi <= 57 { hv = hi - 48 }
-        else if hi >= 97 && hi <= 102 { hv = hi - 87 }
-        else if hi >= 65 && hi <= 70 { hv = hi - 55 }
-        lv = 0
-        if lo >= 48 && lo <= 57 { lv = lo - 48 }
-        else if lo >= 97 && lo <= 102 { lv = lo - 87 }
-        else if lo >= 65 && lo <= 70 { lv = lo - 55 }
-        _ = out.set(i, (hv << 4) | lv)
-    }
-    return out
+## Left-rotate a 32-bit unsigned integer stored in a 64-bit `int` by `n` bits.
+func myRotl32(x: int, n: int) -> int {
+    u = x & 4294967295
+    return (((u << n) & 4294967295) | (u >> (32 - n))) & 4294967295
 }
 
-## Decode a base64 string into raw Bytes (100% NUL-byte safe, exact RFC 4648 length).
-func myB64ToBytes(s: str) -> Bytes {
-    return encoding.base64DecodeBytes(s)
+## Compute FIPS 180-4 SHA-1 over arbitrary binary `Bytes` (100% NUL-byte safe).
+##
+## @param msg Arbitrary binary message bytes.
+## @return 20-byte raw SHA-1 digest.
+func mySha1Bytes(msg: Bytes) -> Bytes {
+    h0 = 1732584193
+    h1 = 4023233417
+    h2 = 2562383102
+    h3 = 271733878
+    h4 = 3285377520
+
+    msgLen = msg.len()
+    bitLen = msgLen * 8
+    rem = (msgLen + 9) % 64
+    padLen = msgLen + 9
+    if rem != 0 { padLen += 64 - rem }
+    padded = bytes.alloc(padLen)
+    for i in range(msgLen) {
+        _ = padded.set(i, msg.get(i))
+    }
+    _ = padded.set(msgLen, 128)
+    for i in range(8) {
+        _ = padded.set(padLen - 1 - i, (bitLen >> (i * 8)) & 255)
+    }
+
+    w = List<int>()
+    for i in range(80) { w.push(0) }
+
+    off = 0
+    while off < padLen {
+        for i in range(16) {
+            base = off + i * 4
+            w[i] = ((padded.get(base) << 24) | (padded.get(base + 1) << 16) | (padded.get(base + 2) << 8) | padded.get(base + 3)) & 4294967295
+        }
+        for i in range(16, 80) {
+            w[i] = myRotl32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1)
+        }
+
+        a = h0
+        b = h1
+        c = h2
+        d = h3
+        e = h4
+
+        for i in range(80) {
+            f = 0
+            k = 0
+            if i < 20 {
+                f = (b & c) | ((b ^ 4294967295) & d)
+                k = 1518500249
+            } else if i < 40 {
+                f = b ^ c ^ d
+                k = 1859775393
+            } else if i < 60 {
+                f = (b & c) | (b & d) | (c & d)
+                k = 2400959708
+            } else {
+                f = b ^ c ^ d
+                k = 3395469782
+            }
+            temp = (myRotl32(a, 5) + f + e + k + w[i]) & 4294967295
+            e = d
+            d = c
+            c = myRotl32(b, 30)
+            b = a
+            a = temp
+        }
+
+        h0 = (h0 + a) & 4294967295
+        h1 = (h1 + b) & 4294967295
+        h2 = (h2 + c) & 4294967295
+        h3 = (h3 + d) & 4294967295
+        h4 = (h4 + e) & 4294967295
+        off += 64
+    }
+
+    hs = [h0, h1, h2, h3, h4]
+    out = bytes.alloc(20)
+    for i in range(5) {
+        hv = hs[i]
+        _ = out.set(i * 4, (hv >> 24) & 255)
+        _ = out.set(i * 4 + 1, (hv >> 16) & 255)
+        _ = out.set(i * 4 + 2, (hv >> 8) & 255)
+        _ = out.set(i * 4 + 3, hv & 255)
+    }
+    return out
 }
 
 ## Compute MySQL 8 `caching_sha2_password` auth scramble: `XOR(SHA256(pwd), SHA256(SHA256(SHA256(pwd)) || salt))`.
@@ -186,12 +254,12 @@ func myB64ToBytes(s: str) -> Bytes {
 ## @return 32-byte scrambled auth token (empty if password is empty).
 func mysqlCachingSha2Scramble(password: str, salt: Bytes) -> Bytes {
     if len(password) == 0 { return bytes.alloc(0) }
-    stage1 = myHexToBytes(crypto.sha256(password))
-    stage2 = myHexToBytes(crypto.sha256(stage1.toStr()))
+    stage1 = pgSha256Bytes(bytes.fromStr(password))
+    stage2 = pgSha256Bytes(stage1)
     combined = bytes.alloc(stage2.len() + salt.len())
     for i in range(stage2.len()) { _ = combined.set(i, stage2.get(i)) }
     for i in range(salt.len()) { _ = combined.set(stage2.len() + i, salt.get(i)) }
-    stage3 = myHexToBytes(crypto.sha256(combined.toStr()))
+    stage3 = pgSha256Bytes(combined)
     out = bytes.alloc(32)
     for i in range(32) {
         _ = out.set(i, stage1.get(i) ^ stage3.get(i))
@@ -206,16 +274,14 @@ func mysqlCachingSha2Scramble(password: str, salt: Bytes) -> Bytes {
 ## @return 20-byte scrambled auth token.
 func mysqlNativePasswordScramble(password: str, salt: Bytes) -> Bytes {
     if len(password) == 0 { return bytes.alloc(0) }
-    stage1 = myB64ToBytes(crypto.sha1B64(password))
-    stage2 = myB64ToBytes(crypto.sha1B64(stage1.toStr()))
+    stage1 = mySha1Bytes(bytes.fromStr(password))
+    stage2 = mySha1Bytes(stage1)
     combined = bytes.alloc(salt.len() + stage2.len())
     for i in range(salt.len()) { _ = combined.set(i, salt.get(i)) }
     for i in range(stage2.len()) { _ = combined.set(salt.len() + i, stage2.get(i)) }
-    stage3 = myB64ToBytes(crypto.sha1B64(combined.toStr()))
-    n = stage1.len()
-    if stage3.len() < n { n = stage3.len() }
-    out = bytes.alloc(n)
-    for i in range(n) {
+    stage3 = mySha1Bytes(combined)
+    out = bytes.alloc(20)
+    for i in range(20) {
         _ = out.set(i, stage1.get(i) ^ stage3.get(i))
     }
     return out
@@ -547,6 +613,37 @@ class MysqlDriver : DbDriver {
         this.sendBytes(mysqlFramePacket(1, resp))
 
         reply = this.readPacket()
+        if reply.payload.len() > 0 && reply.payload.get(0) == 254 {
+            # AuthSwitchRequest (0xFE): plugin_name\0 + auth_plugin_data
+            off = 1
+            pb = StrBuf()
+            while off < reply.payload.len() && reply.payload.get(off) != 0 {
+                pb.append(chr(reply.payload.get(off)))
+                off += 1
+            }
+            swPlugin = pb.str()
+            off += 1
+            saltEnd = reply.payload.len()
+            if saltEnd > off && reply.payload.get(saltEnd - 1) == 0 {
+                saltEnd -= 1
+            }
+            swSalt = bytes.alloc(saltEnd - off)
+            for i in range(saltEnd - off) {
+                _ = swSalt.set(i, reply.payload.get(off + i))
+            }
+            swTok = bytes.alloc(0)
+            if swPlugin == "mysql_native_password" {
+                swTok = mysqlNativePasswordScramble(this.dsn.password, swSalt)
+            } else {
+                swTok = mysqlCachingSha2Scramble(this.dsn.password, swSalt)
+            }
+            this.sendBytes(mysqlFramePacket(reply.seqId + 1, swTok))
+            reply = this.readPacket()
+        }
+        if reply.payload.len() >= 2 && reply.payload.get(0) == 1 && reply.payload.get(1) == 3 {
+            # caching_sha2_password fast auth succeeded; consume final OK packet
+            reply = this.readPacket()
+        }
         if reply.payload.len() > 0 && reply.payload.get(0) == 255 {
             this.throwErrPacket(reply.payload)
         }

@@ -1,0 +1,209 @@
+# Live PostgreSQL 16 & MySQL 8.0 service container integration test for up.orm
+
+import os
+import reflect
+import {
+    Database,
+    DbTable,
+    IsolationLevel,
+    Migration,
+    Migrator,
+    SqlValue,
+    dbMysql,
+    dbPostgres,
+    schemaFromTypeInfo,
+    sqlBool,
+    sqlFloat,
+    sqlInt,
+    sqlStr
+} from mod
+
+## Live integration test user model.
+@table("live_users")
+class LiveUser {
+    @id(auto = true)
+    id: int
+
+    @column("user_name", type = "varchar(120)", nullable = false)
+    userName: str
+
+    active: bool
+
+    ## Initialize a LiveUser model instance.
+    func init() {
+        this.id = 0
+        this.userName = ""
+        this.active = true
+    }
+}
+
+## Live integration test order model.
+@table("live_orders")
+class LiveOrder {
+    @id(auto = true)
+    id: int
+
+    @foreignKey(ref = "live_users.id", onDelete = "CASCADE")
+    userId: int
+
+    total: float
+
+    ## Initialize a LiveOrder model instance.
+    func init() {
+        this.id = 0
+        this.userId = 0
+        this.total = 0.0
+    }
+}
+
+## Run the full ORM + RAII tx + native upquery pushdown + Migrator verification against a live SQL server.
+##
+## @param label Human-readable database label (for example "PostgreSQL 16" or "MySQL 8.0").
+## @param db Open Database handle connected to the live server.
+## @param useReturning True on dialects supporting RETURNING (PostgreSQL).
+func verifyLiveDatabase(label: str, db: Database, useReturning: bool) {
+    assertTrue(db.ping())
+    print("[" + label + "] Connected and ping() OK (" + db.driverName() + ")")
+
+    # Clean slate from any prior run
+    _ = db.rawExec("DROP TABLE IF EXISTS live_audit_log", List<SqlValue>())
+    _ = db.rawExec("DROP TABLE IF EXISTS live_orders", List<SqlValue>())
+    _ = db.rawExec("DROP TABLE IF EXISTS live_users", List<SqlValue>())
+    _ = db.rawExec("DROP TABLE IF EXISTS _up_orm_migrations", List<SqlValue>())
+    _ = db.rawExec("DROP TABLE IF EXISTS _up_orm_migration_lock", List<SqlValue>())
+
+    db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<LiveUser>()))
+    db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<LiveOrder>()))
+    db.syncSchema()
+
+    aliceId = 0
+    bobId = 0
+    with db.tx(IsolationLevel.ReadCommitted) as tx {
+        u1 = Map<str, SqlValue>()
+        u1["userName"] = sqlStr("Alice")
+        u1["active"] = sqlBool(true)
+        retCols = if useReturning { ["id"] } else { List<str>() }
+        r1 = tx.insert("live_users", u1, retCols)
+        aliceId = r1.lastInsertId
+
+        u2 = Map<str, SqlValue>()
+        u2["userName"] = sqlStr("Bob")
+        u2["active"] = sqlBool(true)
+        r2 = tx.insert("live_users", u2, retCols)
+        bobId = r2.lastInsertId
+
+        u3 = Map<str, SqlValue>()
+        u3["userName"] = sqlStr("Carol")
+        u3["active"] = sqlBool(false)
+        _ = tx.insert("live_users", u3, retCols)
+
+        o1 = Map<str, SqlValue>()
+        o1["userId"] = sqlInt(aliceId)
+        o1["total"] = sqlFloat(800.0)
+        _ = tx.insert("live_orders", o1)
+
+        o2 = Map<str, SqlValue>()
+        o2["userId"] = sqlInt(aliceId)
+        o2["total"] = sqlFloat(450.0)
+        _ = tx.insert("live_orders", o2)
+
+        o3 = Map<str, SqlValue>()
+        o3["userId"] = sqlInt(bobId)
+        o3["total"] = sqlFloat(200.0)
+        _ = tx.insert("live_orders", o3)
+        tx.commit()
+    }
+    assertTrue(aliceId > 0)
+    assertTrue(bobId > aliceId)
+
+    # Verify RAII rollback on exception leaves row count untouched
+    rolledBack = false
+    try {
+        with db.tx(IsolationLevel.ReadCommitted) as tx {
+            uBad = Map<str, SqlValue>()
+            uBad["userName"] = sqlStr("ShouldRollback")
+            uBad["active"] = sqlBool(true)
+            _ = tx.insert("live_users", uBad)
+            throw "force rollback"
+        }
+    } catch e {
+        rolledBack = true
+    }
+    assertTrue(rolledBack)
+    allUsers = db.query("live_users").all()
+    assertEq(allUsers.rowCount(), 3)
+
+    # Verify native @upqueryProvider SQL pushdown over live TCP wire protocol
+    users = DbTable<LiveUser>(db, "live_users")
+    orders = DbTable<LiveOrder>(db, "live_orders")
+    minSpend = 500.0
+    q = from u in users
+        join o in orders on u.id == o.userId
+        where u.active == true
+        group o by u.userName into g
+        having g.sum(x => x.total) > minSpend
+        orderby g.sum(x => x.total) desc
+        take 5
+        select (g.key, g.sum(x => x.total), g.count())
+
+    rs = q.all()
+    assertEq(rs.rowCount(), 1)
+    top = rs.one()
+    assertEq(top.at(0).asStr(), "Alice")
+    assertTrue(top.at(1).asFloat() > 1249.0 && top.at(1).asFloat() < 1251.0)
+    assertEq(top.at(2).asInt(), 2)
+    print("[" + label + "] Native upquery pushdown OK: top=" + top.at(0).asStr() + " sum=" + str(top.at(1).asFloat()) + " count=" + str(top.at(2).asInt()))
+
+    # Verify Migrator + distributed lock (pg_advisory_lock / GET_LOCK) + SHA-256 verification
+    mig = Migrator(db)
+    _ = mig.add(Migration(
+        "20261218_001",
+        "create_live_audit_log",
+        ["CREATE TABLE live_audit_log (id INTEGER PRIMARY KEY, note VARCHAR(120) NOT NULL)"],
+        ["DROP TABLE live_audit_log"]
+    ))
+    applied = mig.migrateUp()
+    assertEq(len(applied), 1)
+    assertTrue(mig.verify())
+    st = mig.status()
+    assertTrue(st.isUpToDate())
+    print("[" + label + "] Migrator + distributed lock + SHA-256 verify OK")
+
+    db.close()
+}
+
+## Entry point executing live PostgreSQL 16 and MySQL 8.0 integration checks.
+func main() {
+    ran = 0
+    pgDsn = os.env("UP_ORM_PG_DSN")
+    if len(pgDsn) > 0 {
+        pgDb = dbPostgres(pgDsn)
+        verifyLiveDatabase("PostgreSQL 16", pgDb, true)
+        ran += 1
+    }
+
+    mysqlDsn = os.env("UP_ORM_MYSQL_DSN")
+    if len(mysqlDsn) > 0 {
+        myDb = dbMysql(mysqlDsn)
+        verifyLiveDatabase("MySQL 8.0 (mysql_native_password)", myDb, false)
+        ran += 1
+    }
+
+    mysqlCacheDsn = os.env("UP_ORM_MYSQL_CACHE_DSN")
+    if len(mysqlCacheDsn) > 0 {
+        myCacheDb = dbMysql(mysqlCacheDsn)
+        assertTrue(myCacheDb.ping())
+        rs = myCacheDb.rawQuery("SELECT 1 AS ok_val", List<SqlValue>())
+        assertEq(rs.rowCount(), 1)
+        assertEq(rs.one().at(0).asInt(), 1)
+        myCacheDb.close()
+        print("[MySQL 8.0 (caching_sha2_password fast-auth)] Connected & SELECT 1 OK")
+        ran += 1
+    }
+
+    if ran == 0 {
+        print("Set UP_ORM_PG_DSN and/or UP_ORM_MYSQL_DSN to run live database integration checks.")
+        return
+    }
+    print("Live DB integration suite passed (" + str(ran) + " target(s)).")
+}

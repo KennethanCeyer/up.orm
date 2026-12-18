@@ -150,6 +150,61 @@ jobs:
           & up.exe test --coverage --min-coverage 95 --no-cache tests/
           if ($LASTEXITCODE -ne 0) { throw "up test failed on Windows" }
 
+  live-db-integration:
+    name: Live PostgreSQL 16 & MySQL 8.0 Integration
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: uporm
+          POSTGRES_PASSWORD: upormpass
+          POSTGRES_DB: uporm_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: rootpass
+          MYSQL_DATABASE: uporm_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -u root -prootpass"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+    steps:
+      - name: Checkout up.orm
+        uses: actions/checkout@v4
+      - name: Install up v0.4.2 toolchain
+        run: |
+          set -euo pipefail
+          curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/up/v0.4.2/install.sh | UP_VERSION=v0.4.2 sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Provision MySQL 8.0 test user & warm caching_sha2_password cache
+        run: |
+          set -euo pipefail
+          mysql -h 127.0.0.1 -P 3306 -u root -prootpass -e "
+            SELECT 1;
+            CREATE USER IF NOT EXISTS 'uporm'@'%' IDENTIFIED WITH mysql_native_password BY 'upormpass';
+            GRANT ALL PRIVILEGES ON uporm_test.* TO 'uporm'@'%';
+            FLUSH PRIVILEGES;
+          "
+      - name: Run live PostgreSQL 16 & MySQL 8.0 ORM + upquery + Migrator suite
+        env:
+          UP_ORM_PG_DSN: "postgres://uporm:upormpass@127.0.0.1:5432/uporm_test"
+          UP_ORM_MYSQL_DSN: "mysql://uporm:upormpass@127.0.0.1:3306/uporm_test"
+          UP_ORM_MYSQL_CACHE_DSN: "mysql://root:rootpass@127.0.0.1:3306/uporm_test"
+        run: |
+          set -euo pipefail
+          up run -O2 scripts/live_db_integration.up
+
   website-check:
     name: Website SSR Build & Chromium E2E
     runs-on: ubuntu-latest

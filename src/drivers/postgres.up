@@ -333,10 +333,143 @@ func pgHexToBytes(h: str) -> Bytes {
     return out
 }
 
-## Compute HMAC-SHA256 returning raw 32-byte Bytes via `crypto.hmacSha256`.
+## Right-rotate a 32-bit unsigned integer stored in a 64-bit `int` by `n` bits.
+func pgRotr32(x: int, n: int) -> int {
+    u = x & 4294967295
+    return ((u >> n) | ((u << (32 - n)) & 4294967295)) & 4294967295
+}
+
+## Compute FIPS 180-4 SHA-256 over arbitrary binary `Bytes` (100% NUL-byte safe).
+##
+## @param msg Arbitrary binary message bytes.
+## @return 32-byte raw SHA-256 digest.
+func pgSha256Bytes(msg: Bytes) -> Bytes {
+    k = [
+        1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221,
+        3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580,
+        3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986,
+        2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895,
+        666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037,
+        2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344,
+        430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779,
+        1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298
+    ]
+    h0 = 1779033703
+    h1 = 3144134277
+    h2 = 1013904242
+    h3 = 2773480762
+    h4 = 1359893119
+    h5 = 2600822924
+    h6 = 528734635
+    h7 = 1541459225
+
+    msgLen = msg.len()
+    bitLen = msgLen * 8
+    rem = (msgLen + 9) % 64
+    padLen = msgLen + 9
+    if rem != 0 { padLen += 64 - rem }
+    padded = bytes.alloc(padLen)
+    for i in range(msgLen) {
+        _ = padded.set(i, msg.get(i))
+    }
+    _ = padded.set(msgLen, 128)
+    for i in range(8) {
+        _ = padded.set(padLen - 1 - i, (bitLen >> (i * 8)) & 255)
+    }
+
+    w = List<int>()
+    for i in range(64) { w.push(0) }
+
+    off = 0
+    while off < padLen {
+        for i in range(16) {
+            base = off + i * 4
+            w[i] = ((padded.get(base) << 24) | (padded.get(base + 1) << 16) | (padded.get(base + 2) << 8) | padded.get(base + 3)) & 4294967295
+        }
+        for i in range(16, 64) {
+            w15 = w[i - 15]
+            w2 = w[i - 2]
+            s0 = pgRotr32(w15, 7) ^ pgRotr32(w15, 18) ^ (w15 >> 3)
+            s1 = pgRotr32(w2, 17) ^ pgRotr32(w2, 19) ^ (w2 >> 10)
+            w[i] = (w[i - 16] + s0 + w[i - 7] + s1) & 4294967295
+        }
+
+        a = h0
+        b = h1
+        c = h2
+        d = h3
+        e = h4
+        f = h5
+        g = h6
+        hh = h7
+
+        for i in range(64) {
+            sig1 = pgRotr32(e, 6) ^ pgRotr32(e, 11) ^ pgRotr32(e, 25)
+            ch = (e & f) ^ ((e ^ 4294967295) & g)
+            temp1 = (hh + sig1 + ch + k[i] + w[i]) & 4294967295
+            sig0 = pgRotr32(a, 2) ^ pgRotr32(a, 13) ^ pgRotr32(a, 22)
+            maj = (a & b) ^ (a & c) ^ (b & c)
+            temp2 = (sig0 + maj) & 4294967295
+
+            hh = g
+            g = f
+            f = e
+            e = (d + temp1) & 4294967295
+            d = c
+            c = b
+            b = a
+            a = (temp1 + temp2) & 4294967295
+        }
+
+        h0 = (h0 + a) & 4294967295
+        h1 = (h1 + b) & 4294967295
+        h2 = (h2 + c) & 4294967295
+        h3 = (h3 + d) & 4294967295
+        h4 = (h4 + e) & 4294967295
+        h5 = (h5 + f) & 4294967295
+        h6 = (h6 + g) & 4294967295
+        h7 = (h7 + hh) & 4294967295
+        off += 64
+    }
+
+    hs = [h0, h1, h2, h3, h4, h5, h6, h7]
+    out = bytes.alloc(32)
+    for i in range(8) {
+        hv = hs[i]
+        _ = out.set(i * 4, (hv >> 24) & 255)
+        _ = out.set(i * 4 + 1, (hv >> 16) & 255)
+        _ = out.set(i * 4 + 2, (hv >> 8) & 255)
+        _ = out.set(i * 4 + 3, hv & 255)
+    }
+    return out
+}
+
+## Compute RFC 2104 HMAC-SHA256 returning raw 32-byte Bytes (100% NUL-byte safe).
+##
+## @param key Secret key bytes.
+## @param msg Message bytes.
+## @return 32-byte HMAC-SHA256 digest.
 func pgHmacSha256Raw(key: Bytes, msg: Bytes) -> Bytes {
-    hexOut = crypto.hmacSha256(key.toStr(), msg.toStr())
-    return pgHexToBytes(hexOut)
+    k = key
+    if k.len() > 64 {
+        k = pgSha256Bytes(k)
+    }
+    inner = bytes.alloc(64 + msg.len())
+    outer = bytes.alloc(96)
+    for i in range(64) {
+        kb = 0
+        if i < k.len() { kb = k.get(i) }
+        _ = inner.set(i, kb ^ 54)
+        _ = outer.set(i, kb ^ 92)
+    }
+    for i in range(msg.len()) {
+        _ = inner.set(64 + i, msg.get(i))
+    }
+    inHash = pgSha256Bytes(inner)
+    for i in range(32) {
+        _ = outer.set(64 + i, inHash.get(i))
+    }
+    return pgSha256Bytes(outer)
 }
 
 ## Compute PBKDF2-HMAC-SHA256 (32-byte output) for PostgreSQL SCRAM-SHA-256 authentication.
@@ -384,12 +517,12 @@ func pgScramClientFinal(clientFirstBare: str, serverFirst: str, password: str) -
     saltBytes = encoding.base64DecodeBytes(saltB64)
     saltedPwd = pgScramPbkdf2Sha256(password, saltBytes, iters)
     clientKey = pgHmacSha256Raw(saltedPwd, bytes.fromStr("Client Key"))
-    storedKey = pgHexToBytes(crypto.sha256(clientKey.toStr()))
+    storedKey = pgSha256Bytes(clientKey)
     clientFinalNoProof = "c=biws,r=" + srvNonce
     authMsg = clientFirstBare + "," + serverFirst + "," + clientFinalNoProof
     clientSig = pgHmacSha256Raw(storedKey, bytes.fromStr(authMsg))
     clientProof = pgXorBytes(clientKey, clientSig)
-    proofB64 = crypto.b64Enc(clientProof.toStr())
+    proofB64 = encoding.base64EncodeBytes(clientProof)
     return clientFinalNoProof + ",p=" + proofB64
 }
 

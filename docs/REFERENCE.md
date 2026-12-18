@@ -1,6 +1,6 @@
 # up.orm API Reference
 
-Complete API reference for `up.orm` covering 1116 exported symbols across 26 modules.
+Complete API reference for `up.orm` covering 1118 exported symbols across 26 modules.
 
 ## Modules
 
@@ -20,7 +20,7 @@ Complete API reference for `up.orm` covering 1116 exported symbols across 26 mod
 | [Driver Contract & DSN Parser](#driver) | `src/driver.up` | 41 | Abstract DbDriver interface, structured execution hooks, introspection hook, and URI DSN parser. |
 | [Pure-up In-Memory Driver](#drivers-memory) | `src/drivers/memory.up` | 42 | Zero-dependency in-memory relational engine with full JOIN, GROUP BY, HAVING, Window, CTE, Subquery, and Transaction/Savepoint support. |
 | [Native SQLite 3 C-ABI Driver](#drivers-sqlite) | `src/drivers/sqlite.up` | 73 | Lazy @c.extern dynamic-loading SQLite 3 driver across Linux, macOS, and Windows (winsqlite3.dll/sqlite3.dll) with WAL and prepared bindings. |
-| [PostgreSQL Wire Protocol v3 Driver](#drivers-postgres) | `src/drivers/postgres.up` | 50 | Pure-up TCP Wire Protocol v3 driver with Startup, SCRAM-SHA-256/MD5/Cleartext auth, Simple & Extended Query, COPY, and LISTEN/NOTIFY. |
+| [PostgreSQL Wire Protocol v3 Driver](#drivers-postgres) | `src/drivers/postgres.up` | 52 | Pure-up TCP Wire Protocol v3 driver with Startup, SCRAM-SHA-256/MD5/Cleartext auth, Simple & Extended Query, COPY, and LISTEN/NOTIFY. |
 | [MySQL 8 / MariaDB Wire Protocol Driver](#drivers-mysql) | `src/drivers/mysql.up` | 40 | Pure-up TCP Wire Protocol driver supporting Handshake v10, caching_sha2_password, mysql_native_password, COM_PING, and COM_QUERY. |
 | [MSSQL TDS / ODBC Driver](#drivers-mssql) | `src/drivers/mssql.up` | 32 | Microsoft SQL Server TDS 7.4 packet framing utilities and lazy @c.extern ODBC driver. |
 | [Oracle EZConnect / ODPI-C Driver](#drivers-oracle) | `src/drivers/oracle.up` | 24 | Oracle EZConnect URI builder and lazy @c.extern ODPI-C / OCI driver. |
@@ -6725,13 +6725,40 @@ func pgHexToBytes(h: str) -> Bytes
 
 Decode a hex string into raw Bytes (100% NUL-byte safe).
 
+### `pgRotr32`
+
+```up
+func pgRotr32(x: int, n: int) -> int
+```
+
+Right-rotate a 32-bit unsigned integer stored in a 64-bit `int` by `n` bits.
+
+### `pgSha256Bytes`
+
+```up
+func pgSha256Bytes(msg: Bytes) -> Bytes
+```
+
+Compute FIPS 180-4 SHA-256 over arbitrary binary `Bytes` (100% NUL-byte safe).
+
+Parameters:
+- `msg`: Arbitrary binary message bytes.
+
+Returns: 32-byte raw SHA-256 digest.
+
 ### `pgHmacSha256Raw`
 
 ```up
 func pgHmacSha256Raw(key: Bytes, msg: Bytes) -> Bytes
 ```
 
-Compute HMAC-SHA256 returning raw 32-byte Bytes via `crypto.hmacSha256`.
+Compute RFC 2104 HMAC-SHA256 returning raw 32-byte Bytes (100% NUL-byte safe).
+
+Parameters:
+- `key`: Secret key bytes.
+- `msg`: Message bytes.
+
+Returns: 32-byte HMAC-SHA256 digest.
 
 ### `pgScramPbkdf2Sha256`
 
@@ -6978,10 +7005,10 @@ Pure-up TCP Wire Protocol driver supporting Handshake v10, caching_sha2_password
 ### `MYSQL_CAP_DEFAULT`
 
 ```up
-const MYSQL_CAP_DEFAULT: int = 17309704
+const MYSQL_CAP_DEFAULT: int = 17342984
 ```
 
-MySQL client capability flags (CLIENT_PROTOCOL_41 | CLIENT_SECURE_CONNECTION | CLIENT_PLUGIN_AUTH | CLIENT_CONNECT_WITH_DB | CLIENT_DEPRECATE_EOF).
+MySQL client capability flags (CLIENT_CONNECT_WITH_DB | CLIENT_PROTOCOL_41 | CLIENT_TRANSACTIONS | CLIENT_SECURE_CONNECTION | CLIENT_PLUGIN_AUTH | CLIENT_DEPRECATE_EOF).
 
 ### `MYSQL_COM_QUIT`
 
@@ -7135,21 +7162,26 @@ Parameters:
 
 Returns: Framed MySQL wire packet.
 
-### `myHexToBytes`
+### `myRotl32`
 
 ```up
-func myHexToBytes(h: str) -> Bytes
+func myRotl32(x: int, n: int) -> int
 ```
 
-Decode a hex string into raw Bytes (100% NUL-byte safe).
+Left-rotate a 32-bit unsigned integer stored in a 64-bit `int` by `n` bits.
 
-### `myB64ToBytes`
+### `mySha1Bytes`
 
 ```up
-func myB64ToBytes(s: str) -> Bytes
+func mySha1Bytes(msg: Bytes) -> Bytes
 ```
 
-Decode a base64 string into raw Bytes (100% NUL-byte safe, exact RFC 4648 length).
+Compute FIPS 180-4 SHA-1 over arbitrary binary `Bytes` (100% NUL-byte safe).
+
+Parameters:
+- `msg`: Arbitrary binary message bytes.
+
+Returns: 20-byte raw SHA-1 digest.
 
 ### `mysqlCachingSha2Scramble`
 

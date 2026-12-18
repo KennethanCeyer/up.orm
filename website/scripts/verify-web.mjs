@@ -450,10 +450,13 @@ async function main() {
     console.log("[verify-web] /playground live 5-dialect DOM switch OK ($1, ?, @p1, :1, `, [], \"\")");
 
     // Criterion 7: /reference 100% symbol count + real-time search filtering
+    const refDataSrc = fs.readFileSync(path.join(rootDir, "src/data/reference.upx"), "utf8");
+    const totalMatch = refDataSrc.match(/"total":\s*(\d+)/);
+    const expectedTotal = totalMatch ? totalMatch[1] : "1118";
     await waitForPageLoad(cdp, `${baseUrl}/reference`);
     const refStats = await cdp.eval(`document.querySelector('[data-testid="ref-stats"]')?.textContent || ""`);
-    if (!refStats.includes("1116") || !refStats.includes("100%")) {
-      failures.push(`/reference stats missing 1116 / 100%: "${refStats}"`);
+    if (!refStats.includes(expectedTotal) || !refStats.includes("100%")) {
+      failures.push(`/reference stats missing ${expectedTotal} / 100%: "${refStats}"`);
     }
     const refSearchResult = await cdp.eval(`(async () => {
       const input = document.querySelector('[data-testid="ref-search"]');

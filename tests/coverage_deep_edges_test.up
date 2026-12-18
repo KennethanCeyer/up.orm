@@ -72,10 +72,10 @@ import {
     injectError,
     introspectionTablesSql,
     isolatedTx,
-    myHexToBytes,
     myListToBytes,
     myPushLenEncInt,
     myReadLenEncInt,
+    mySha1Bytes,
     mysqlBindTextParams,
     mysqlEncodeTextCmd,
     mysqlFramePacket,
@@ -551,7 +551,7 @@ test "deep: SQLite WAL/RETURNING/constraints, MySQL/Postgres binary codecs, Migr
     assertEq(p5[0], 0)
     p6 = myReadLenEncInt(lBytes, 9999)
     assertEq(p6[0], 0)
-    assertEq(myHexToBytes("0A1B2C3D4E5F").toHex(), "0a1b2c3d4e5f")
+    assertEq(mySha1Bytes(bytes.fromStr("abc")).toHex(), "a9993e364706816aba3e25717850c26c9cd0d89d")
     assertEq(pgHexToBytes("ABCDEF01").toHex(), "abcdef01")
     boundTxt = mysqlBindTextParams("SELECT '?' AS q, ? AS a, ? AS b", [sqlBool(true), sqlStr("ok")])
     assertTrue(boundTxt.contains("'?'") && boundTxt.contains("1 AS a"))
