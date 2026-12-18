@@ -1,0 +1,30 @@
+import { DocsLayout } from 'wrapup'
+import { ORM_GUIDE_CHAPTERS, ORM_GUIDE_GROUPS } from '../data/guides.upx'
+
+export func GuidesPage({ slug, navigate, theme }) {
+    const active = slug || "quickstart"
+    return <DocsLayout
+        chapters={ORM_GUIDE_CHAPTERS}
+        groups={ORM_GUIDE_GROUPS}
+        activeSlug={active}
+        docsBasePath="/guides"
+        navigate={navigate}
+        theme={theme}
+        editUrl="https://github.com/KennethanCeyer/up.orm/edit/main/website/src/data/guides.upx"
+        issueUrl="https://github.com/KennethanCeyer/up.orm/issues/new"
+        sidebarFooter={<div style={{ marginTop: "16px", paddingTop: "12px", borderTop: "1px solid var(--border-subtle)" }}>
+            <button type="button" className="docs-nav-btn" onClick={() => navigate("/docs")}>
+                <i className="ri-book-open-line" style={{ marginRight: "8px" }} aria-hidden="true" />
+                <span>Core Documentation</span>
+            </button>
+            <button type="button" className="docs-nav-btn" onClick={() => navigate("/examples")}>
+                <i className="ri-gallery-line" style={{ marginRight: "8px" }} aria-hidden="true" />
+                <span>Runnable Examples</span>
+            </button>
+            <button type="button" className="docs-nav-btn" onClick={() => navigate("/reference/database")}>
+                <i className="ri-code-s-slash-line" style={{ marginRight: "8px" }} aria-hidden="true" />
+                <span>API Reference</span>
+            </button>
+        </div>}
+    />
+}

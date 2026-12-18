@@ -1,709 +1,397 @@
-import { useState, useMemo } from 'react'
-import { highlightCode } from 'wrapup'
+import { useState } from 'react'
+import { Callout, CodeBlock, SegmentedControl } from 'wrapup'
 
-export const DIALECTS = [
-    {
-        id: "postgres",
-        name: "PostgreSQL",
-        enumName: "DialectKind.Postgres",
-        placeholder: "$1..$n",
-        quoting: "\"ident\"",
-        upsert: "ON CONFLICT (...) DO UPDATE",
-        returning: "RETURNING \"id\"",
-        explain: "EXPLAIN (ANALYZE, BUFFERS)",
-        timeoutSql: "SET statement_timeout = 2500",
-        driver: "Pure-up Wire v3 (SCRAM-SHA-256, Extended Query, COPY, LISTEN/NOTIFY)"
-    },
-    {
-        id: "mysql",
-        name: "MySQL 8",
-        enumName: "DialectKind.Mysql",
-        placeholder: "?",
-        quoting: "`ident`",
-        upsert: "ON DUPLICATE KEY UPDATE",
-        returning: "LAST_INSERT_ID()",
-        explain: "EXPLAIN ANALYZE",
-        timeoutSql: "SET SESSION max_execution_time = 2500",
-        driver: "Pure-up Handshake v10 (caching_sha2_password, COM_QUERY)"
-    },
-    {
-        id: "mariadb",
-        name: "MariaDB",
-        enumName: "DialectKind.MariaDb",
-        placeholder: "?",
-        quoting: "`ident`",
-        upsert: "ON DUPLICATE KEY UPDATE",
-        returning: "RETURNING `id`",
-        explain: "EXPLAIN ANALYZE",
-        timeoutSql: "SET SESSION max_execution_time = 2500",
-        driver: "Pure-up MySQL/MariaDB Wire driver"
-    },
-    {
-        id: "sqlite",
-        name: "SQLite 3",
-        enumName: "DialectKind.Sqlite",
-        placeholder: "?",
-        quoting: "\"ident\"",
-        upsert: "ON CONFLICT (...) DO UPDATE",
-        returning: "RETURNING \"id\"",
-        explain: "EXPLAIN QUERY PLAN",
-        timeoutSql: "PRAGMA busy_timeout = 2500",
-        driver: "Lazy @c.extern libsqlite3 / winsqlite3.dll (WAL, RowReader)"
-    },
-    {
-        id: "mssql",
-        name: "SQL Server",
-        enumName: "DialectKind.Mssql",
-        placeholder: "@p1..@pn",
-        quoting: "[ident]",
-        upsert: "MERGE INTO ... WHEN MATCHED",
-        returning: "OUTPUT INSERTED.[id]",
-        explain: "SET STATISTICS PROFILE ON;",
-        timeoutSql: "SET LOCK_TIMEOUT 2500",
-        driver: "TDS 7.4 framing + ODBC @c.extern"
-    },
-    {
-        id: "oracle",
-        name: "Oracle",
-        enumName: "DialectKind.Oracle",
-        placeholder: ":1..:n",
-        quoting: "\"IDENT\"",
-        upsert: "MERGE INTO ... FROM DUAL",
-        returning: "RETURNING \"id\" INTO :out",
-        explain: "EXPLAIN PLAN FOR",
-        timeoutSql: "-- Enforced by up.orm monotonic deadline guard",
-        driver: "EZConnect + ODPI-C / OCI @c.extern"
-    },
-    {
-        id: "duckdb",
-        name: "DuckDB",
-        enumName: "DialectKind.DuckDb",
-        placeholder: "?",
-        quoting: "\"ident\"",
-        upsert: "ON CONFLICT (...) DO UPDATE",
-        returning: "RETURNING \"id\"",
-        explain: "EXPLAIN ANALYZE",
-        timeoutSql: "-- Enforced by up.orm monotonic deadline guard",
-        driver: "Analytical DuckDB @c.extern"
-    },
-    {
-        id: "cockroach",
-        name: "CockroachDB",
-        enumName: "DialectKind.CockroachDb",
-        placeholder: "$1..$n",
-        quoting: "\"ident\"",
-        upsert: "ON CONFLICT (...) DO UPDATE",
-        returning: "RETURNING \"id\"",
-        explain: "EXPLAIN (ANALYZE, BUFFERS)",
-        timeoutSql: "SET statement_timeout = 2500",
-        driver: "Postgres Wire v3 + SQLSTATE 40001 retry"
-    },
-    {
-        id: "libsql",
-        name: "LibSQL",
-        enumName: "DialectKind.LibSql",
-        placeholder: "?",
-        quoting: "\"ident\"",
-        upsert: "ON CONFLICT (...) DO UPDATE",
-        returning: "RETURNING \"id\"",
-        explain: "EXPLAIN QUERY PLAN",
-        timeoutSql: "PRAGMA busy_timeout = 2500",
-        driver: "SQLite / LibSQL compatible driver"
-    }
+const DIALECTS = [
+    { id: "postgres", label: "PostgreSQL", quote: "\"", ph: "$1", upsert: "ON CONFLICT", pagination: "LIMIT / OFFSET" },
+    { id: "sqlite", label: "SQLite 3", quote: "\"", ph: "?", upsert: "ON CONFLICT", pagination: "LIMIT / OFFSET" },
+    { id: "mysql", label: "MySQL 8", quote: "`", ph: "?", upsert: "ON DUPLICATE KEY", pagination: "LIMIT / OFFSET" },
+    { id: "mariadb", label: "MariaDB", quote: "`", ph: "?", upsert: "ON DUPLICATE KEY", pagination: "LIMIT / OFFSET" },
+    { id: "mssql", label: "MSSQL", quote: "[]", ph: "@p1", upsert: "MERGE INTO", pagination: "OFFSET / FETCH NEXT" },
+    { id: "oracle", label: "Oracle", quote: "\"", ph: ":1", upsert: "MERGE INTO", pagination: "FETCH FIRST / NEXT" },
+    { id: "duckdb", label: "DuckDB", quote: "\"", ph: "?", upsert: "ON CONFLICT", pagination: "LIMIT / OFFSET" },
+    { id: "cockroachdb", label: "CockroachDB", quote: "\"", ph: "$1", upsert: "ON CONFLICT", pagination: "LIMIT / OFFSET" },
+    { id: "libsql", label: "LibSQL", quote: "\"", ph: "?", upsert: "ON CONFLICT", pagination: "LIMIT / OFFSET" }
 ]
 
 const PRESETS = [
-    { id: "upquery", icon: "ri-node-tree", label: "Native upquery JOIN + HAVING" },
-    { id: "upsert", icon: "ri-git-merge-line", label: "Portable UPSERT" },
-    { id: "optlock", icon: "ri-lock-line", label: "@version Optimistic Lock" },
-    { id: "explain", icon: "ri-speed-up-line", label: "EXPLAIN + Timeout" },
-    { id: "migration", icon: "ri-git-branch-line", label: "Schema Diff DDL + ERD" }
+    {
+        id: "upquery-agg",
+        label: "upquery Pushdown",
+        code: `users = DbTable<User>(db, "users")
+orders = DbTable<Order>(db, "orders")
+payments = DbTable<Payment>(db, "payments")
+minTotal = 1000.0
+
+report = from u in users
+    join o in orders on u.id == o.userId
+    left join p in payments on o.id == p.orderId
+    where u.active == true
+    group o by u.userName into g
+    having g.sum(x => x.total) > minTotal
+    orderby g.sum(x => x.total) desc
+    skip 0 take 20
+    select (g.key, g.sum(x => x.total), g.count())`
+    },
+    {
+        id: "upsert-lock",
+        label: "Upsert & Row Lock",
+        code: `db.upsert("users", ["email", "user_name", "version"],
+    [sqlStr("alice@uplang.dev"), sqlStr("Alice"), sqlInt(1)],
+    conflictCols = ["email"], updateCols = ["user_name"])
+
+locked = db.query("users", "u")
+    .filter(col("u.email").eqStr("alice@uplang.dev"))
+    .forUpdate().skipLocked()
+    .first()`
+    },
+    {
+        id: "set-window-filter",
+        label: "FILTER & Window",
+        code: `deals = db.query("deals", "d")
+    .select(["d.team"])
+    .selectExpr(fnSum(col("d.amount")).filterWhere(col("d.stage").eqStr("won")).asAlias("won_total"))
+    .selectExpr(winSum(col("d.amount"), [col("d.team")], [col("d.day")], [SortDir.Asc])
+        .withFrame("ROWS BETWEEN 1 PRECEDING AND CURRENT ROW").asAlias("rolling"))
+    .selectExpr(fnJsonExtract(col("d.meta"), "$.tier").asAlias("tier"))
+    .groupBy(["d.team", "d.day", "d.amount", "d.meta"])`
+    },
+    {
+        id: "explain-timeout",
+        label: "EXPLAIN + Timeout",
+        code: `db.setQueryTimeoutMs(2500)
+db.onSlowQuery(100, (ev) => print("SLOW:", ev.durationUs, "us", ev.sql))
+
+plan = db.query("orders", "o")
+    .filter(col("o.user_id").eqInt(42))
+    .timeout(500)
+    .explainAnalyze()
+print("Uses index:", plan.usesIndex(), "| Full scan:", plan.usesFullTableScan())`
+    },
+    {
+        id: "schema-diff",
+        label: "Schema Diff & ERD",
+        code: `diff = diffSchemaGraphs(v1Graph, v2Graph)
+plan = compileDiffDdl(diff, DialectKind.Postgres, DdlOptions(allowDestructive = false, concurrently = true))
+erd = exportErdMermaid(v2Graph)`
+    }
 ]
 
-func quoteIdent(dialectId, ident) {
-    if dialectId === "mysql" || dialectId === "mariadb" {
-        return "`" + ident + "`"
-    }
-    if dialectId === "mssql" {
-        return "[" + ident + "]"
-    }
-    return "\"" + ident + "\""
+const VIEW_TABS = [
+    { value: "sql", label: "Compiled SQL" },
+    { value: "ddl", label: "Schema Diff DDL" },
+    { value: "erd", label: "Mermaid ERD" }
+]
+
+func qIdent(d, name) {
+    if d === "mysql" || d === "mariadb" { return "`" + name + "`" }
+    if d === "mssql" { return "[" + name + "]" }
+    return "\"" + name + "\""
 }
 
-func quoteCol(dialectId, alias, col) {
-    return quoteIdent(dialectId, alias) + "." + quoteIdent(dialectId, col)
-}
-
-func paramToken(dialectId, index) {
-    if dialectId === "postgres" || dialectId === "cockroach" {
-        return "$" + String(index)
-    }
-    if dialectId === "mssql" {
-        return "@p" + String(index)
-    }
-    if dialectId === "oracle" {
-        return ":" + String(index)
-    }
+func ph(d, n) {
+    if d === "postgres" || d === "cockroachdb" { return "$" + String(n) }
+    if d === "mssql" { return "@p" + String(n) }
+    if d === "oracle" { return ":" + String(n) }
     return "?"
 }
 
-func buildSelectSql(dialectId, minSpend, limitNum, offsetNum, activeOnly, lockMode) {
-    const q = (id) => quoteIdent(dialectId, id)
-    const c = (a, col) => quoteCol(dialectId, a, col)
-    let pIdx = 0
-    const nextP = () => {
-        pIdx = pIdx + 1
-        return paramToken(dialectId, pIdx)
+func compilePresetSql(presetId, d) {
+    const u = qIdent(d, "u")
+    const o = qIdent(d, "o")
+    const p = qIdent(d, "p")
+    const users = qIdent(d, "users")
+    const orders = qIdent(d, "orders")
+    const payments = qIdent(d, "payments")
+
+    if presetId === "upquery-agg" {
+        const lim = d === "mssql"
+            ? "OFFSET 0 ROWS FETCH NEXT 20 ROWS ONLY"
+            : (d === "oracle" ? "OFFSET 0 ROWS FETCH NEXT 20 ROWS ONLY" : "LIMIT 20 OFFSET 0")
+        return [
+            "SELECT " + u + "." + qIdent(d, "user_name") + ", SUM(" + o + "." + qIdent(d, "total") + "), COUNT(*)",
+            "FROM " + users + " AS " + u,
+            "INNER JOIN " + orders + " AS " + o + " ON " + u + "." + qIdent(d, "id") + " = " + o + "." + qIdent(d, "user_id"),
+            "LEFT JOIN " + payments + " AS " + p + " ON " + o + "." + qIdent(d, "id") + " = " + p + "." + qIdent(d, "order_id"),
+            "WHERE " + u + "." + qIdent(d, "active") + " = " + ph(d, 1),
+            "GROUP BY " + u + "." + qIdent(d, "user_name"),
+            "HAVING SUM(" + o + "." + qIdent(d, "total") + ") > " + ph(d, 2),
+            "ORDER BY SUM(" + o + "." + qIdent(d, "total") + ") DESC",
+            lim + ";"
+        ].join("\n")
     }
 
-    const params = []
-    const whereParts = []
-    if activeOnly {
-        whereParts.push(c("u", "active") + " = " + nextP())
-        params.push("sqlBool(true)")
-    }
-    whereParts.push(c("u", "deleted_at") + " IS NULL")
-
-    const havingParam = nextP()
-    params.push("sqlFloat(" + String(minSpend) + ".0)")
-
-    const fromAs = dialectId === "oracle"
-        ? "FROM " + q("users") + " " + q("u")
-        : "FROM " + q("users") + " AS " + q("u")
-    const mssqlHint = dialectId === "mssql" && lockMode === "skipLocked"
-        ? " WITH (UPDLOCK, ROWLOCK, READPAST)"
-        : dialectId === "mssql" && lockMode === "forUpdate"
-        ? " WITH (UPDLOCK, ROWLOCK)"
-        : ""
-    const joinOrder = dialectId === "oracle"
-        ? "INNER JOIN " + q("orders") + " " + q("o") + " ON " + c("u", "id") + " = " + c("o", "user_id")
-        : "INNER JOIN " + q("orders") + " AS " + q("o") + " ON " + c("u", "id") + " = " + c("o", "user_id")
-    const leftPay = dialectId === "oracle"
-        ? "LEFT JOIN " + q("payments") + " " + q("p") + " ON " + c("o", "id") + " = " + c("p", "order_id")
-        : "LEFT JOIN " + q("payments") + " AS " + q("p") + " ON " + c("o", "id") + " = " + c("p", "order_id")
-
-    const paging = (dialectId === "mssql" || dialectId === "oracle")
-        ? "OFFSET " + String(offsetNum) + " ROWS FETCH NEXT " + String(limitNum) + " ROWS ONLY"
-        : "LIMIT " + String(limitNum) + " OFFSET " + String(offsetNum)
-
-    let lockClause = ""
-    if lockMode !== "none" && dialectId !== "sqlite" && dialectId !== "libsql" && dialectId !== "duckdb" && dialectId !== "mssql" {
-        lockClause = lockMode === "skipLocked" ? "\nFOR UPDATE SKIP LOCKED" : "\nFOR UPDATE"
-    }
-
-    const sql =
-        "SELECT " + c("u", "user_name") + " AS " + q("name") + ", COUNT(" + c("o", "id") + ") AS " + q("orders") + ", SUM(" + c("o", "total") + ") AS " + q("spend") + "\n" +
-        fromAs + mssqlHint + "\n" +
-        joinOrder + "\n" +
-        leftPay + "\n" +
-        "WHERE " + whereParts.join(" AND ") + "\n" +
-        "GROUP BY " + c("u", "id") + ", " + c("u", "user_name") + "\n" +
-        "HAVING SUM(" + c("o", "total") + ") > " + havingParam + "\n" +
-        "ORDER BY SUM(" + c("o", "total") + ") DESC\n" +
-        paging + lockClause
-
-    return { sql, params: "params = [" + params.join(", ") + "]" }
-}
-
-func buildUpsertSql(dialectId) {
-    const q = (id) => quoteIdent(dialectId, id)
-    const p1 = paramToken(dialectId, 1)
-    const p2 = paramToken(dialectId, 2)
-    const params = "params = [sqlStr(\"alice@uplang.dev\"), sqlStr(\"Alice\")]"
-    if dialectId === "mysql" {
-        return {
-            sql: "INSERT INTO " + q("users") + " (" + q("email") + ", " + q("user_name") + ")\nVALUES (" + p1 + ", " + p2 + ")\nON DUPLICATE KEY UPDATE " + q("user_name") + " = VALUES(" + q("user_name") + ")",
-            params
+    if presetId === "upsert-lock" {
+        const email = qIdent(d, "email")
+        const uname = qIdent(d, "user_name")
+        const ver = qIdent(d, "version")
+        let ups = "INSERT INTO " + users + " (" + email + ", " + uname + ", " + ver + ") VALUES (" + ph(d, 1) + ", " + ph(d, 2) + ", " + ph(d, 3) + ")\nON CONFLICT (" + email + ") DO UPDATE SET " + uname + " = EXCLUDED." + uname + ";"
+        if d === "mysql" || d === "mariadb" {
+            ups = "INSERT INTO " + users + " (" + email + ", " + uname + ", " + ver + ") VALUES (" + ph(d, 1) + ", " + ph(d, 2) + ", " + ph(d, 3) + ")\nON DUPLICATE KEY UPDATE " + uname + " = VALUES(" + uname + ");"
+        } else if d === "mssql" {
+            ups = "MERGE INTO " + users + " AS t\nUSING (SELECT " + ph(d, 1) + " AS " + email + ", " + ph(d, 2) + " AS " + uname + ", " + ph(d, 3) + " AS " + ver + ") AS s\nON (t." + email + " = s." + email + ")\nWHEN MATCHED THEN UPDATE SET t." + uname + " = s." + uname + "\nWHEN NOT MATCHED THEN INSERT (" + email + ", " + uname + ", " + ver + ") VALUES (s." + email + ", s." + uname + ", s." + ver + ");"
+        } else if d === "oracle" {
+            ups = "MERGE INTO " + users + " AS t\nUSING (SELECT " + ph(d, 1) + " AS " + email + ", " + ph(d, 2) + " AS " + uname + ", " + ph(d, 3) + " AS " + ver + " FROM DUAL) AS s\nON (t." + email + " = s." + email + ")\nWHEN MATCHED THEN UPDATE SET t." + uname + " = s." + uname + "\nWHEN NOT MATCHED THEN INSERT (" + email + ", " + uname + ", " + ver + ") VALUES (s." + email + ", s." + uname + ", s." + ver + ");"
         }
+        const lockSel = d === "mssql"
+            ? "SELECT TOP (1) * FROM " + users + " AS " + u + " WITH (UPDLOCK, ROWLOCK, READPAST)\nWHERE " + u + "." + email + " = " + ph(d, 1) + ";"
+            : (d === "sqlite" || d === "duckdb" || d === "libsql"
+                ? "SELECT * FROM " + users + " AS " + u + " WHERE " + u + "." + email + " = " + ph(d, 1) + " LIMIT 1;"
+                : "SELECT * FROM " + users + " AS " + u + " WHERE " + u + "." + email + " = " + ph(d, 1) + " LIMIT 1 FOR UPDATE SKIP LOCKED;")
+        return ups + "\n\n" + lockSel
     }
-    if dialectId === "mariadb" {
-        return {
-            sql: "INSERT INTO " + q("users") + " (" + q("email") + ", " + q("user_name") + ")\nVALUES (" + p1 + ", " + p2 + ")\nON DUPLICATE KEY UPDATE " + q("user_name") + " = VALUES(" + q("user_name") + ")\nRETURNING " + q("id"),
-            params
+
+    if presetId === "set-window-filter" {
+        const dt = qIdent(d, "deals")
+        const al = qIdent(d, "d")
+        const filterExpr = (d === "mysql" || d === "mariadb" || d === "mssql" || d === "oracle")
+            ? "SUM(CASE WHEN " + al + "." + qIdent(d, "stage") + " = " + ph(d, 1) + " THEN " + al + "." + qIdent(d, "amount") + " ELSE NULL END)"
+            : "SUM(" + al + "." + qIdent(d, "amount") + ") FILTER (WHERE " + al + "." + qIdent(d, "stage") + " = " + ph(d, 1) + ")"
+        const jsonExpr = (d === "postgres" || d === "cockroachdb")
+            ? "(" + al + "." + qIdent(d, "meta") + " #>> '{tier}')"
+            : ((d === "mssql" || d === "oracle")
+                ? "JSON_VALUE(" + al + "." + qIdent(d, "meta") + ", '$.tier')"
+                : ((d === "mysql" || d === "mariadb")
+                    ? "JSON_UNQUOTE(JSON_EXTRACT(" + al + "." + qIdent(d, "meta") + ", '$.tier'))"
+                    : "json_extract(" + al + "." + qIdent(d, "meta") + ", '$.tier')"))
+        return [
+            "SELECT " + al + "." + qIdent(d, "team") + ",",
+            "  " + filterExpr + " AS " + qIdent(d, "won_total") + ",",
+            "  SUM(" + al + "." + qIdent(d, "amount") + ") OVER (PARTITION BY " + al + "." + qIdent(d, "team") + " ORDER BY " + al + "." + qIdent(d, "day") + " ASC ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS " + qIdent(d, "rolling") + ",",
+            "  " + jsonExpr + " AS " + qIdent(d, "tier"),
+            "FROM " + dt + " AS " + al + ";"
+        ].join("\n")
+    }
+
+    if presetId === "explain-timeout" {
+        const base = "SELECT * FROM " + orders + " AS " + o + " WHERE " + o + "." + qIdent(d, "user_id") + " = " + ph(d, 1)
+        if d === "postgres" || d === "cockroachdb" {
+            return "SET statement_timeout = 500;\nEXPLAIN (ANALYZE, BUFFERS) " + base + ";"
         }
-    }
-    if dialectId === "mssql" {
-        return {
-            sql: "MERGE INTO " + q("users") + " AS t\nUSING (SELECT " + p1 + " AS " + q("email") + ", " + p2 + " AS " + q("user_name") + ") AS s\nON (t." + q("email") + " = s." + q("email") + ")\nWHEN MATCHED THEN UPDATE SET t." + q("user_name") + " = s." + q("user_name") + "\nWHEN NOT MATCHED THEN INSERT (" + q("email") + ", " + q("user_name") + ") VALUES (s." + q("email") + ", s." + q("user_name") + ");",
-            params
+        if d === "mysql" || d === "mariadb" {
+            return "SET SESSION max_execution_time = 500;\nEXPLAIN ANALYZE " + base + ";"
         }
-    }
-    if dialectId === "oracle" {
-        return {
-            sql: "MERGE INTO " + q("users") + " t\nUSING (SELECT " + p1 + " AS " + q("email") + ", " + p2 + " AS " + q("user_name") + " FROM DUAL) s\nON (t." + q("email") + " = s." + q("email") + ")\nWHEN MATCHED THEN UPDATE SET t." + q("user_name") + " = s." + q("user_name") + "\nWHEN NOT MATCHED THEN INSERT (" + q("email") + ", " + q("user_name") + ") VALUES (s." + q("email") + ", s." + q("user_name") + ");",
-            params
+        if d === "mssql" {
+            return "SET LOCK_TIMEOUT 500;\nSET STATISTICS PROFILE ON; " + base + ";"
         }
+        if d === "oracle" {
+            return "EXPLAIN PLAN FOR " + base + ";"
+        }
+        return "PRAGMA busy_timeout = 500;\nEXPLAIN QUERY PLAN " + base + ";"
     }
-    return {
-        sql: "INSERT INTO " + q("users") + " (" + q("email") + ", " + q("user_name") + ")\nVALUES (" + p1 + ", " + p2 + ")\nON CONFLICT (" + q("email") + ") DO UPDATE\nSET " + q("user_name") + " = EXCLUDED." + q("user_name") + "\nRETURNING " + q("id"),
-        params
-    }
+
+    return compileSchemaDdl(d)
 }
 
-func buildOptLockSql(dialectId) {
-    const q = (id) => quoteIdent(dialectId, id)
-    const p1 = paramToken(dialectId, 1)
-    const p2 = paramToken(dialectId, 2)
-    const p3 = paramToken(dialectId, 3)
-    const p4 = paramToken(dialectId, 4)
-    const params = "params = [sqlStr(\"Alice v2\"), sqlInt(2), sqlInt(101), sqlInt(1)]"
-    const returning = dialectId === "mssql"
-        ? "\nOUTPUT INSERTED." + q("version")
-        : (dialectId === "mysql" ? "" : "\nRETURNING " + q("version"))
-    return {
-        sql: "UPDATE " + q("users") + "\nSET " + q("user_name") + " = " + p1 + ", " + q("version") + " = " + p2 +
-            (dialectId === "mssql" ? returning : "") +
-            "\nWHERE " + q("id") + " = " + p3 + " AND " + q("version") + " = " + p4 +
-            (dialectId === "mssql" ? "" : returning),
-        params
+func compileSchemaDdl(d) {
+    const users = qIdent(d, "users")
+    const planCol = qIdent(d, "plan")
+    const idx = qIdent(d, "idx_users_plan")
+    if d === "postgres" || d === "cockroachdb" {
+        return "ALTER TABLE " + users + " ADD COLUMN " + planCol + " TEXT NOT NULL DEFAULT 'free';\nCREATE INDEX CONCURRENTLY IF NOT EXISTS " + idx + " ON " + users + " (" + planCol + ");"
     }
+    if d === "mssql" {
+        return "ALTER TABLE " + users + " ADD " + planCol + " NVARCHAR(MAX) NOT NULL DEFAULT 'free';\nCREATE INDEX " + idx + " ON " + users + " (" + planCol + ");"
+    }
+    if d === "oracle" {
+        return "ALTER TABLE " + users + " ADD " + planCol + " VARCHAR2(255) DEFAULT 'free' NOT NULL;\nCREATE INDEX " + idx + " ON " + users + " (" + planCol + ");"
+    }
+    if d === "mysql" || d === "mariadb" {
+        return "ALTER TABLE " + users + " ADD COLUMN " + planCol + " VARCHAR(120) NOT NULL DEFAULT 'free';\nCREATE INDEX " + idx + " ON " + users + " (" + planCol + ");"
+    }
+    return "ALTER TABLE " + users + " ADD COLUMN " + planCol + " TEXT NOT NULL DEFAULT 'free';\nCREATE INDEX IF NOT EXISTS " + idx + " ON " + users + " (" + planCol + ");"
 }
 
-func buildExplainSql(dialectId) {
-    const d = DIALECTS.find((item) => item.id === dialectId) || DIALECTS[0]
-    const q = (id) => quoteIdent(dialectId, id)
-    const p1 = paramToken(dialectId, 1)
-    const p2 = paramToken(dialectId, 2)
-    return {
-        sql: "-- 1. Statement timeout guard\n" + d.timeoutSql + ";\n\n-- 2. Execution plan inspection (query.explainAnalyze())\n" + d.explain + " SELECT " + q("id") + ", " + q("email") + "\nFROM " + q("users") + "\nWHERE " + q("email") + " = " + p1 + " AND " + q("password_hash") + " = " + p2,
-        params: "logged params = [\"alice@uplang.dev\", \"[REDACTED]\"] (sensitive columns auto-masked)"
-    }
-}
-
-func buildSchemaDiffDdl(dialectId) {
-    const q = (id) => quoteIdent(dialectId, id)
-    if dialectId === "sqlite" || dialectId === "libsql" {
-        return `-- UP (SQLite safe expand + 12-step table recreation)
-ALTER TABLE ${q("users")} ADD COLUMN ${q("plan")} TEXT DEFAULT 'free';
-CREATE INDEX IF NOT EXISTS ${q("idx_users_plan")} ON ${q("users")} (${q("plan")});
--- Guarded DROP COLUMN executes under PRAGMA foreign_keys = OFF table rebuild`
-    }
-    if dialectId === "postgres" || dialectId === "cockroach" {
-        return `-- UP (PostgreSQL concurrent index)
-ALTER TABLE ${q("users")} ADD COLUMN ${q("plan")} VARCHAR(32) DEFAULT 'free';
-CREATE INDEX CONCURRENTLY IF NOT EXISTS ${q("idx_users_plan")} ON ${q("users")} USING btree (${q("plan")});`
-    }
-    if dialectId === "mysql" || dialectId === "mariadb" {
-        return `-- UP (MySQL / MariaDB)
-ALTER TABLE ${q("users")} ADD COLUMN ${q("plan")} VARCHAR(32) DEFAULT 'free';
-CREATE INDEX ${q("idx_users_plan")} ON ${q("users")} (${q("plan")});`
-    }
-    if dialectId === "mssql" {
-        return `-- UP (Microsoft SQL Server)
-ALTER TABLE ${q("users")} ADD ${q("plan")} NVARCHAR(32) DEFAULT 'free';
-CREATE INDEX ${q("idx_users_plan")} ON ${q("users")} (${q("plan")});`
-    }
-    if dialectId === "oracle" {
-        return `-- UP (Oracle Database)
-ALTER TABLE ${q("users")} ADD (${q("plan")} VARCHAR2(32) DEFAULT 'free');
-CREATE INDEX ${q("idx_users_plan")} ON ${q("users")} (${q("plan")});`
-    }
-    return `-- UP (DuckDB)
-ALTER TABLE ${q("users")} ADD COLUMN ${q("plan")} VARCHAR DEFAULT 'free';
-CREATE INDEX ${q("idx_users_plan")} ON ${q("users")} (${q("plan")});`
-}
-
-func compilePresetForDialect(dialectId, preset, minSpend, limitNum, offsetNum, activeOnly, lockMode) {
-    if preset === "upsert" { return buildUpsertSql(dialectId) }
-    if preset === "optlock" { return buildOptLockSql(dialectId) }
-    if preset === "explain" { return buildExplainSql(dialectId) }
-    if preset === "migration" {
-        return { sql: buildSchemaDiffDdl(dialectId), params: "-- 0 destructive operations detected (safe Expand step)" }
-    }
-    return buildSelectSql(dialectId, minSpend, limitNum, offsetNum, activeOnly, lockMode)
-}
-
-const MERMAID_ERD = `erDiagram
-    users ||--o{ orders : "user_id -> id"
-    orders ||--o{ payments : "order_id -> id"
+const SAMPLE_ERD = `erDiagram
     users {
-        BIGINT id PK
-        VARCHAR user_name
-        VARCHAR email UK
-        BOOLEAN active
-        BIGINT version
-        VARCHAR plan
+        bigint id PK
+        varchar user_name
+        varchar email UK
+        varchar plan
+        bigint version
+        timestamptz deleted_at
     }
     orders {
-        BIGINT id PK
-        BIGINT user_id FK
-        DOUBLE total
+        bigint id PK
+        bigint user_id FK
+        double total
     }
     payments {
-        BIGINT id PK
-        BIGINT order_id FK
-        DOUBLE paid
-    }`
+        bigint id PK
+        bigint order_id FK
+        bigint settled_cents
+    }
+    users ||--o{ orders : "hasMany"
+    orders ||--o{ payments : "hasMany"`
 
-export func OrmPlayground({ compact = false }) {
+func findDialect(id) {
+    for (let i = 0; i < DIALECTS.length; i = i + 1) {
+        if DIALECTS[i].id === id { return DIALECTS[i] }
+    }
+    return DIALECTS[0]
+}
+
+export func OrmPlayground() {
+    const [presetId, setPresetId] = useState(PRESETS[0].id)
     const [dialectId, setDialectId] = useState("postgres")
     const [compareMode, setCompareMode] = useState(false)
     const [compareDialectId, setCompareDialectId] = useState("mysql")
-    const [preset, setPreset] = useState("upquery")
-    const [minSpend, setMinSpend] = useState(1000)
-    const [limitNum, setLimitNum] = useState(20)
-    const [offsetNum, setOffsetNum] = useState(0)
-    const [activeOnly, setActiveOnly] = useState(true)
-    const [lockMode, setLockMode] = useState("skipLocked")
-    const [copiedKey, setCopiedKey] = useState("")
-    const [liveAnnouncement, setLiveAnnouncement] = useState("")
+    const [outputTab, setOutputTab] = useState("sql")
 
-    const activeDialect = DIALECTS.find((d) => d.id === dialectId) || DIALECTS[0]
-    const compareDialect = DIALECTS.find((d) => d.id === compareDialectId) || DIALECTS[1]
-
-    const selectDialect = (id) => {
-        const next = DIALECTS.find((d) => d.id === id)
-        setDialectId(id)
-        if next {
-            setLiveAnnouncement("Switched SQL dialect to " + next.name + " (" + next.placeholder + " placeholders)")
+    let activePreset = PRESETS[0]
+    for (let i = 0; i < PRESETS.length; i = i + 1) {
+        if PRESETS[i].id === presetId {
+            activePreset = PRESETS[i]
+            break
         }
     }
 
-    const onDialectKeyDown = (e, idx) => {
-        const count = DIALECTS.length
-        let nextIdx = -1
-        if e.key === "ArrowRight" { nextIdx = (idx + 1) % count }
-        else if e.key === "ArrowLeft" { nextIdx = (idx - 1 + count) % count }
-        else if e.key === "Home" { nextIdx = 0 }
-        else if e.key === "End" { nextIdx = count - 1 }
-        if nextIdx >= 0 {
+    const dObj = findDialect(dialectId)
+    const dComp = findDialect(compareDialectId)
+    const compiledPrimary = outputTab === "ddl"
+        ? compileSchemaDdl(dialectId)
+        : (outputTab === "erd" ? SAMPLE_ERD : compilePresetSql(presetId, dialectId))
+    const compiledCompare = outputTab === "ddl"
+        ? compileSchemaDdl(compareDialectId)
+        : (outputTab === "erd" ? SAMPLE_ERD : compilePresetSql(presetId, compareDialectId))
+    const outLang = outputTab === "erd" ? "text" : "sql"
+
+    const onDialectKeyDown = (e, idx, setter) => {
+        if e.key === "ArrowRight" {
             e.preventDefault()
-            const target = DIALECTS[nextIdx]
-            selectDialect(target.id)
-            if typeof document !== "undefined" {
-                const el = document.querySelector('button[data-dialect="' + target.id + '"]')
-                if el && typeof el.focus === "function" { el.focus() }
-            }
-        }
-    }
-
-    const onPresetKeyDown = (e, idx) => {
-        const count = PRESETS.length
-        let nextIdx = -1
-        if e.key === "ArrowRight" { nextIdx = (idx + 1) % count }
-        else if e.key === "ArrowLeft" { nextIdx = (idx - 1 + count) % count }
-        else if e.key === "Home" { nextIdx = 0 }
-        else if e.key === "End" { nextIdx = count - 1 }
-        if nextIdx >= 0 {
+            setter(DIALECTS[(idx + 1) % DIALECTS.length].id)
+        } else if e.key === "ArrowLeft" {
             e.preventDefault()
-            const target = PRESETS[nextIdx]
-            setPreset(target.id)
-            setLiveAnnouncement("Selected playground preset: " + target.label)
-            if typeof document !== "undefined" {
-                const el = document.querySelector('button[data-preset="' + target.id + '"]')
-                if el && typeof el.focus === "function" { el.focus() }
-            }
+            setter(DIALECTS[(idx - 1 + DIALECTS.length) % DIALECTS.length].id)
+        } else if e.key === "Home" {
+            e.preventDefault()
+            setter(DIALECTS[0].id)
+        } else if e.key === "End" {
+            e.preventDefault()
+            setter(DIALECTS[DIALECTS.length - 1].id)
         }
     }
 
-    const copySnippet = (key, label, text) => {
-        try {
-            if typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function" {
-                const p = navigator.clipboard.writeText(text)
-                if p && typeof p.catch === "function" { p.catch(() => {}) }
-            }
-        } catch (err) {}
-        setCopiedKey(key)
-        setLiveAnnouncement("Copied " + label + " to clipboard")
-        setTimeout(() => {
-            setCopiedKey((cur) => (cur === key ? "" : cur))
-        }, 1800)
-    }
-
-    const upSource = useMemo(() => {
-        if preset === "upsert" {
-            return `compiled = dialectFor(${activeDialect.enumName}).compileUpsert(\n    "users",\n    ["email", "user_name"],\n    [sqlStr("alice@uplang.dev"), sqlStr("Alice")],\n    ["email"],\n    ["user_name"]\n)`
-        }
-        if preset === "optlock" {
-            return `# @version optimistic lock update (throws OptimisticLockError on conflict)\nupd = Map<str, SqlValue>()\nupd["userName"] = sqlStr("Alice v2")\n_ = db.update("users", sqlInt(101), upd, expectedVersion = 1)`
-        }
-        if preset === "explain" {
-            return `db.setQueryTimeoutMs(2500)\ndb.onSlowQuery(100, (ev) => print(ev.toJson()))\nplan = db.query("users")\n    .filter(col("email").eqStr("alice@uplang.dev"))\n    .andWhere(col("password_hash").eqStr("secret"))\n    .timeout(2500)\n    .explainAnalyze()\nprint(plan.summary())`
-        }
-        if preset === "migration" {
-            return `diff = diffSchemaGraphs(v1Graph, v2Graph)\ndiff.assertSafe(allowDestructive = false)\nopts = DdlOptions(allowDestructive = false, concurrently = true)\nplan = compileDiffDdl(diff, ${activeDialect.enumName}, opts)\npreview = migrator.migrateUpSafe(allowDestructive = false, dryRun = true)\nprint(preview.format())`
-        }
-        const whereLine = activeOnly ? "\n    where u.active == true" : ""
-        return `minSpend = ${minSpend}.0\nq = from u in users\n    join o in orders on u.id == o.userId\n    left join p in payments on o.id == p.orderId${whereLine}\n    group o by u.userName into g\n    having g.sum(x => x.total) > minSpend\n    orderby g.sum(x => x.total) desc\n    skip ${offsetNum} take ${limitNum}\n    select (g.key, g.count(), g.sum(x => x.total))`
-    }, [preset, activeDialect, minSpend, limitNum, offsetNum, activeOnly])
-
-    const compiled = useMemo(
-        () => compilePresetForDialect(dialectId, preset, minSpend, limitNum, offsetNum, activeOnly, lockMode),
-        [dialectId, preset, minSpend, limitNum, offsetNum, activeOnly, lockMode]
-    )
-
-    const compiledCompare = useMemo(
-        () => compilePresetForDialect(compareDialectId, preset, minSpend, limitNum, offsetNum, activeOnly, lockMode),
-        [compareDialectId, preset, minSpend, limitNum, offsetNum, activeOnly, lockMode]
-    )
-
-    const compiledFull = compiled.sql + "\n\n-- " + compiled.params
-    const compareFull = compiledCompare.sql + "\n\n-- " + compiledCompare.params
-    const ddlText = buildSchemaDiffDdl(dialectId)
-
-    return (
-        <div data-testid="orm-playground">
-            <div className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="pg-live-region">
-                {liveAnnouncement}
+    return <div className="eco-page-wrap">
+        <div className="eco-section-head">
+            <div>
+                <p className="eco-eyebrow">Interactive SQL Compiler</p>
+                <h1 className="eco-h2">Multi-Dialect ORM Playground</h1>
+                <p className="eco-sub">
+                    Switch across 9 SQL dialects in real time to inspect identifier quoting, bind placeholders, pagination idioms, FILTER rewrites, EXPLAIN syntax, Schema Diff DDL, and Mermaid ERDs.
+                </p>
             </div>
+            <button
+                type="button"
+                className={compareMode ? "eco-btn-primary" : "eco-btn-secondary"}
+                aria-pressed={compareMode}
+                onClick={() => setCompareMode((v) => !v)}
+            >
+                <i className="ri-layout-column-line" aria-hidden="true" />
+                <span>{compareMode ? "Comparing 2 Dialects" : "Compare Dialects"}</span>
+            </button>
+        </div>
 
-            <div className="compare-bar">
-                <div className="pill-bar" role="tablist" aria-label="SQL dialects" style={{ marginBottom: 0 }}>
-                    {DIALECTS.map((d, idx) => (
-                        <button
-                            key={d.id}
-                            id={"dialect-tab-" + d.id}
-                            type="button"
-                            role="tab"
-                            data-dialect={d.id}
-                            aria-selected={d.id === activeDialect.id}
-                            aria-controls="dialect-output-panel"
-                            tabIndex={d.id === activeDialect.id ? 0 : -1}
-                            className={d.id === activeDialect.id ? "pill-btn active" : "pill-btn"}
-                            onClick={() => selectDialect(d.id)}
-                            onKeyDown={(e) => onDialectKeyDown(e, idx)}
-                        >
-                            {d.name}
-                        </button>
-                    ))}
-                </div>
-
-                <div className="compare-select-wrap">
-                    <button
-                        type="button"
-                        data-testid="toggle-compare-dialects"
-                        aria-pressed={compareMode}
-                        className={compareMode ? "pill-btn active" : "pill-btn"}
-                        onClick={() => {
-                            const next = !compareMode
-                            setCompareMode(next)
-                            setLiveAnnouncement(next ? "Enabled side-by-side dialect SQL comparison" : "Switched to single dialect SQL view")
-                        }}
-                    >
-                        <i className="ri-layout-column-line" aria-hidden="true" />
-                        {compareMode ? "Comparing 2 Dialects" : "Compare Dialects"}
-                    </button>
-                    {compareMode ? (
-                        <select
-                            className="pg-select"
-                            aria-label="Compare against second SQL dialect"
-                            data-testid="compare-dialect-select"
-                            value={compareDialectId}
-                            onChange={(e) => {
-                                setCompareDialectId(e.target.value)
-                                const found = DIALECTS.find((d) => d.id === e.target.value)
-                                if found { setLiveAnnouncement("Comparing " + activeDialect.name + " with " + found.name) }
-                            }}
-                        >
-                            {DIALECTS.map((d) => (
-                                <option key={d.id} value={d.id}>vs {d.name}</option>
-                            ))}
-                        </select>
-                    ) : null}
-                </div>
-            </div>
-
-            <div className="pill-bar" role="tablist" aria-label="Query presets">
-                {PRESETS.map((p, idx) => (
-                    <button
+        <div className="orm-pg-toolbar">
+            <div className="orm-pg-row">
+                <div className="eco-tab-strip" role="tablist" aria-label="Query presets">
+                    {PRESETS.map((p) => <button
                         key={p.id}
                         type="button"
                         role="tab"
-                        data-preset={p.id}
-                        aria-selected={preset === p.id}
-                        tabIndex={preset === p.id ? 0 : -1}
-                        className={preset === p.id ? "pill-btn active" : "pill-btn"}
-                        onClick={() => {
-                            setPreset(p.id)
-                            setLiveAnnouncement("Selected playground preset: " + p.label)
-                        }}
-                        onKeyDown={(e) => onPresetKeyDown(e, idx)}
+                        aria-selected={p.id === presetId}
+                        className={p.id === presetId ? "eco-tab-btn is-active" : "eco-tab-btn"}
+                        onClick={() => setPresetId(p.id)}
                     >
-                        <i className={p.icon} aria-hidden="true" />
                         {p.label}
-                    </button>
-                ))}
-            </div>
-
-            {preset === "upquery" && !compact ? (
-                <div className="pg-controls">
-                    <label className="pg-field">
-                        <strong>minSpend Threshold</strong>
-                        <input
-                            className="pg-input"
-                            type="number"
-                            value={minSpend}
-                            onChange={(e) => setMinSpend(Number(e.target.value) || 0)}
-                        />
-                    </label>
-                    <label className="pg-field">
-                        <strong>TAKE (LIMIT)</strong>
-                        <input
-                            className="pg-input"
-                            type="number"
-                            min={1}
-                            max={1000}
-                            value={limitNum}
-                            onChange={(e) => setLimitNum(Math.max(1, Number(e.target.value) || 1))}
-                        />
-                    </label>
-                    <label className="pg-field">
-                        <strong>SKIP (OFFSET)</strong>
-                        <input
-                            className="pg-input"
-                            type="number"
-                            min={0}
-                            value={offsetNum}
-                            onChange={(e) => setOffsetNum(Math.max(0, Number(e.target.value) || 0))}
-                        />
-                    </label>
-                    <label className="pg-field">
-                        <strong>Row Lock & Filter</strong>
-                        <select
-                            className="pg-select"
-                            value={lockMode}
-                            onChange={(e) => setLockMode(e.target.value)}
-                        >
-                            <option value="skipLocked">FOR UPDATE SKIP LOCKED</option>
-                            <option value="forUpdate">FOR UPDATE</option>
-                            <option value="none">No row lock</option>
-                        </select>
-                    </label>
+                    </button>)}
                 </div>
-            ) : null}
-
-            <div className="meta-strip">
-                <span>Dialect: <strong>{activeDialect.enumName}</strong></span>
-                <span>Placeholders: <strong data-testid="dialect-placeholder">{activeDialect.placeholder}</strong></span>
-                <span>Quoting: <strong data-testid="dialect-quoting">{activeDialect.quoting}</strong></span>
-                <span>EXPLAIN: <strong>{activeDialect.explain}</strong></span>
-                <span>Driver: <strong>{activeDialect.driver}</strong></span>
+                <SegmentedControl
+                    options={VIEW_TABS}
+                    value={outputTab}
+                    onChange={(v) => setOutputTab(v)}
+                    ariaLabel="Output view mode"
+                />
             </div>
 
-            <div id="dialect-output-panel" role="tabpanel" aria-labelledby={"dialect-tab-" + activeDialect.id}>
-                {compareMode ? (
-                    <div>
-                        <div className="grid-2" data-testid="compare-sql-grid">
-                            <div>
-                                <div className="code-head">
-                                    <div className="kpi-label">{activeDialect.name} ({activeDialect.placeholder} / {activeDialect.quoting})</div>
-                                    <button
-                                        type="button"
-                                        data-testid="copy-primary-sql"
-                                        aria-label={"Copy " + activeDialect.name + " SQL"}
-                                        className={copiedKey === "primary-sql" ? "copy-btn copied" : "copy-btn"}
-                                        onClick={() => copySnippet("primary-sql", activeDialect.name + " SQL", compiledFull)}
-                                    >
-                                        <i className={copiedKey === "primary-sql" ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
-                                        {copiedKey === "primary-sql" ? "Copied" : "Copy SQL"}
-                                    </button>
-                                </div>
-                                <pre className="code-card" data-testid="compiled-sql-output"><code>{highlightCode(compiledFull, "sql")}</code></pre>
-                            </div>
-                            <div>
-                                <div className="code-head">
-                                    <div className="kpi-label">{compareDialect.name} ({compareDialect.placeholder} / {compareDialect.quoting})</div>
-                                    <button
-                                        type="button"
-                                        data-testid="copy-compare-sql"
-                                        aria-label={"Copy " + compareDialect.name + " SQL"}
-                                        className={copiedKey === "compare-sql" ? "copy-btn copied" : "copy-btn"}
-                                        onClick={() => copySnippet("compare-sql", compareDialect.name + " SQL", compareFull)}
-                                    >
-                                        <i className={copiedKey === "compare-sql" ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
-                                        {copiedKey === "compare-sql" ? "Copied" : "Copy SQL"}
-                                    </button>
-                                </div>
-                                <pre className="code-card" data-testid="compare-sql-output"><code>{highlightCode(compareFull, "sql")}</code></pre>
-                            </div>
-                        </div>
-                        <div style={{ marginTop: "14px" }}>
-                            <div className="code-head">
-                                <div className="kpi-label">Shared up.orm Source</div>
-                                <button
-                                    type="button"
-                                    aria-label="Copy up.orm source"
-                                    className={copiedKey === "up-src" ? "copy-btn copied" : "copy-btn"}
-                                    onClick={() => copySnippet("up-src", "up.orm source", upSource)}
-                                >
-                                    <i className={copiedKey === "up-src" ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
-                                    {copiedKey === "up-src" ? "Copied" : "Copy"}
-                                </button>
-                            </div>
-                            <pre className="code-card"><code>{highlightCode(upSource, "up")}</code></pre>
-                        </div>
-                    </div>
-                ) : (
-                    <div className="grid-2">
-                        <div>
-                            <div className="code-head">
-                                <div className="kpi-label">up.orm Source</div>
-                                <button
-                                    type="button"
-                                    aria-label="Copy up.orm source"
-                                    className={copiedKey === "up-src" ? "copy-btn copied" : "copy-btn"}
-                                    onClick={() => copySnippet("up-src", "up.orm source", upSource)}
-                                >
-                                    <i className={copiedKey === "up-src" ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
-                                    {copiedKey === "up-src" ? "Copied" : "Copy"}
-                                </button>
-                            </div>
-                            <pre className="code-card"><code>{highlightCode(upSource, "up")}</code></pre>
-                        </div>
-                        <div>
-                            <div className="code-head">
-                                <div className="kpi-label">Compiled {activeDialect.name} SQL & Parameters</div>
-                                <button
-                                    type="button"
-                                    data-testid="copy-primary-sql"
-                                    aria-label={"Copy " + activeDialect.name + " SQL"}
-                                    className={copiedKey === "primary-sql" ? "copy-btn copied" : "copy-btn"}
-                                    onClick={() => copySnippet("primary-sql", activeDialect.name + " SQL", compiledFull)}
-                                >
-                                    <i className={copiedKey === "primary-sql" ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
-                                    {copiedKey === "primary-sql" ? "Copied" : "Copy SQL"}
-                                </button>
-                            </div>
-                            <pre className="code-card" data-testid="compiled-sql-output"><code>{highlightCode(compiledFull, "sql")}</code></pre>
-                        </div>
-                    </div>
-                )}
-            </div>
-
-            {!compact ? (
-                <div className="grid-2" style={{ marginTop: "18px" }}>
-                    <div>
-                        <div className="code-head">
-                            <div className="kpi-label">Schema Diff DDL ({activeDialect.name})</div>
-                            <button
-                                type="button"
-                                aria-label={"Copy " + activeDialect.name + " DDL"}
-                                className={copiedKey === "ddl" ? "copy-btn copied" : "copy-btn"}
-                                onClick={() => copySnippet("ddl", activeDialect.name + " DDL", ddlText)}
-                            >
-                                <i className={copiedKey === "ddl" ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
-                                {copiedKey === "ddl" ? "Copied" : "Copy DDL"}
-                            </button>
-                        </div>
-                        <pre className="code-card"><code>{highlightCode(ddlText, "sql")}</code></pre>
-                    </div>
-                    <div>
-                        <div className="code-head">
-                            <div className="kpi-label">Exported Mermaid ERD (exportErdMermaid)</div>
-                            <button
-                                type="button"
-                                aria-label="Copy Mermaid ERD"
-                                className={copiedKey === "erd" ? "copy-btn copied" : "copy-btn"}
-                                onClick={() => copySnippet("erd", "Mermaid ERD", MERMAID_ERD)}
-                            >
-                                <i className={copiedKey === "erd" ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
-                                {copiedKey === "erd" ? "Copied" : "Copy ERD"}
-                            </button>
-                        </div>
-                        <pre className="code-card"><code>{MERMAID_ERD}</code></pre>
-                    </div>
+            <div className="orm-pg-row">
+                <div className="eco-tab-strip" role="tablist" aria-label="Primary SQL dialect">
+                    {DIALECTS.map((d, idx) => <button
+                        key={d.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={d.id === dialectId}
+                        className={d.id === dialectId ? "eco-tab-btn is-active" : "eco-tab-btn"}
+                        onClick={() => setDialectId(d.id)}
+                        onKeyDown={(e) => onDialectKeyDown(e, idx, setDialectId)}
+                    >
+                        {d.label}
+                    </button>)}
                 </div>
-            ) : null}
+            </div>
+
+            {compareMode && <div className="orm-pg-row">
+                <span className="eco-chart-unit">Compare against:</span>
+                <div className="eco-tab-strip" role="tablist" aria-label="Comparison SQL dialect">
+                    {DIALECTS.map((d, idx) => <button
+                        key={d.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={d.id === compareDialectId}
+                        className={d.id === compareDialectId ? "eco-tab-btn is-active" : "eco-tab-btn"}
+                        onClick={() => setCompareDialectId(d.id)}
+                        onKeyDown={(e) => onDialectKeyDown(e, idx, setCompareDialectId)}
+                    >
+                        {d.label}
+                    </button>)}
+                </div>
+            </div>}
         </div>
-    )
+
+        <p className="sr-only" role="status" aria-live="polite">
+            {"Showing " + activePreset.label + " compiled for " + dObj.label + (compareMode ? (" compared with " + dComp.label) : "")}
+        </p>
+
+        <div className="eco-split-2">
+            <div style={{ minWidth: 0 }}>
+                <CodeBlock title={"up.orm (" + activePreset.label + ")"} lang="up" code={activePreset.code} />
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
+                <CodeBlock
+                    title={dObj.label + " — " + (outputTab === "ddl" ? "Schema Diff DDL" : (outputTab === "erd" ? "Mermaid ERD" : "Compiled SQL"))}
+                    lang={outLang}
+                    code={compiledPrimary}
+                />
+                {compareMode && <CodeBlock
+                    title={dComp.label + " — " + (outputTab === "ddl" ? "Schema Diff DDL" : (outputTab === "erd" ? "Mermaid ERD" : "Compiled SQL"))}
+                    lang={outLang}
+                    code={compiledCompare}
+                />}
+            </div>
+        </div>
+
+        <div className="orm-pg-meta-strip">
+            <div className="orm-pg-meta-item">
+                <div className="orm-pg-meta-k">Identifier Quoting</div>
+                <div className="orm-pg-meta-v">{dObj.quote}</div>
+            </div>
+            <div className="orm-pg-meta-item">
+                <div className="orm-pg-meta-k">Bind Placeholder</div>
+                <div className="orm-pg-meta-v">{dObj.ph}</div>
+            </div>
+            <div className="orm-pg-meta-item">
+                <div className="orm-pg-meta-k">Upsert Strategy</div>
+                <div className="orm-pg-meta-v">{dObj.upsert}</div>
+            </div>
+            <div className="orm-pg-meta-item">
+                <div className="orm-pg-meta-k">Pagination Syntax</div>
+                <div className="orm-pg-meta-v">{dObj.pagination}</div>
+            </div>
+        </div>
+
+        <div style={{ marginTop: 24 }}>
+            <Callout kind="tip" title="100% Parameterized by Construction">
+                Every value literal in up.orm binds via typed positional placeholders ({dObj.ph} on {dObj.label}). Even raw SQL escape hatches validate placeholder counts and report caret diagnostics on mismatch.
+            </Callout>
+        </div>
+    </div>
 }

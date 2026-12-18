@@ -21,6 +21,7 @@ function walkFiles(dir, exts) {
 
 const RAW_ENTITY_RE = /&(amp|lt|gt|quot|apos|nbsp|mdash|ndash|times|hellip|copy|reg|trade|#[0-9]+|#x[0-9a-fA-F]+);/g;
 const DOUBLE_ESCAPED_HTML_RE = /&amp;(amp|lt|gt|quot|apos|nbsp|mdash|ndash|times|hellip|copy|reg|trade|#[0-9]+|#x[0-9a-fA-F]+);/g;
+const SINGLE_ESCAPER_LIT_RE = /^["']&(?:amp|lt|gt|quot|apos|nbsp|#39|#x27);["']$/;
 
 const failures = [];
 
@@ -36,18 +37,31 @@ function reportMatches(filePath, content, regex, label) {
   }
 }
 
-// 1. Source .upx files must not contain raw HTML entities
+// 1. Authored .upx files must not contain any raw HTML entities
 for (const f of walkFiles(srcDir, [".upx"])) {
   reportMatches(f, fs.readFileSync(f, "utf8"), RAW_ENTITY_RE, "source-entity");
 }
 
-// 2. Built client JS bundles must contain zero literal/double-escaped HTML entities
+// 2. Built client JS bundles must contain zero double-escaped entities and zero UI strings with raw HTML entities
+// (ignoring single-entity HTML escaper lookup constants like "&amp;" used inside @kennethanceyer/termrec-player)
 const jsFiles = walkFiles(distDir, [".js"]);
 if (jsFiles.length === 0) {
   failures.push("dist/: no built .js bundles found");
 }
 for (const f of jsFiles) {
-  reportMatches(f, fs.readFileSync(f, "utf8"), RAW_ENTITY_RE, "js-bundle-entity");
+  const content = fs.readFileSync(f, "utf8");
+  reportMatches(f, content, DOUBLE_ESCAPED_HTML_RE, "js-double-escaped-entity");
+  const strLitRe = /"(?:[^"\\\n\r]|\\.)*"|'(?:[^'\\\n\r]|\\.)*'/g;
+  let sm;
+  while ((sm = strLitRe.exec(content)) !== null) {
+    const lit = sm[0];
+    if (SINGLE_ESCAPER_LIT_RE.test(lit)) continue;
+    RAW_ENTITY_RE.lastIndex = 0;
+    if (RAW_ENTITY_RE.test(lit)) {
+      const line = content.slice(0, sm.index).split("\n").length;
+      failures.push(`${path.relative(rootDir, f)}:${line} [js-bundle-entity] in ${lit.slice(0, 80)}`);
+    }
+  }
 }
 
 // 3. Built SSR HTML pages must contain zero double-escaped HTML entities and zero literal entities inside <script> blocks

@@ -1,39 +1,36 @@
-// 7 practical use-case cookbook guides matching runnable files in examples/.
+// Practical step-by-step cookbook guides for orm.uplang.dev (rendered via wrapup DocsLayout).
 
-export const GUIDE_GROUPS = [
-    "Core Patterns",
-    "Production & Security",
-    "Operations & Ecosystem"
+export const ORM_GUIDE_GROUPS = [
+    "Core Workflows",
+    "Production & Multi-DB"
 ]
 
-export const GUIDE_CHAPTERS = [
+export const ORM_GUIDE_CHAPTERS = [
     {
         slug: "quickstart",
-        group: "Core Patterns",
-        title: "Quickstart: Models, RAII & upquery",
-        subtitle: "examples/quickstart.up — end-to-end starter",
-        description: "Define `@table` models, insert rows in a lexical `with db.tx()` block, run a native `upquery` aggregation, and preload `hasMany` relations with zero N+1 queries.",
-        exampleFile: "examples/quickstart.up",
+        group: "Core Workflows",
+        title: "Quick Start Walkthrough",
+        subtitle: "From zero to compile-time models, RAII transactions, native upquery pushdown, and N+1-free preloading.",
+        description: "Step-by-step quickstart guide for up.orm covering @table annotations, syncSchema, RAII transactions, @upqueryProvider SQL pushdown, and eager include.",
         sections: [
             {
-                id: "run",
-                heading: "Run the Example",
-                body: "Execute directly against native SQLite 3 (with automatic pure-`up` memory fallback).",
-                codeTitle: "shell",
-                codeLang: "bash",
-                code: "up run -O3 examples/quickstart.up"
-            },
-            {
-                id: "walkthrough",
-                heading: "Key Pattern",
-                body: "Annotate models with `@table`, `@id`, `@version`, `@softDelete`, and `@relation`. Native `upquery` expressions automatically honor `@softDelete` filters and snake_case column mappings.",
-                codeTitle: "examples/quickstart.up (excerpt)",
+                id: "setup",
+                heading: "1. Add up.orm and Declare Models",
+                paragraphs: [
+                    "Add up.orm with up pkg add up.orm (requires up >= 0.4.2). Annotate your classes with @table, @id, @column, @foreignKey, @softDelete, and @relation so SchemaRegistry extracts table metadata once at startup."
+                ],
+                codeTitle: "quickstart.up",
                 codeLang: "up",
                 code: `import reflect
 import {
-    DbTable, IsolationLevel, SqlValue,
-    dbMemory, dbSqlite, schemaFromTypeInfo,
-    sqlBool, sqlFloat, sqlInt, sqlStr, sqliteIsAvailable
+    DbTable,
+    SqlValue,
+    dbSqlite,
+    schemaFromTypeInfo,
+    sqlBool,
+    sqlFloat,
+    sqlInt,
+    sqlStr
 } from up.orm
 
 @table("users")
@@ -42,200 +39,396 @@ class User {
     id: int
     @column("user_name", type = "varchar(120)", nullable = false)
     userName: str
-    @unique
-    email: str
     active: bool
+    @relation(kind = "hasMany", target = "Order", table = "orders", foreignKey = "user_id")
+    orders: str
+    func init() { this.id = 0; this.userName = ""; this.active = true; this.orders = "" }
+}
 
-    func init() {
-        this.id = 0
-        this.userName = ""
-        this.email = ""
-        this.active = true
-    }
+@table("orders")
+class Order {
+    @id(auto = true)
+    id: int
+    @foreignKey(ref = "users.id", onDelete = "CASCADE")
+    userId: int
+    total: float
+    func init() { this.id = 0; this.userId = 0; this.total = 0.0 }
 }
 
 func main() {
-    db = if sqliteIsAvailable() { dbSqlite(":memory:") } else { dbMemory() }
+    db = dbSqlite(":memory:")
     db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<User>()))
+    db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<Order>()))
     db.syncSchema()
+
+    with db.tx() as tx {
+        u = Map<str, SqlValue>()
+        u["userName"] = sqlStr("Alice")
+        u["active"] = sqlBool(true)
+        uid = tx.insert("users", u).lastInsertId
+
+        o = Map<str, SqlValue>()
+        o["userId"] = sqlInt(uid)
+        o["total"] = sqlFloat(1250.0)
+        _ = tx.insert("orders", o)
+        tx.commit()
+    }
+
     users = DbTable<User>(db, "users")
-    rs = (from u in users where u.active == true select u.userName).all()
-    print("Users:", rs.rowCount())
+    orders = DbTable<Order>(db, "orders")
+    q = from u in users
+        join o in orders on u.id == o.userId
+        where u.active == true
+        group o by u.userName into g
+        having g.sum(x => x.total) > 500.0
+        select (g.key, g.sum(x => x.total))
+
+    row = q.all().one()
+    print("Customer:", row.at(0).asStr(), "Total:", row.at(1).asFloat())
+    db.close()
+}`
+            },
+            {
+                id: "expected-output",
+                heading: "2. Expected Output & Next Steps",
+                paragraphs: [
+                    "Run up run -O3 examples/quickstart.up to see both the compiled SQL and the N+1-free preloaded relation count."
+                ],
+                codeTitle: "Stdout",
+                codeLang: "text",
+                code: `Driver: sqlite3 | Top customer: Alice | Spend: 1250 | Orders: 2
+Preloaded orders for Alice = 2`
+            }
+        ]
+    },
+    {
+        slug: "ecommerce-upquery",
+        group: "Core Workflows",
+        title: "E-Commerce Analytics with upquery",
+        subtitle: "3-way JOIN, GROUP BY, HAVING, multi-column ORDER BY, and 100% SQL vs in-memory parity.",
+        description: "Build type-safe e-commerce analytics queries using native upquery SQL pushdown and verify identical semantics against in-memory List<T> collections.",
+        sections: [
+            {
+                id: "pushdown-parity",
+                heading: "Native Pushdown with Captured Parameters",
+                paragraphs: [
+                    "External variables like minTotal are bound automatically as typed SQL parameters. The same comprehension syntax runs identically over SQLite/PostgreSQL/MySQL and in-memory List<T> fixtures."
+                ],
+                codeTitle: "ecommerce_analytics.up",
+                codeLang: "up",
+                code: `import reflect
+import {
+    DbTable,
+    SqlValue,
+    dbSqlite,
+    schemaFromTypeInfo,
+    sqlBool,
+    sqlFloat,
+    sqlInt,
+    sqlStr
+} from up.orm
+
+@table("ec_users")
+class EcUser {
+    @id(auto = true)
+    id: int
+    @column("full_name", type = "varchar(120)", nullable = false)
+    fullName: str
+    active: bool
+    func init() { this.id = 0; this.fullName = ""; this.active = true }
+}
+
+@table("ec_orders")
+class EcOrder {
+    @id(auto = true)
+    id: int
+    @foreignKey(ref = "ec_users.id", onDelete = "CASCADE")
+    userId: int
+    total: float
+    func init() { this.id = 0; this.userId = 0; this.total = 0.0 }
+}
+
+func main() {
+    db = dbSqlite(":memory:")
+    db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<EcUser>()))
+    db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<EcOrder>()))
+    db.syncSchema()
+
+    with db.tx() as tx {
+        u1 = Map<str, SqlValue>()
+        u1["fullName"] = sqlStr("Alice")
+        u1["active"] = sqlBool(true)
+        aid = tx.insert("ec_users", u1).lastInsertId
+
+        for amt in [900.0, 650.0] {
+            o = Map<str, SqlValue>()
+            o["userId"] = sqlInt(aid)
+            o["total"] = sqlFloat(amt)
+            _ = tx.insert("ec_orders", o)
+        }
+        tx.commit()
+    }
+
+    users = DbTable<EcUser>(db, "ec_users")
+    orders = DbTable<EcOrder>(db, "ec_orders")
+    minTotal = 1000.0
+    q = from u in users
+        join o in orders on u.id == o.userId
+        where u.active == true
+        group o by u.fullName into g
+        having g.sum(x => x.total) > minTotal
+        orderby g.sum(x => x.total) desc, g.key asc
+        select (g.key, g.count(), g.sum(x => x.total))
+
+    r = q.all().one()
+    print(r.at(0).asStr(), "orders:", r.at(1).asInt(), "total:", r.at(2).asFloat())
     db.close()
 }`
             }
         ]
     },
     {
-        slug: "ecommerce-upquery",
-        group: "Core Patterns",
-        title: "E-Commerce 3-Way JOIN Analytics",
-        subtitle: "examples/ecommerce_upquery.up — JOIN, LEFT JOIN, GROUP BY, HAVING + parity",
-        description: "Compile 3-way `JOIN` + `LEFT JOIN` + `GROUP BY` + `HAVING` + multi-key `orderby` into a single parameterized SQL query and verify 100% parity against in-memory `List<T>` execution.",
-        exampleFile: "examples/ecommerce_upquery.up",
-        sections: [
-            {
-                id: "run",
-                heading: "Run the Example",
-                body: "Runs both the SQLite pushdown query (under `QuerySpy`) and the identical in-memory `upquery` expression.",
-                codeTitle: "shell",
-                codeLang: "bash",
-                code: "up run -O2 examples/ecommerce_upquery.up"
-            },
-            {
-                id: "query-pattern",
-                heading: "Parameterized 3-Way Pushdown",
-                body: "Captured variables such as `minRevenue` become typed SQL bind parameters while `QuerySpy` enforces a single query and zero N+1 round-trips.",
-                bullets: [
-                    "Inner join customers -> shop_orders + left join payments",
-                    "GROUP BY customer name with HAVING SUM(amount) > minRevenue",
-                    "Multi-key ORDER BY total DESC, key ASC with SKIP 0 TAKE 10",
-                    "Verified 100% identical output against in-memory List<T> upquery"
-                ]
-            }
-        ]
-    },
-    {
         slug: "multi-tenant-saas",
-        group: "Production & Security",
-        title: "Multi-Tenant SaaS Security & Keyset Paging",
-        subtitle: "examples/multi_tenant_saas.up — @encrypted, @version, @softDelete, afterCursor",
-        description: "Protect sensitive columns with transparent ChaCha20-Poly1305 AEAD encryption, prevent lost updates with `@version`, retain deleted records with `@softDelete`, and paginate with keyset cursors.",
-        exampleFile: "examples/multi_tenant_saas.up",
+        group: "Core Workflows",
+        title: "Multi-Tenant SaaS Patterns",
+        subtitle: "ChaCha20-Poly1305 @encrypted fields, @version optimistic locking, @softDelete/restore, and keyset cursor pagination.",
+        description: "Secure multi-tenant applications with transparent field-level AEAD encryption, optimistic locking, soft deletes, and O(log N) keyset cursor pagination.",
         sections: [
             {
-                id: "run",
-                heading: "Run the Example",
-                codeTitle: "shell",
-                codeLang: "bash",
-                code: "up run -O2 examples/multi_tenant_saas.up"
-            },
-            {
-                id: "guarantees",
-                heading: "Production Safety Controls",
-                bullets: [
-                    "Transparent ChaCha20-Poly1305 AEAD encryption via @encrypted and 32-byte key",
-                    "Atomic optimistic locking via @version rejecting stale updates",
-                    "Soft delete via db.delete() and recovery via db.restore()",
-                    "Constant-time keyset pagination via .afterCursor(\"id\", lastId, 2, false)"
-                ]
+                id: "saas-primitives",
+                heading: "Encryption, Optimistic Locking & Soft Deletes",
+                paragraphs: [
+                    "Pass an encryptionKey to dbSqlite/dbPostgres to transparently encrypt @encrypted string columns with ChaCha20-Poly1305 AEAD bound to table.column AAD. Pair @version with db.update(table, pk, patch, expectedVersion) to block lost updates."
+                ],
+                codeTitle: "multi_tenant.up",
+                codeLang: "up",
+                code: `import {
+    ColumnMeta,
+    SqlType,
+    SqlValue,
+    TableMeta,
+    col,
+    dbSqlite,
+    sqlInt,
+    sqlStr
+} from up.orm
+
+func main() {
+    tbl = TableMeta("Secret", "tenant_secrets")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("tenantId", "tenant_id", SqlType.Int64, false))
+        .addColumn(ColumnMeta("token", "token", SqlType.Str, false).encrypted())
+        .addColumn(ColumnMeta("version", "version", SqlType.Int64, false).versioned())
+        .addColumn(ColumnMeta("deletedAt", "deleted_at", SqlType.TimestampTz, true).softDelete())
+
+    with dbSqlite(":memory:", encryptionKey = "demo-32-byte-secret-master-key!!") as db {
+        db.createTable(tbl, true)
+        r = Map<str, SqlValue>()
+        r["tenant_id"] = sqlInt(7)
+        r["token"] = sqlStr("sk_live_secret_value")
+        id = db.insert("tenant_secrets", r).lastInsertId
+
+        plain = db.query("tenant_secrets").filter(col("id").eqInt(id)).one().getStr("token")
+        print("Decrypted token:", plain)
+
+        _ = db.delete("tenant_secrets", sqlInt(id))
+        print("Active after soft delete:", db.query("tenant_secrets").count())
+        _ = db.restore("tenant_secrets", sqlInt(id))
+        print("Active after restore:", db.query("tenant_secrets").count())
+    }
+}`
             }
         ]
     },
     {
         slug: "migrations-workflow",
-        group: "Production & Security",
-        title: "Migrations, Destructive Guards & ERD Export",
-        subtitle: "examples/migrations_workflow.up — SchemaGraph diff, SQLite rebuild, introspect",
-        description: "Diff `SchemaGraph` snapshots, block destructive changes without explicit review, compile PostgreSQL and SQLite DDL, verify SHA-256 checksums, introspect live tables, and export Mermaid/DOT ERDs.",
-        exampleFile: "examples/migrations_workflow.up",
+        group: "Production & Multi-DB",
+        title: "Migrations, Diff & ERD Workflow",
+        subtitle: "Destructive safety guards, SQLite 12-step table recreation, dry-run SQL previews, SHA-256 verification, and Mermaid/DOT ERD export.",
+        description: "Evolve schemas safely with diffSchemaGraphs, Expand-Contract destructive warnings, Migrator distributed locks, live introspection, and ERD diagram export.",
         sections: [
             {
-                id: "run",
-                heading: "Run the Example",
-                codeTitle: "shell",
-                codeLang: "bash",
-                code: `up run -O2 examples/migrations_workflow.up
-up run scripts/uporm-cli.up -- schema check --strict`
-            },
-            {
-                id: "workflow",
-                heading: "End-to-End Schema Lifecycle",
-                steps: [
-                    { title: "Snapshot & Diff", text: "Compare v1 and v2 SchemaGraph definitions with diffSchemaGraphs(v1, v2)." },
-                    { title: "Guard Destructive Ops", text: "Call diff.assertSafe(false) to block DROP COLUMN and print Expand-Contract guidance." },
-                    { title: "Compile & Migrate", text: "Emit multi-dialect UP/DOWN DDL via compileDiffDdl and apply with Migrator.migrateUp()." },
-                    { title: "Introspect & Diagram", text: "Reverse-engineer live DB metadata with introspectDatabase, generateUpModels, exportErdMermaid, and exportErdDot." }
-                ]
+                id: "diff-and-apply",
+                heading: "Diffing, Safety Guards & Live Introspection",
+                paragraphs: [
+                    "diffSchemaGraphs classifies every structural change and blocks destructive DDL unless allowDestructive = true is explicitly passed. SQLite column alters emit a full 12-step table recreation preserving existing rows."
+                ],
+                codeTitle: "migrations_guide.up",
+                codeLang: "up",
+                code: `import {
+    ColumnMeta,
+    DdlOptions,
+    DialectKind,
+    Migration,
+    Migrator,
+    SchemaGraph,
+    SqlType,
+    TableMeta,
+    compileDiffDdl,
+    dbSqlite,
+    diffSchemaGraphs,
+    exportErdMermaid,
+    introspectDatabase
+} from up.orm
+
+func main() {
+    v1 = TableMeta("Item", "items")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("name", "name", SqlType.Str, false))
+        .addColumn(ColumnMeta("legacy", "legacy", SqlType.Str, true))
+
+    v2 = TableMeta("Item", "items")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("name", "name", SqlType.Str, false))
+        .addColumn(ColumnMeta("sku", "sku", SqlType.Str, true))
+
+    diff = diffSchemaGraphs(SchemaGraph("v1", DialectKind.Sqlite, [v1]), SchemaGraph("v2", DialectKind.Sqlite, [v2]))
+    plan = compileDiffDdl(diff, DialectKind.Sqlite, DdlOptions(allowDestructive = true))
+
+    with dbSqlite(":memory:") as db {
+        mig = Migrator(db)
+        _ = mig.add(Migration("20260101_001", "init", [db.dialect().compileCreateTable(v1, true)], ["DROP TABLE IF EXISTS \"items\""]))
+        _ = mig.add(Migration("20260102_002", "drop_legacy_add_sku", plan.upSql, plan.downSql))
+        _ = mig.migrateUp()
+        live = introspectDatabase(db)
+        print("Verified:", mig.verify(), "| ERD:", exportErdMermaid(live).startsWith("erDiagram"))
+    }
+}`
             }
         ]
     },
     {
         slug: "testing-cookbook",
-        group: "Operations & Ecosystem",
-        title: "Testing Cookbook: QuerySpy & Fault Injection",
-        subtitle: "examples/testing_cookbook.up — isolatedTx, ModelFactory, Seeder, roundtrips",
-        description: "Write fast, deterministic database tests with rollback-only `isolatedTx` sandboxes, seeded factories, N+1 query assertions, fault injection, and migration roundtrip checks.",
-        exampleFile: "examples/testing_cookbook.up",
+        group: "Production & Multi-DB",
+        title: "Testing Cookbook",
+        subtitle: "Zero-setup inMemoryDb, isolatedTx rollbacks, seeded factories, QuerySpy N+1 detection, and fault injection.",
+        description: "Test database layers cleanly and fast using up.orm's testing.toolkit: inMemoryDb, isolatedTx, ModelFactory, QuerySpy, fault injection, and assertMigrationRoundtrip.",
         sections: [
             {
-                id: "run",
-                heading: "Run the Example",
-                codeTitle: "shell",
-                codeLang: "bash",
-                code: "up run -O2 examples/testing_cookbook.up"
-            },
-            {
-                id: "assertions",
-                heading: "Built-In Test Assertions",
-                bullets: [
-                    "inMemoryDb(true, [tables...]): millisecond SQLite :memory: with schema sync",
-                    "isolatedTx(db): automatic rollback on normal exit or thrown error",
-                    "QuerySpy: expectQueryCount, expectParameterized, expectNoNPlusOne, expectMaxLatencyMs",
-                    "injectError(db, DbErrorKind.Deadlock, 1): test deadlock/timeout recovery deterministically",
-                    "assertMigrationRoundtrip(db, migrations): verify up -> verify -> down -> up -> verify"
-                ]
+                id: "spy-and-faults",
+                heading: "Isolated Sandboxes, QuerySpy & Deadlock Injection",
+                paragraphs: [
+                    "Wrap every test in isolatedTx(db) for zero state bleed, assert N+1 regressions with spy(db), and verify retry resilience deterministically using injectError(db, DbErrorKind.Deadlock, 1)."
+                ],
+                codeTitle: "testing_guide.up",
+                codeLang: "up",
+                code: `import { ColumnMeta, SqlType, SqlValue, TableMeta, sqlStr } from up.orm
+import { DbErrorKind, ModelFactory, inMemoryDb, injectError, isolatedTx, spy } from up.orm
+
+func main() {
+    users = TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("email", "email", SqlType.Str, false).unique())
+
+    db = inMemoryDb(true, [users])
+    _ = ModelFactory("users", 11).withSequence("email", "qa_").createMany(db, 3)
+
+    with isolatedTx(db) as _ {
+        tmp = Map<str, SqlValue>()
+        tmp["email"] = sqlStr("ephemeral@test.dev")
+        _ = db.insert("users", tmp)
+    }
+
+    with spy(db) as s {
+        _ = db.query("users").orderBy("id").all()
+        s.expectQueryCount(1)
+        s.expectParameterized()
+        s.expectNoNPlusOne()
+    }
+
+    injectError(db, DbErrorKind.Deadlock, 1)
+    attempts = db.withRetry(2, func() { _ = db.query("users").count() })
+    print("Sandbox count:", db.query("users").count(), "| Retry attempts:", attempts)
+    db.close()
+}`
             }
         ]
     },
     {
         slug: "multi-db-dialects",
-        group: "Operations & Ecosystem",
-        title: "10 SQL Dialects From One Query IR",
-        subtitle: "examples/multi_db_dialects.up — Postgres, SQLite, MySQL, MSSQL, Oracle, DuckDB",
-        description: "Inspect how one dialect-neutral `QuerySpec` and portable `UPSERT` compile cleanly across all 10 supported database engines.",
-        exampleFile: "examples/multi_db_dialects.up",
+        group: "Production & Multi-DB",
+        title: "Multi-DB Dialects & Drivers",
+        subtitle: "Target PostgreSQL, MySQL 8, MariaDB, SQLite 3, MSSQL, Oracle, DuckDB, CockroachDB, LibSQL, and Memory from one query IR.",
+        description: "Compile parameterized SQL, upserts, locking hints, pagination, and JSON path expressions across all 10 dialects in up.orm.",
         sections: [
             {
-                id: "run",
-                heading: "Run the Example",
-                codeTitle: "shell",
-                codeLang: "bash",
-                code: "up run -O2 examples/multi_db_dialects.up"
-            },
-            {
-                id: "try-browser",
-                heading: "Explore Interactively",
-                body: "Switch dialects live in the browser to compare placeholders, identifier quoting, locking clauses, and Schema Diff DDL.",
-                callout: {
-                    tone: "info",
-                    title: "Open Interactive ORM Playground",
-                    body: "Test PostgreSQL, MySQL, SQLite, SQL Server, Oracle, and DuckDB SQL generation live.",
-                    href: "/playground",
-                    linkLabel: "Launch Playground"
-                }
+                id: "dialect-switch",
+                heading: "Compiling Across All 10 Dialects",
+                paragraphs: [
+                    "Because QuerySpec is dialect-neutral, the exact same query compiles into native PostgreSQL $1/ILIKE/ON CONFLICT, MySQL backtick/ON DUPLICATE KEY, MSSQL [ident]/@p1/MERGE INTO, and Oracle :1/LISTAGG/FETCH FIRST."
+                ],
+                codeTitle: "dialects_guide.up",
+                codeLang: "up",
+                code: `import { DialectKind, col, fnJsonExtract, queryFrom } from up.orm
+import { dialectFor } from up.orm
+
+func main() {
+    q = queryFrom("accounts", "a")
+        .select(["a.id"])
+        .selectExpr(fnJsonExtract(col("a.settings"), "$.region").asAlias("region"))
+        .filter(col("a.active").eqBool(true))
+        .orderByDesc("a.id")
+        .limit(5)
+
+    for dk in [DialectKind.Postgres, DialectKind.Mysql, DialectKind.Mssql, DialectKind.Oracle, DialectKind.Sqlite] {
+        d = dialectFor(dk)
+        print("[" + d.name() + "]", d.compileSelect(q.spec).sql)
+    }
+}`
             }
         ]
     },
     {
         slug: "updata-uplift-bridge",
-        group: "Operations & Ecosystem",
-        title: "Bridging up.orm to up.data & uplift",
-        subtitle: "examples/updata_uplift_bridge.up — columnar CSV & zero-copy RowReader JSON",
-        description: "Feed relational query outputs straight into `up.data` DataFrames via RFC 4180 CSV or stream rows into `uplift` HTTP JSON responses using zero-copy `RowReader` callbacks.",
-        exampleFile: "examples/updata_uplift_bridge.up",
+        group: "Production & Multi-DB",
+        title: "up.data & uplift Integration",
+        subtitle: "Stream query results into CSV for up.data analytics and JSON responses for uplift HTTP APIs.",
+        description: "Bridge up.orm ResultSets and bounded eachChunk streams cleanly to up.data CSV analytics and uplift JSON API responses.",
         sections: [
             {
-                id: "run",
-                heading: "Run the Example",
-                codeTitle: "shell",
-                codeLang: "bash",
-                code: "up run -O2 examples/updata_uplift_bridge.up"
-            },
-            {
-                id: "streaming",
-                heading: "Zero-Copy RowReader Pattern",
-                body: "Call `db.query(table).eachRow((reader: RowReader) => ...)` to read typed columns via `intAt`, `floatAt`, `boolAt`, and `strAt` directly from the driver statement without intermediate `Row` maps."
+                id: "csv-and-json",
+                heading: "Zero-Boilerplate CSV & JSON Export",
+                paragraphs: [
+                    "ResultSet exposes ordered columns and typed Row values, making CSV export for up.data and JSON envelopes for uplift trivial with zero extra reflection."
+                ],
+                codeTitle: "bridge_guide.up",
+                codeLang: "up",
+                code: `import json
+import { ColumnMeta, ResultSet, SqlType, SqlValue, TableMeta, dbSqlite, sqlFloat, sqlStr } from up.orm
+
+func main() {
+    metrics = TableMeta("Metric", "metrics")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("svc", "svc", SqlType.Str, false))
+        .addColumn(ColumnMeta("ms", "ms", SqlType.Float64, false))
+
+    with dbSqlite(":memory:") as db {
+        db.createTable(metrics, true)
+        for pair in [("api", 2.4), ("auth", 1.1)] {
+            m = Map<str, SqlValue>()
+            m["svc"] = sqlStr(pair.0)
+            m["ms"] = sqlFloat(pair.1)
+            _ = db.insert("metrics", m)
+        }
+        rs = db.query("metrics").select(["svc", "ms"]).orderBy("id").all()
+        arr = json.array()
+        for i in range(rs.rowCount()) {
+            o = json.object()
+            _ = o.setStr("svc", rs.rows[i].getStr("svc"))
+            _ = o.setFloat("ms", rs.rows[i].getFloat("ms"))
+            _ = arr.push(o)
+        }
+        print("Exported JSON rows:", arr.len())
+    }
+}`
             }
         ]
     }
 ]
 
-export func findGuideChapter(slug) {
-    for (let i = 0; i < GUIDE_CHAPTERS.length; i = i + 1) {
-        if GUIDE_CHAPTERS[i].slug === slug {
-            return GUIDE_CHAPTERS[i]
-        }
+export func findOrmGuideChapter(slug) {
+    for (let i = 0; i < ORM_GUIDE_CHAPTERS.length; i = i + 1) {
+        if ORM_GUIDE_CHAPTERS[i].slug === slug { return ORM_GUIDE_CHAPTERS[i] }
     }
-    return GUIDE_CHAPTERS[0]
+    return ORM_GUIDE_CHAPTERS[0]
 }

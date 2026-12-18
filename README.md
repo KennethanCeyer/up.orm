@@ -1,45 +1,42 @@
 <p align="center">
-  <img src="./docs/assets/logo_dark.svg#gh-dark-mode-only" width="440" alt="up.orm logo" />
-  <img src="./docs/assets/logo_light.svg#gh-light-mode-only" width="440" alt="up.orm logo" />
+  <img src="./docs/assets/logo_dark.svg#gh-dark-mode-only" width="76" alt="up.orm logo" />
+  <img src="./docs/assets/logo_light.svg#gh-light-mode-only" width="76" alt="up.orm logo" />
 </p>
 
+<h1 align="center">up.orm</h1>
+
 <p align="center">
-  Zero-GC, type-safe database ORM, schema migrations, native <code>upquery</code> SQL pushdown, testing toolkit, and multi-DB driver suite for <a href="https://uplang.dev">up</a>.
+  Zero-GC, type-safe database ORM for <a href="https://uplang.dev">up</a>: compile-time <code>@</code> reflection, native <code>upquery</code> SQL pushdown, declarative migrations, testing toolkit, and 10-dialect multi-DB drivers.
 </p>
 
 <p align="center">
   <a href="https://github.com/KennethanCeyer/up.orm/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/KennethanCeyer/up.orm/ci.yml?branch=main&style=flat&label=CI&labelColor=222222" alt="CI" /></a>
   <a href="https://github.com/KennethanCeyer/up.orm/releases"><img src="https://img.shields.io/github/v/release/KennethanCeyer/up.orm?style=flat&label=release&labelColor=222222&color=555555" alt="Release" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/github/license/KennethanCeyer/up.orm?style=flat&label=license&labelColor=222222&color=555555" alt="License" /></a>
-  <a href="https://orm.uplang.dev"><img src="https://img.shields.io/badge/docs-live-555555?style=flat&labelColor=222222" alt="Live Docs" /></a>
+  <a href="https://orm.uplang.dev"><img src="https://img.shields.io/badge/docs-orm.uplang.dev-555555?style=flat&labelColor=222222" alt="Docs" /></a>
 </p>
 
-![up.orm demo](./docs/assets/demo_dark.svg#gh-dark-mode-only)
-![up.orm demo](./docs/assets/demo_light.svg#gh-light-mode-only)
+<p align="center">
+  <img src="./docs/assets/demo_dark.svg#gh-dark-mode-only" width="680" alt="up.orm demo" />
+  <img src="./docs/assets/demo_light.svg#gh-light-mode-only" width="680" alt="up.orm demo" />
+</p>
 
-`up.orm` compiles declarative `@table` models, native `upquery` SQL pushdown expressions, parameterized multi-dialect SQL, schema migrations, RAII transactions, and wire-protocol drivers directly to machine code through LLVM 18 with zero garbage collection. Define models once with compile-time `reflect`, run 3-way JOIN + GROUP BY + HAVING queries with zero-N+1 preloading, manage schema diffs with destructive guards and ERD export, and target 10 SQL dialects across 7 drivers including a zero-dependency in-memory engine.
+`up.orm` compiles straight to native code via LLVM 18 with deterministic scope-owned memory (zero GC, zero leaked bytes), includes pure-`up` TCP Wire Protocol drivers for PostgreSQL and MySQL 8/MariaDB alongside native SQLite 3 (`@c.extern`), and ships a zero-dependency in-memory engine for instant cross-OS tests. Full docs, interactive dialect playground, runnable examples, and the 1,252-symbol API reference live at [orm.uplang.dev](https://orm.uplang.dev).
 
-## Install
-
-Requires the [up v0.4.2](https://github.com/KennethanCeyer/up/releases/tag/v0.4.2) toolchain. Install `up.orm` using [upkg](https://upkg.uplang.dev):
+## Installation
 
 ```bash
 up pkg add up.orm
 ```
 
-Or declare it in `upkg.toml` and run `up pkg install`:
+Or declare in `upkg.toml` (`up >= 0.4.2`) and run `up pkg install`:
 
 ```toml
-[toolchain]
-up = "0.4.2"
-
 [dependencies]
 "up.orm" = "0.1.0"
 ```
 
 ## Quick Start
-
-Define models with `@table`, `@id`, `@column`, `@foreignKey`, `@version`, `@softDelete`, and `@relation`, write inside a scope-bound RAII transaction, and run a native `upquery` SQL pushdown aggregation:
 
 ```up
 import reflect
@@ -47,14 +44,12 @@ import {
     DbTable,
     IsolationLevel,
     SqlValue,
-    dbMemory,
     dbSqlite,
     schemaFromTypeInfo,
     sqlBool,
     sqlFloat,
     sqlInt,
-    sqlStr,
-    sqliteIsAvailable
+    sqlStr
 } from up.orm
 
 @table("users")
@@ -65,13 +60,7 @@ class User {
     @column("user_name", type = "varchar(120)", nullable = false)
     userName: str
 
-    @unique
-    email: str
-
     active: bool
-
-    @version
-    version: int
 
     @softDelete
     deletedAt: str?
@@ -82,9 +71,7 @@ class User {
     func init() {
         this.id = 0
         this.userName = ""
-        this.email = ""
         this.active = true
-        this.version = 1
     }
 }
 
@@ -106,25 +93,28 @@ class Order {
 }
 
 func main() {
-    db = if sqliteIsAvailable() { dbSqlite(":memory:") } else { dbMemory() }
+    db = dbSqlite(":memory:")
     db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<User>()))
     db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<Order>()))
     db.syncSchema()
 
+    # RAII transaction: auto-rolls back on error or uncommitted scope exit
     with db.tx(IsolationLevel.ReadCommitted) as tx {
         u = Map<str, SqlValue>()
         u["userName"] = sqlStr("Alice")
-        u["email"] = sqlStr("alice@uplang.dev")
         u["active"] = sqlBool(true)
-        res = tx.insert("users", u, ["id"])
+        uid = tx.insert("users", u, ["id"]).lastInsertId
 
-        o = Map<str, SqlValue>()
-        o["userId"] = sqlInt(res.lastInsertId)
-        o["total"] = sqlFloat(1250.0)
-        _ = tx.insert("orders", o)
+        for amt in [750.0, 500.0] {
+            o = Map<str, SqlValue>()
+            o["userId"] = sqlInt(uid)
+            o["total"] = sqlFloat(amt)
+            _ = tx.insert("orders", o)
+        }
         tx.commit()
     }
 
+    # Native @upqueryProvider SQL pushdown (100% parameterized)
     users = DbTable<User>(db, "users")
     orders = DbTable<Order>(db, "orders")
     minSpend = 1000.0
@@ -139,59 +129,82 @@ func main() {
         select (g.key, g.sum(x => x.total), g.count())
 
     top = q.all().one()
-    print("Top customer:", top.at(0).asStr(), "Spend:", top.at(1).asFloat())
+    print("Top customer:", top.at(0).asStr(), "| Spend:", top.at(1).asFloat(), "| Orders:", top.at(2).asInt())
 
+    # N+1-free eager relation preloading
     hydrated = db.query("users").preload("orders").allWithRelations()
     print("Preloaded orders:", len(hydrated[0].relation("orders")))
     db.close()
 }
 ```
 
-Run it with:
-
 ```bash
 up run -O3 examples/quickstart.up
 ```
 
+```text
+Driver: sqlite3 | Top customer: Alice | Spend: 1250 | Orders: 2
+Compiled SQL: SELECT "u"."user_name", SUM("o"."total"), COUNT(*) FROM "users" AS "u" INNER JOIN "orders" AS "o" ON "u"."id" = "o"."user_id" WHERE "u"."active" = ? AND "u"."deleted_at" IS NULL GROUP BY "u"."user_name" HAVING SUM("o"."total") > ? ORDER BY SUM("o"."total") DESC LIMIT 10
+Preloaded orders for Alice = 2
+```
+
 ## Capabilities
 
-- **Declarative Models and Compile-Time Reflection**: Annotate native `up` classes with `@table`, `@column`, `@id`, `@unique`, `@index`, `@foreignKey`, `@relation`, `@default`, `@check`, `@createdAt`, `@updatedAt`, `@softDelete`, `@version` optimistic locking, `@encrypted` ChaCha20-Poly1305 AEAD, and `@json` — zero runtime schema parsing overhead.
-- **Native `@upqueryProvider` SQL Pushdown and Full SQL Engine**: Compiles `up v0.4.2` `from ... join ... left join ... where ... group ... by ... into g having ... orderby ... distinct skip ... take ... select ...` expressions with 100% in-memory semantic parity, plus `RIGHT`/`FULL OUTER`/`CROSS`/`LATERAL` joins, CTEs (`WITH`, `WITH RECURSIVE`), subqueries (`IN`, `EXISTS`, scalar), window functions (`ROW_NUMBER`, `RANK`, `DENSE_RANK`, `LAG`, `LEAD`, `SUM`/`AVG OVER`), offset and keyset pagination, batched `insertBatch`/`insertMany`, portable `upsert`, and zero-N+1 `preload`/`preloadIntIn`.
-- **Schema Migrations, Drift Checks, Introspection, and ERD Export**: Diffs normalized `SchemaGraph` snapshots (JSON/TOML) with automatic destructive change guards and Expand-Contract guidance, compiles dialect-specific `UP`/`DOWN` DDL (including SQLite 12-step table recreation and PostgreSQL `CONCURRENTLY`), verifies SHA-256 migration checksums under distributed locks, introspects live databases into `.up` model code, and exports Mermaid and Graphviz DOT ERDs.
-- **Deterministic RAII Transactions, Concurrency, and Testing Toolkit**: Scope-bound `with db.tx() as tx { ... }` and nested `tx.savepointScope("sp1")`, isolation levels, optimistic and pessimistic locking (`FOR UPDATE`, `FOR SHARE`, `SKIP LOCKED`, `NOWAIT`), `upflow`-safe `ConnectionPool`, `PreparedStmtLru`, `ReplicaRouter`, lifecycle hooks, structured JSON `QueryLogger`, and `testing.toolkit` (`inMemoryDb`, `isolatedTx`, deterministic `ModelFactory`, `Seeder`, `QuerySpy` with `expectNoNPlusOne()`, fault injection, and `assertMigrationRoundtrip`).
-- **10 SQL Dialects and 7 Drivers**: Native SQLite 3 (`@c.extern` with prepared-statement LRU and zero-copy `RowReader`), pure-`up` TCP PostgreSQL Wire Protocol v3 (SCRAM-SHA-256, Extended Query, `COPY`, `LISTEN`/`NOTIFY`), pure-`up` TCP MySQL 8 / MariaDB Handshake v10 (`caching_sha256` / `mysql_native_password`), MSSQL (TDS 7.4 + ODBC `@c.extern`), Oracle (EZConnect + ODPI-C `@c.extern`), DuckDB (`@c.extern`), CockroachDB (`SQLSTATE 40001` retry), LibSQL (Turso), and Pure-`up` In-Memory.
+- **Declarative Models & Integrity**: Compile-time `@table`, `@column`, `@id`, `@unique`, `@index`, `@foreignKey`, `@relation`, `@version`, `@softDelete`, `@encrypted` (ChaCha20-Poly1305 AEAD), composite primary/foreign keys, schema namespaces, expression/partial indexes, 3-level nested preloads, and granular constraint errors (`UniqueViolationError`, `ForeignKeyViolationError`, `NotNullViolationError`, `CheckViolationError`).
+- **Native `upquery` & Full SQL Engine**: First-class `@upqueryProvider` SQL pushdown (`join`, `left join`, `cross join`, `group ... by ... into g`, `having`, multi-`orderby`, `distinct`, `skip`/`take`), plus `UNION`/`UNION ALL`/`INTERSECT`/`EXCEPT`, `WITH RECURSIVE` CTEs, `ROWS BETWEEN` window frames, aggregate `FILTER (WHERE ...)`, dialect-aware JSON path extraction, `EXPLAIN`/`EXPLAIN ANALYZE`, query timeouts, slow-query hooks, and masked parameter logging.
+- **10 Dialects & 7 Multi-DB Drivers**: Pure-`up` PostgreSQL Wire Protocol v3 (NUL-safe SCRAM-SHA-256, Extended Query, COPY, LISTEN/NOTIFY) and MySQL 8/MariaDB (`caching_sha2_password` fast-auth, `mysql_native_password`), native SQLite 3 (`@c.extern` with prepared-statement LRU cache, zero-copy `RowReader`, and `StmtBinder`), MSSQL (TDS/ODBC), Oracle (EZConnect/ODPI-C), DuckDB, CockroachDB (`40001` auto-retry), LibSQL/Turso, and Pure-`up` In-Memory.
+- **Schema Migrations & Testing Toolkit**: O(T) AST `SchemaGraph` diffing, destructive Expand-Contract safety guards, SQLite 12-step table recreation, SHA-256 tamper verification, distributed locks, `--dry-run`, live DB introspection, `.up` model codegen, Mermaid/DOT ERD export, `inMemoryDb`, `isolatedTx` rollbacks, seeded `ModelFactory`, `QuerySpy` N+1 detector, and deterministic fault injection.
 
-## Peer Comparison and GCP `n2-standard-8` Benchmarks
+## Examples
 
-<p align="center">
-  <img src="./docs/assets/bench_dark.svg#gh-dark-mode-only" alt="up.orm GCP n2-standard-8 benchmark chart (dark)" />
-  <img src="./docs/assets/bench_light.svg#gh-light-mode-only" alt="up.orm GCP n2-standard-8 benchmark chart (light)" />
-</p>
+All 7 self-contained programs under [examples/](./examples/) compile and run cleanly with `up run -O3` (also browsable at [orm.uplang.dev/examples](https://orm.uplang.dev/examples)):
 
-Measured on an isolated Google Cloud `n2-standard-8` VM (Intel Ice Lake, 8 vCPU, 31.3 GB RAM, Ubuntu 24.04.5 LTS, kernel `7.0.0-1021-gcp`, [CI Run 50293393810](https://github.com/KennethanCeyer/up/actions/runs/50293393810)) on identical SQLite 3.45.1 WAL workloads using median of 5 isolated child-process runs with strict 6/6 output checksum parity across all 5 ORMs:
+| Example | What it demonstrates | Command |
+| --- | --- | --- |
+| [quickstart.up](./examples/quickstart.up) | Compile-time `@` models, RAII `with db.tx()`, `@upqueryProvider` SQL pushdown, eager preload | `up run -O3 examples/quickstart.up` |
+| [ecommerce_upquery.up](./examples/ecommerce_upquery.up) | 3-way JOIN + GROUP BY + HAVING + multi-ORDER BY SQL vs in-memory `upquery` 100% parity | `up run -O3 examples/ecommerce_upquery.up` |
+| [multi_tenant_saas.up](./examples/multi_tenant_saas.up) | ChaCha20-Poly1305 `@encrypted`, `@version` optimistic locking, `@softDelete`/restore, keyset pagination | `up run -O3 examples/multi_tenant_saas.up` |
+| [migrations_workflow.up](./examples/migrations_workflow.up) | Schema diff, destructive Expand-Contract guard, SQLite rebuild, introspection, codegen, Mermaid/DOT ERD | `up run -O3 examples/migrations_workflow.up` |
+| [testing_cookbook.up](./examples/testing_cookbook.up) | `inMemoryDb`, `isolatedTx`, `ModelFactory`, `Seeder`, `QuerySpy` (0 N+1), fault injection, roundtrip | `up run -O3 examples/testing_cookbook.up` |
+| [multi_db_dialects.up](./examples/multi_db_dialects.up) | 10-dialect SELECT, `STRING_AGG`/`LISTAGG`, `ILIKE`, `FOR UPDATE SKIP LOCKED`, and `UPSERT`/`MERGE` | `up run -O3 examples/multi_db_dialects.up` |
+| [updata_uplift_bridge.up](./examples/updata_uplift_bridge.up) | Zero-boilerplate CSV export for `up.data` and JSON API envelopes for `uplift` | `up run -O3 examples/updata_uplift_bridge.up` |
 
-| Workload (Median, Lower Is Better) | `up.orm` (`-O3`) | Diesel 2.4.1 (Rust) | GORM 1.25.12 (Go) | Drizzle 0.45.4 (Node) | SQLAlchemy 2.1.10 |
+## Benchmarks
+
+Benchmarked on an isolated GCP `n2-standard-8` VM (Intel Ice Lake @ 2.60 GHz, Ubuntu 24.04, `up 0.4.2`, identical SQLite 3 WAL pragmas, page caches dropped, 1 warmup + 5 isolated child-process runs, strict 6/6 output checksum parity; [CI run](https://github.com/KennethanCeyer/up/actions/runs/50358718257)). Peers: Rust **Diesel 2.4.1** (`--release`), Go **GORM 1.25.12** (`CGO_ENABLED=1`), Node.js **Drizzle 0.45.4** (`better-sqlite3 13.2.0`), and Python **SQLAlchemy 2.1.10**.
+
+`up.orm` achieves the **fastest total wall-clock suite runtime (1,085.6 ms)**, **lowest peak memory (17.0 MiB RSS)**, **#1 Bulk Insert (2.18x faster than Diesel)**, and **#1 Upsert + Optimistic Lock churn (1.39x faster than Diesel)** while matching Rust Diesel within 2.5% on 100k PK lookups (note: `up.orm` and SQLAlchemy link Ubuntu's `-O2` system `libsqlite3.so.0` 3.45.1 while Diesel and Drizzle compile `-O3` bundled SQLite 3.47/3.50).
+
+![up.orm GCP n2-standard-8 benchmarks](./docs/assets/bench_dark.svg#gh-dark-mode-only)
+![up.orm GCP n2-standard-8 benchmarks](./docs/assets/bench_light.svg#gh-light-mode-only)
+
+<details>
+<summary>Full GCP n2-standard-8 results table (median of 5 isolated runs, lower is better)</summary>
+
+| Workload | `up.orm` (`-O3`) | Diesel (Rust) | GORM (Go) | Drizzle (Node) | SQLAlchemy 2.0 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| PK Point Lookup (100,000 ops) | **267 ms** | 206 ms | 1,416 ms | 913 ms | 8,075 ms |
-| Bulk Insert (50,000 rows, single tx) | **75.7 ms** | 138 ms | 188 ms | 591 ms | 290 ms |
-| 3-Way JOIN + GROUP BY + HAVING (20x) | **734 ms** | 585 ms | 683 ms | 552 ms | 737 ms |
-| 1:N Eager Loading (2k Users + 20k Orders) | **24.7 ms** | 12.8 ms | 66.2 ms | 34.4 ms | 211 ms |
-| Upsert + Optimistic Lock Churn (10,000 ops) | **65.1 ms** | 70.3 ms | 170 ms | 637 ms | 2,689 ms |
-| 50-Table Schema Diff & DDL Plan | **0.85 ms** | 0.08 ms | 0.08 ms | 0.69 ms | 25.4 ms |
-| Cold Process Startup (`SELECT 1`) | **1.89 ms** | 1.77 ms | 4.02 ms | 475 ms | 306 ms |
-| Peak Process RSS | **73.9 MiB** | 18.9 MiB | 23.9 MiB | 405.1 MiB | 107.2 MiB |
+| PK Point Lookup (100,000 ops) | 213.4 ms | **208.0 ms** | 1,375 ms | 912 ms | 8,093 ms |
+| Bulk Insert (50,000 rows, single tx) | **62.9 ms** | 137.0 ms | 179.8 ms | 575.3 ms | 287.1 ms |
+| 3-Way JOIN + GROUP BY + HAVING (20x) | 678.5 ms | 576.1 ms | 630.7 ms | **545.9 ms** | 698.8 ms |
+| 1:N Eager Loading (2k Users + 20k Orders) | 21.7 ms | **12.2 ms** | 65.7 ms | 32.8 ms | 194.3 ms |
+| Upsert + Optimistic Lock Churn (10,000 ops) | **50.5 ms** | 70.4 ms | 162.3 ms | 613.7 ms | 2,668 ms |
+| 50-Table Schema Diff & DDL Plan | 0.70 ms | **0.07 ms** | 0.08 ms | 0.67 ms | 24.6 ms |
+| Cold Process Startup (`SELECT 1`) | 1.73 ms | **1.60 ms** | 3.70 ms | 460 ms | 290 ms |
+| End-to-End Total Wall Time | **1,086 ms** | 1,124 ms | 2,674 ms | 3,716 ms | 12,632 ms |
+| Peak Process RSS | **17.0 MiB** | 18.9 MiB | 23.5 MiB | 401.6 MiB | 107.2 MiB |
 
-Reproduce locally with `bash benchmarks/run_n2.sh` or on an ephemeral GCP VM via [benchmarks/README.md](./benchmarks/README.md). See [docs/COMPARISON.md](./docs/COMPARISON.md) for the full feature matrix and migration guides, and [orm.uplang.dev/benchmarks](https://orm.uplang.dev/benchmarks) for the live benchmark dashboard.
+</details>
 
 ## Documentation
 
-| Resource | Link |
+| Guide | What it covers |
 | --- | --- |
-| Live Website | [orm.uplang.dev](https://orm.uplang.dev) |
-| User Guide | [docs/GUIDE.md](./docs/GUIDE.md) |
-| Peer Comparison and Benchmarks | [docs/COMPARISON.md](./docs/COMPARISON.md) |
-| API Reference (100% Docstring Coverage) | [docs/REFERENCE.md](./docs/REFERENCE.md) |
-| Runnable Examples | [examples/](./examples/) |
+| [User Guide](./docs/GUIDE.md) | Complete end-to-end ORM architecture, schema design, querying, and production checklist |
+| [Cookbook Guides](./docs/guides/quickstart.md) | 7 step-by-step guides: [Quick Start](./docs/guides/quickstart.md), [E-Commerce upquery](./docs/guides/ecommerce-upquery.md), [Multi-Tenant SaaS](./docs/guides/multi-tenant-saas.md), [Migrations & ERD](./docs/guides/migrations-workflow.md), [Testing Cookbook](./docs/guides/testing-cookbook.md), [Multi-DB Dialects](./docs/guides/multi-db-dialects.md), [up.data & uplift Bridge](./docs/guides/updata-uplift-bridge.md) |
+| [Peer Comparison](./docs/COMPARISON.md) | Feature matrix and migration notes vs Diesel, SeaORM, GORM, Drizzle, Prisma, and SQLAlchemy 2.0 |
+| [Benchmarks](./benchmarks/README.md) | GCP `n2-standard-8` hardware provenance, methodology, checksums, and reproduction commands |
+| [API Reference (1,252 Symbols)](./docs/REFERENCE.md) | 100% docstring-covered signatures across all 26 modules |
+| [Website](https://orm.uplang.dev) | Interactive dialect playground, live `TermrecPlayer` demo, interactive benchmarks, and split API reference |
 
 ## License
 

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Official orm.uplang.dev website for up.orm, built in .upx with React 19, wrapup v0.2.13 design system, uptrans v0.2.2 bundler, and static SSR pre-rendering.",
+  "description": "Official orm.uplang.dev website for up.orm, built in .upx with React 19, wrapup v0.2.14 design system, TermrecPlayer, uptrans v0.2.2 bundler, and static SSR pre-rendering.",
   "scripts": {
     "gen-docs": "node ../scripts/gen-docs.mjs",
     "verify:entities": "node scripts/verify-entities.mjs",
@@ -11,8 +11,9 @@
     "build": "node ../scripts/gen-docs.mjs --check && node scripts/build.mjs && node scripts/verify-entities.mjs"
   },
   "dependencies": {
+    "@kennethanceyer/termrec-player": "https://github.com/KennethanCeyer/termrec/releases/download/player-v0.1.3/kennethanceyer-termrec-player-0.1.3.tgz",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "wrapup": "https://github.com/KennethanCeyer/wrapup/releases/download/v0.2.13/wrapup-0.2.13.tgz"
+    "wrapup": "https://github.com/KennethanCeyer/wrapup/releases/download/v0.2.14/wrapup-0.2.14.tgz"
   }
 }

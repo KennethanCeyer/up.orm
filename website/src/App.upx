@@ -1,430 +1,256 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
     SiteHeader,
     SiteFooter,
-    DocsLayout,
     ScrollToTop,
-    highlightCode,
+    SearchModal,
+    buildDocsSearchIndex,
     normalizePath,
-    scrollToCurrentHash,
+    parseRouteHash,
+    scrollToElementById,
     resolveInitialTheme,
     applyTheme,
     toggleThemeValue
 } from 'wrapup'
-import { DOC_CHAPTERS, DOC_GROUPS, findDocChapter } from './data/docs.upx'
-import { GUIDE_CHAPTERS, GUIDE_GROUPS, findGuideChapter } from './data/guides.upx'
-import { REFERENCE_STATS } from './data/reference.upx'
-import { BENCH_ENV } from './data/benchmarks.upx'
-import { BrandMark } from './components/BrandMark.upx'
-import { OrmPlayground, DIALECTS } from './components/OrmPlayground.upx'
+import { HomePage } from './pages/HomePage.upx'
+import { DocsPage } from './pages/DocsPage.upx'
+import { GuidesPage } from './pages/GuidesPage.upx'
+import { ExamplesPage } from './pages/ExamplesPage.upx'
 import { BenchmarksPage } from './pages/BenchmarksPage.upx'
 import { ReferencePage } from './pages/ReferencePage.upx'
-
-const HIGHLIGHTS = [
-    {
-        icon: "ri-table-line",
-        title: "Declarative Models & Compile-Time Reflect",
-        desc: "Annotate native up classes with @table, @column, @id, @unique, @foreignKey, @relation, @version, @softDelete, and @encrypted (ChaCha20-Poly1305 AEAD). Zero runtime parsing overhead."
-    },
-    {
-        icon: "ri-node-tree",
-        title: "Native @upqueryProvider SQL Pushdown",
-        desc: "Compile up v0.4.2 from ... join ... left join ... where ... group ... by ... having ... orderby ... select ... directly into parameterized SQL with 100% in-memory parity and zero-N+1 preloading."
-    },
-    {
-        icon: "ri-git-branch-line",
-        title: "Schema Migrations, Drift Guards & ERD Export",
-        desc: "Diff SchemaGraph snapshots with destructive change protection, compile SQLite 12-step rebuild and PostgreSQL CONCURRENTLY DDL, verify SHA-256 checksums, introspect live DBs, and export Mermaid/DOT ERDs."
-    },
-    {
-        icon: "ri-shield-check-line",
-        title: "RAII Transactions, Pools & Testing Toolkit",
-        desc: "Scope transaction lifetime with with db.tx() and savepointScope, scale with upflow-safe ConnectionPool and ReplicaRouter, and test deterministically with inMemoryDb, isolatedTx, QuerySpy, and fault injection."
-    }
-]
-
-const HERO_CODE = `@table("users")
-class User {
-    @id(auto = true)
-    id: int
-    @column("user_name", type = "varchar(120)", nullable = false)
-    userName: str
-    @version
-    version: int
-    @softDelete
-    deletedAt: str?
-}
-
-users = DbTable<User>(db, "users")
-orders = DbTable<Order>(db, "orders")
-minSpend = 1000.0
-
-q = from u in users
-    join o in orders on u.id == o.userId
-    where u.active == true
-    group o by u.userName into g
-    having g.sum(x => x.total) > minSpend
-    orderby g.sum(x => x.total) desc
-    take 10
-    select (g.key, g.sum(x => x.total), g.count())
-
-top = q.all().one()`
+import { OrmPlayground } from './components/OrmPlayground.upx'
+import { BrandMark } from './components/BrandMark.upx'
+import { ORM_DOC_CHAPTERS, ORM_DOC_GROUPS, findOrmDocChapter } from './data/docs.upx'
+import { ORM_GUIDE_CHAPTERS, findOrmGuideChapter } from './data/guides.upx'
+import { REFERENCE_SEARCH_ITEMS, REFERENCE_STATS, findReferenceModule } from './data/reference.upx'
 
 export func getRouteMeta(route) {
     const p = normalizePath(route)
     if p === "/docs" || p.startsWith("/docs/") {
         const slug = p === "/docs" ? "quick-start" : p.slice(6)
-        const ch = findDocChapter(slug)
-        return { path: p, title: ch.title + " | up.orm Docs", description: ch.description }
-    }
-    if p === "/guides" {
+        const ch = findOrmDocChapter(slug)
         return {
-            path: "/guides",
-            title: "Use-Case Guides & Cookbook | up.orm",
-            description: "7 runnable real-world up.orm guides covering native upquery analytics, multi-tenant SaaS security, schema migrations, QuerySpy testing, 10 dialects, and up.data/uplift integration."
+            title: ch.title + " | up.orm Docs",
+            description: ch.description
         }
     }
-    if p.startsWith("/guides/") {
-        const slug = p.slice(8)
-        const ch = findGuideChapter(slug)
-        return { path: p, title: ch.title + " | up.orm Guides", description: ch.description }
-    }
-    if p === "/benchmarks" {
+    if p === "/guides" || p.startsWith("/guides/") {
+        const slug = p === "/guides" ? "quickstart" : p.slice(8)
+        const ch = findOrmGuideChapter(slug)
         return {
-            path: "/benchmarks",
-            title: "GCP n2-standard-8 Benchmarks | up.orm",
-            description: "Verified isolated Google Cloud n2-standard-8 SQLite 3 WAL benchmarks comparing up.orm (-O3) against Diesel, GORM, Drizzle, and SQLAlchemy 2.0."
+            title: ch.title + " | up.orm Guides",
+            description: ch.description
+        }
+    }
+    if p === "/examples" {
+        return {
+            title: "Examples | up.orm",
+            description: "7 runnable up.orm programs covering native upquery SQL pushdown, multi-tenant AEAD, migrations, testing spies, and 10 SQL dialects."
         }
     }
     if p === "/playground" {
         return {
-            path: "/playground",
-            title: "Interactive ORM Playground | up.orm",
-            description: "Switch across PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Oracle, DuckDB, CockroachDB, and LibSQL to inspect live parameterized SQL, Schema Diff DDL, and Mermaid ERDs."
+            title: "SQL Playground | up.orm",
+            description: "Interactive 9-dialect SQL compiler, side-by-side dialect comparison, Schema Diff DDL, and Mermaid ERD explorer for up.orm."
         }
     }
-    if p === "/reference" {
+    if p === "/benchmarks" {
         return {
-            path: "/reference",
-            title: "API Reference | up.orm",
-            description: "Complete 100% docstring API reference covering all " + String(REFERENCE_STATS.totalSymbols) + " exported symbols across " + String(REFERENCE_STATS.moduleCount) + " up.orm modules."
+            title: "Benchmarks | up.orm",
+            description: "Isolated GCP n2-standard-8 SQLite 3 WAL benchmarks comparing up.orm -O3 against Rust Diesel, Go GORM, Node Drizzle, and Python SQLAlchemy 2.0."
+        }
+    }
+    if p === "/reference" || p.startsWith("/reference/") {
+        const slug = p === "/reference" ? "database" : p.slice(11)
+        const m = findReferenceModule(slug)
+        return {
+            title: m.title + " | API Reference | up.orm",
+            description: m.summary + " (" + String(m.count) + " documented symbols in " + m.file + ")."
         }
     }
     return {
-        path: "/",
         title: "up.orm | Zero-GC Database ORM & upquery Engine for up",
-        description: "Official zero-GC, type-safe database ORM, schema migrations, native upquery SQL pushdown, testing toolkit, and 10 dialect multi-database driver suite for up."
+        description: "Official zero-GC, type-safe database ORM, schema migrations, native upquery SQL pushdown, testing toolkit, and 10-dialect multi-DB driver suite for up."
     }
 }
 
-export func App({ initialPath = "/" }) {
-    const [route, setRoute] = useState(normalizePath(initialPath))
-    const [theme, setTheme] = useState("dark")
-    const [copied, setCopied] = useState(false)
-    const [copiedHero, setCopiedHero] = useState(false)
-    const [liveStatus, setLiveStatus] = useState("")
+export func App({ initialPath }) {
+    const [route, setRoute] = useState(() => {
+        if initialPath { return normalizePath(initialPath) }
+        if typeof window !== "undefined" { return normalizePath(window.location.pathname) }
+        return "/"
+    })
+    const [theme, setTheme] = useState("light")
+    const [searchOpen, setSearchOpen] = useState(false)
 
-    useEffect(() => {
-        const t = resolveInitialTheme("up-orm-theme", "dark")
-        setTheme(t)
-        applyTheme(t)
-        const onPop = () => setRoute(normalizePath(window.location.pathname))
-        window.addEventListener("popstate", onPop)
-        return () => window.removeEventListener("popstate", onPop)
+    const searchItems = useMemo(() => {
+        const refPages = REFERENCE_SEARCH_ITEMS.map((it) => ({
+            id: "ref-" + it.id,
+            kind: "api",
+            icon: "ri-code-s-slash-line",
+            title: it.name,
+            crumb: "Reference / " + it.module,
+            excerpt: it.summary,
+            keywords: it.signature + " " + it.group + " " + it.module,
+            path: "/reference/" + it.module + "#" + it.id
+        }))
+        const guidePages = ORM_GUIDE_CHAPTERS.map((g) => ({
+            id: "guide-" + g.slug,
+            kind: "guide",
+            icon: "ri-compass-3-line",
+            title: g.title,
+            crumb: "Guides / " + g.group,
+            excerpt: g.subtitle,
+            keywords: g.description + " " + g.slug,
+            path: "/guides/" + g.slug
+        }))
+        return buildDocsSearchIndex({
+            pages: [
+                { id: "pg-home", title: "Home", excerpt: "Overview, live TermrecPlayer demo, and GCP benchmark highlights.", keywords: "up.orm home install quickstart", path: "/", icon: "ri-home-4-line" },
+                { id: "pg-examples", title: "Runnable Examples", excerpt: "7 verified up.orm programs with real outputs.", keywords: "examples quickstart upquery migrations testing dialects", path: "/examples", icon: "ri-gallery-line" },
+                { id: "pg-play", title: "SQL Playground", excerpt: "Interactive 9-dialect SQL compiler, Schema Diff DDL, and ERD explorer.", keywords: "playground dialect postgres mysql sqlite mssql oracle", path: "/playground", icon: "ri-sliders-line" },
+                { id: "pg-ref", title: "API Reference", excerpt: "Browse all " + String(REFERENCE_STATS.totalSymbols) + " documented symbols across " + String(REFERENCE_STATS.moduleCount) + " modules.", keywords: "api reference classes functions methods", path: "/reference/database", icon: "ri-code-s-slash-line" },
+                { id: "pg-bench", title: "Benchmarks", excerpt: "Isolated GCP n2-standard-8 benchmarks vs Diesel, GORM, Drizzle, and SQLAlchemy 2.0.", keywords: "benchmarks diesel gorm drizzle sqlalchemy rss sqlite", path: "/benchmarks", icon: "ri-bar-chart-horizontal-line" }
+            ].concat(guidePages).concat(refPages),
+            chapters: ORM_DOC_CHAPTERS,
+            docsBasePath: "/docs"
+        })
     }, [])
 
-    const navigate = (to) => {
-        const p = normalizePath(to)
-        if typeof window !== "undefined" && window.location.pathname !== p {
-            window.history.pushState({}, "", p)
-            window.scrollTo(0, 0)
-            if typeof window.gtag === "function" {
-                window.gtag("event", "page_view", { page_path: p })
+    useEffect(() => {
+        if typeof window === "undefined" { return }
+        const resolved = resolveInitialTheme("up-orm-theme")
+        applyTheme(resolved, "up-orm-theme")
+        setTheme(resolved)
+
+        const onPop = () => setRoute(normalizePath(window.location.pathname))
+        const onGlobalKey = (e) => {
+            if (e.metaKey || e.ctrlKey) && e.key && e.key.toLowerCase() === "k" {
+                e.preventDefault()
+                setSearchOpen((prev) => !prev)
+                return
+            }
+            if e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey {
+                const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : ""
+                if tag !== "input" && tag !== "textarea" && tag !== "select" && !(e.target && e.target.isContentEditable) {
+                    e.preventDefault()
+                    setSearchOpen(true)
+                }
             }
         }
-        setRoute(p)
-    }
-
-    const onToggleTheme = () => {
-        const next = toggleThemeValue(theme)
-        setTheme(next)
-        applyTheme(next)
-        setLiveStatus("Switched color theme to " + next + " mode")
-        try { localStorage.setItem("up-orm-theme", next) } catch (e) {}
-    }
+        window.addEventListener("popstate", onPop)
+        window.addEventListener("keydown", onGlobalKey)
+        return () => {
+            window.removeEventListener("popstate", onPop)
+            window.removeEventListener("keydown", onGlobalKey)
+        }
+    }, [])
 
     useEffect(() => {
-        if route === "/reference" {
-            setTimeout(() => { scrollToCurrentHash(88) }, 40)
-        }
+        if typeof document === "undefined" { return }
+        document.title = getRouteMeta(route).title
     }, [route])
 
-    const onCopyInstall = () => {
-        try {
-            if typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function" {
-                const p = navigator.clipboard.writeText("up pkg add up.orm")
-                if p && typeof p.catch === "function" { p.catch(() => {}) }
-            }
-        } catch (e) {}
-        setCopied(true)
-        setLiveStatus("Copied install command: up pkg add up.orm")
-        setTimeout(() => setCopied(false), 1800)
+    const toggleTheme = () => {
+        const next = applyTheme(toggleThemeValue(theme), "up-orm-theme")
+        setTheme(next)
     }
 
-    const onCopyHero = () => {
-        try {
-            if typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function" {
-                const p = navigator.clipboard.writeText(HERO_CODE)
-                if p && typeof p.catch === "function" { p.catch(() => {}) }
+    const navigate = (nextPath, hash) => {
+        const resolvedHash = parseRouteHash(nextPath, hash)
+        const target = normalizePath(nextPath)
+        if typeof window !== "undefined" {
+            const fullUrl = resolvedHash ? (target + "#" + resolvedHash) : target
+            if window.location.pathname !== target || (resolvedHash && window.location.hash !== "#" + resolvedHash) {
+                window.history.pushState({}, "", fullUrl)
             }
-        } catch (e) {}
-        setCopiedHero(true)
-        setLiveStatus("Copied quickstart up.orm code example to clipboard")
-        setTimeout(() => setCopiedHero(false), 1800)
+            if !resolvedHash {
+                window.scrollTo(0, 0)
+            } else {
+                setTimeout(() => {
+                    if !scrollToElementById(resolvedHash, 88) {
+                        window.scrollTo(0, 0)
+                    }
+                }, 60)
+            }
+        }
+        setRoute(target)
     }
 
-    const navItems = [
-        { label: "Docs", href: "/docs", isDocs: true },
-        { label: "Guides", href: "/guides", matchPrefix: true },
-        { label: "Benchmarks", href: "/benchmarks" },
-        { label: "Playground", href: "/playground" },
-        { label: "Reference", href: "/reference" }
-    ]
+    let page = <HomePage navigate={navigate} theme={theme} />
+    if route === "/docs" || route.startsWith("/docs/") {
+        const slug = route === "/docs" ? "quick-start" : route.slice(6)
+        page = <DocsPage slug={slug} navigate={navigate} theme={theme} />
+    } else if route === "/guides" || route.startsWith("/guides/") {
+        const slug = route === "/guides" ? "quickstart" : route.slice(8)
+        page = <GuidesPage slug={slug} navigate={navigate} theme={theme} />
+    } else if route === "/examples" {
+        page = <ExamplesPage navigate={navigate} />
+    } else if route === "/playground" {
+        page = <OrmPlayground />
+    } else if route === "/benchmarks" {
+        page = <BenchmarksPage />
+    } else if route === "/reference" || route.startsWith("/reference/") {
+        const slug = route === "/reference" ? "database" : route.slice(11)
+        page = <ReferencePage slug={slug} navigate={navigate} />
+    }
 
-    const suffix = theme === "light" ? "light" : "dark"
-    const isDocsRoute = route === "/docs" || route.startsWith("/docs/")
-    const docSlug = route === "/docs" ? "quick-start" : (route.startsWith("/docs/") ? route.slice(6) : "quick-start")
-    const isGuideDetailRoute = route.startsWith("/guides/")
-    const guideSlug = isGuideDetailRoute ? route.slice(8) : "quickstart"
-
-    return (
-        <div>
-            <a href="#main-content" className="skip-link" data-testid="skip-link">
-                Skip to main content
-            </a>
-            <div className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="app-live-region">
-                {liveStatus}
-            </div>
-            <SiteHeader
-                brand={{ name: "up.orm", href: "/", logoNode: <BrandMark /> }}
-                navItems={navItems}
-                docsChapters={DOC_CHAPTERS}
-                docsGroups={DOC_GROUPS}
-                defaultDocSlug="quick-start"
-                route={route}
-                navigate={navigate}
-                theme={theme}
-                toggleTheme={onToggleTheme}
-                repoUrl="https://github.com/KennethanCeyer/up.orm"
-                repoTitle="GitHub: KennethanCeyer/up.orm"
-            />
-            <main id="main-content" tabIndex={-1} className="site-main">
-                {isDocsRoute ? (
-                    <DocsLayout
-                        chapters={DOC_CHAPTERS}
-                        groups={DOC_GROUPS}
-                        activeSlug={docSlug}
-                        docsBasePath="/docs"
-                        navigate={navigate}
-                        theme={theme}
-                        editUrl="https://github.com/KennethanCeyer/up.orm/edit/main/website/src/data/docs.upx"
-                    />
-                ) : isGuideDetailRoute ? (
-                    <DocsLayout
-                        chapters={GUIDE_CHAPTERS}
-                        groups={GUIDE_GROUPS}
-                        activeSlug={guideSlug}
-                        docsBasePath="/guides"
-                        navigate={navigate}
-                        theme={theme}
-                        editUrl="https://github.com/KennethanCeyer/up.orm/edit/main/website/src/data/guides.upx"
-                    />
-                ) : route === "/guides" ? (
-                    <section className="sec" style={{ borderBottom: "none" }}>
-                        <h1>Use-Case Guides & Cookbook</h1>
-                        <p className="sec-sub">7 runnable end-to-end patterns backed by verified source files under <code>examples/</code>.</p>
-                        <div className="grid-2">
-                            {GUIDE_CHAPTERS.map((g) => (
-                                <a
-                                    key={g.slug}
-                                    className="guide-card"
-                                    href={"/guides/" + g.slug}
-                                    onClick={(e) => { e.preventDefault(); navigate("/guides/" + g.slug) }}
-                                >
-                                    <div>
-                                        <div className="guide-tag">{g.group} | {g.exampleFile}</div>
-                                        <h3 style={{ margin: "6px 0 8px", fontSize: "16px" }}>{g.title}</h3>
-                                        <p style={{ margin: 0, fontSize: "13.5px", color: "var(--text-secondary)", lineHeight: 1.6 }}>{g.description}</p>
-                                    </div>
-                                    <span style={{ fontFamily: "var(--font-mono)", fontSize: "12px", color: "var(--text-primary)", display: "inline-flex", alignItems: "center", gap: "4px" }}>Read guide <i className="ri-arrow-right-line" aria-hidden="true" /></span>
-                                </a>
-                            ))}
-                        </div>
-                    </section>
-                ) : route === "/benchmarks" ? (
-                    <BenchmarksPage theme={theme} />
-                ) : route === "/playground" ? (
-                    <section className="sec" style={{ borderBottom: "none" }}>
-                        <h1>Interactive ORM Playground</h1>
-                        <p className="sec-sub">Switch dialects, presets, and query controls to inspect live parameterized SQL, Schema Diff DDL, and Mermaid ERDs.</p>
-                        <OrmPlayground compact={false} />
-                    </section>
-                ) : route === "/reference" ? (
-                    <ReferencePage />
-                ) : (
-                    <div>
-                        <section className="hero">
-                            <div>
-                                <h1>up.orm</h1>
-                                <p>Zero-GC, type-safe database ORM, schema migrations, native <code>upquery</code> SQL pushdown, testing toolkit, and 10 dialect multi-DB driver suite for up.</p>
-                                <div className="install-pill">
-                                    <code>$ up pkg add up.orm</code>
-                                    <button
-                                        type="button"
-                                        data-testid="copy-install-btn"
-                                        aria-label="Copy install command"
-                                        className={copied ? "copy-btn copied" : "copy-btn"}
-                                        onClick={onCopyInstall}
-                                    >
-                                        <i className={copied ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
-                                        {copied ? "Copied" : "Copy"}
-                                    </button>
-                                </div>
-                                <div className="btn-row">
-                                    <a className="btn-primary" href="/docs" onClick={(e) => { e.preventDefault(); navigate("/docs") }}>Read Docs</a>
-                                    <a className="btn-ghost" href="/playground" onClick={(e) => { e.preventDefault(); navigate("/playground") }}>Interactive Playground</a>
-                                    <a className="btn-ghost" href="/benchmarks" onClick={(e) => { e.preventDefault(); navigate("/benchmarks") }}>GCP n2 Benchmarks</a>
-                                    <a className="btn-ghost" href="/reference" onClick={(e) => { e.preventDefault(); navigate("/reference") }}>API Reference ({REFERENCE_STATS.totalSymbols})</a>
-                                </div>
-                                <div className="kpi-grid">
-                                    <div className="kpi-card">
-                                        <div className="kpi-label">Dialects / Drivers</div>
-                                        <div className="kpi-value">10 / 7</div>
-                                    </div>
-                                    <div className="kpi-card">
-                                        <div className="kpi-label">Bulk Insert 50k</div>
-                                        <div className="kpi-value">75.7 ms</div>
-                                    </div>
-                                    <div className="kpi-card">
-                                        <div className="kpi-label">Cold Startup</div>
-                                        <div className="kpi-value">1.89 ms</div>
-                                    </div>
-                                    <div className="kpi-card">
-                                        <div className="kpi-label">Memory Leaks</div>
-                                        <div className="kpi-value">0 B</div>
-                                    </div>
-                                </div>
-                            </div>
-                            <div>
-                                <div className="code-head">
-                                    <div className="kpi-label">Declarative Model + Native upquery SQL Pushdown</div>
-                                    <button
-                                        type="button"
-                                        data-testid="copy-hero-btn"
-                                        aria-label="Copy quickstart code example"
-                                        className={copiedHero ? "copy-btn copied" : "copy-btn"}
-                                        onClick={onCopyHero}
-                                    >
-                                        <i className={copiedHero ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
-                                        {copiedHero ? "Copied" : "Copy"}
-                                    </button>
-                                </div>
-                                <pre className="code-card"><code>{highlightCode(HERO_CODE, "up")}</code></pre>
-                            </div>
-                        </section>
-
-                        <section className="sec">
-                            <h2>Capabilities</h2>
-                            <p className="sec-sub">Compiled natively with LLVM 18 on up v0.4.2, verified with 95.5% LLVM line coverage, 100% docstring coverage, and 0 byte memory leaks.</p>
-                            <div className="grid-2">
-                                {HIGHLIGHTS.map((h) => (
-                                    <div className="card" key={h.title}>
-                                        <h3>
-                                            <i className={h.icon} aria-hidden="true" />
-                                            {h.title}
-                                        </h3>
-                                        <p>{h.desc}</p>
-                                    </div>
-                                ))}
-                            </div>
-                        </section>
-
-                        <section className="sec">
-                            <h2>10 SQL Dialects & 7 Drivers</h2>
-                            <p className="sec-sub">Switch database backends by changing a single constructor while preserving parameterized queries and migrations.</p>
-                            <div className="table-scroll-wrap">
-                                <table className="nb-tbl">
-                                    <thead>
-                                        <tr>
-                                            <th>Database</th>
-                                            <th>Placeholders</th>
-                                            <th>Quoting</th>
-                                            <th>Upsert</th>
-                                            <th>Driver</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {DIALECTS.map((d) => (
-                                            <tr key={d.id}>
-                                                <td><strong>{d.name}</strong></td>
-                                                <td>{d.placeholder}</td>
-                                                <td>{d.quoting}</td>
-                                                <td>{d.upsert}</td>
-                                                <td>{d.driver}</td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            </div>
-                            <div className="table-scroll-hint" aria-hidden="true">Swipe table horizontally to compare all dialects</div>
-                        </section>
-
-                        <section className="sec">
-                            <h2>Peer Comparison & GCP n2-standard-8 Benchmarks</h2>
-                            <p className="sec-sub">
-                                Isolated Google Cloud {BENCH_ENV.machineType || "n2-standard-8"} ({BENCH_ENV.cpuPlatform || "Intel Ice Lake"}, {BENCH_ENV.vcpus || 8} vCPU) SQLite 3 WAL results comparing up.orm (-O3) against Diesel, GORM, Drizzle, and SQLAlchemy 2.0.
-                            </p>
-                            <div className="card" style={{ padding: "14px", marginBottom: "18px" }}>
-                                <img
-                                    className="chart-img"
-                                    src={`/assets/bench_${suffix}.svg`}
-                                    alt="up.orm vs Diesel, GORM, Drizzle, and SQLAlchemy GCP n2-standard-8 Benchmarks"
-                                />
-                            </div>
-                            <a className="btn-ghost" href="/benchmarks" onClick={(e) => { e.preventDefault(); navigate("/benchmarks") }}>
-                                Explore Full Benchmark Tables & Provenance
-                            </a>
-                        </section>
-
-                        <section className="sec">
-                            <h2>Live Mini Playground</h2>
-                            <p className="sec-sub">Switch dialects below to preview compiled parameterized SQL in real time.</p>
-                            <OrmPlayground compact={true} />
-                        </section>
-
-                        <section className="sec" style={{ borderBottom: "none" }}>
-                            <h2>CLI, Migrations, and Quickstart</h2>
-                            <p className="sec-sub">Run the quickstart, check migration status, and enforce zero schema drift in CI.</p>
-                            <img className="demo-frame" src={`/assets/demo_${suffix}.svg`} alt="up.orm CLI quickstart and schema check demo" />
-                        </section>
-                    </div>
-                )}
-            </main>
-            <SiteFooter
-                brandName="up.orm"
-                metaText="Apache-2.0. Zero-GC database ORM & upquery engine for up."
-                links={[
-                    { label: "Docs", href: "/docs" },
-                    { label: "Guides", href: "/guides" },
-                    { label: "Benchmarks", href: "/benchmarks" },
-                    { label: "Playground", href: "/playground" },
-                    { label: "Reference", href: "/reference" },
-                    { label: "GitHub", href: "https://github.com/KennethanCeyer/up.orm", external: true }
-                ]}
-                ecosystemCurrent="up.orm"
-                navigate={navigate}
-            />
-            <ScrollToTop />
-        </div>
-    )
+    return <div className="app-shell">
+        <a href="#main-content" className="skip-to-content">Skip to main content</a>
+        <SiteHeader
+            brand={{ name: "up.orm", badge: "v0.1", href: "/", logoNode: <BrandMark /> }}
+            navItems={[
+                { label: "Docs", href: "/docs", isDocs: true, matchPrefix: true },
+                { label: "Guides", href: "/guides", matchPrefix: true },
+                { label: "Examples", href: "/examples" },
+                { label: "Playground", href: "/playground" },
+                { label: "Reference", href: "/reference/database", matchPrefix: true },
+                { label: "Benchmarks", href: "/benchmarks" },
+                { label: "up", href: "https://uplang.dev", external: true }
+            ]}
+            docsChapters={ORM_DOC_CHAPTERS}
+            docsGroups={ORM_DOC_GROUPS}
+            defaultDocSlug="quick-start"
+            extraDocsLinks={[
+                { slug: "guides-link", title: "Cookbook Guides", subtitle: "7 step-by-step production recipes", href: "/guides" },
+                { slug: "ex-link", title: "Runnable Examples", subtitle: "7 verified up.orm programs", href: "/examples" },
+                { slug: "play-link", title: "SQL Playground", subtitle: "9-dialect live compiler & ERD", href: "/playground" },
+                { slug: "ref-link", title: "API Reference", subtitle: String(REFERENCE_STATS.totalSymbols) + " documented symbols (100%)", href: "/reference/database" },
+                { slug: "bench-link", title: "Benchmarks", subtitle: "GCP n2-standard-8 vs peer ORMs", href: "/benchmarks" }
+            ]}
+            route={route}
+            navigate={navigate}
+            theme={theme}
+            toggleTheme={toggleTheme}
+            onOpenSearch={() => setSearchOpen(true)}
+            repoUrl="https://github.com/KennethanCeyer/up.orm"
+            repoTitle="GitHub: KennethanCeyer/up.orm"
+        />
+        <main id="main-content" tabIndex={-1} className="app-main">{page}</main>
+        <SiteFooter
+            brandName="up.orm"
+            metaText="Apache-2.0 License."
+            links={[
+                { label: "Docs", href: "/docs" },
+                { label: "Guides", href: "/guides" },
+                { label: "Examples", href: "/examples" },
+                { label: "Playground", href: "/playground" },
+                { label: "Reference", href: "/reference/database" },
+                { label: "Benchmarks", href: "/benchmarks" },
+                { label: "Sponsor", href: "https://github.com/sponsors/KennethanCeyer", external: true },
+                { label: "GitHub", href: "https://github.com/KennethanCeyer/up.orm", external: true }
+            ]}
+            ecosystemCurrent="up.orm"
+            navigate={navigate}
+        />
+        <ScrollToTop />
+        <SearchModal
+            open={searchOpen}
+            onClose={() => setSearchOpen(false)}
+            items={searchItems}
+            navigate={navigate}
+            placeholder="Search docs, guides, DbTable, Migrator, diffSchemaGraphs, QuerySpy..."
+            emptyHint="Try searching for diffSchemaGraphs, DbTable, explainAnalyze, isolatedTx, or compositePrimaryKey."
+        />
+    </div>
 }

@@ -37,11 +37,11 @@ function fmtMb(v) {
 
 // Restrained monochrome + UpLight palette (zero rainbow colors)
 const ENGINE_STYLES = {
-  "up.orm": { key: "up.orm", label: "up.orm (-O3)", highlight: true, dark: "#ffffff", light: "#111111" },
-  diesel: { key: "diesel", label: "Diesel (Rust)", highlight: false, dark: "#a1a1aa", light: "#52525b" },
-  gorm: { key: "gorm", label: "GORM (Go)", highlight: false, dark: "#71717a", light: "#71717a" },
-  drizzle: { key: "drizzle", label: "Drizzle (Node)", highlight: false, dark: "#52525b", light: "#a1a1aa" },
-  sqlalchemy: { key: "sqlalchemy", label: "SQLAlchemy 2.0", highlight: false, dark: "#3f3f46", light: "#c4c4cc" }
+  "up.orm": { key: "up.orm", label: "up.orm (-O3)", group: "up", highlight: true, dark: "#ffffff", light: "#111111" },
+  diesel: { key: "diesel", label: "Diesel (Rust)", group: "native", highlight: false, dark: "#a1a1aa", light: "#52525b" },
+  gorm: { key: "gorm", label: "GORM (Go)", group: "native", highlight: false, dark: "#71717a", light: "#71717a" },
+  drizzle: { key: "drizzle", label: "Drizzle (Node)", group: "scripted", highlight: false, dark: "#52525b", light: "#a1a1aa" },
+  sqlalchemy: { key: "sqlalchemy", label: "SQLAlchemy 2.0", group: "scripted", highlight: false, dark: "#3f3f46", light: "#c4c4cc" }
 };
 
 const WORKLOADS = [
@@ -369,6 +369,7 @@ function buildWebsiteData(data) {
 
   const suites = WORKLOADS.map((w) => ({
     id: w.id,
+    label: w.shortTitle,
     title: w.title,
     shortTitle: w.shortTitle,
     unit: w.unit,
@@ -378,7 +379,9 @@ function buildWebsiteData(data) {
       const st = e[eng.key]?.workloads?.[w.id] || {};
       return {
         key: eng.key,
+        lang: eng.label,
         label: eng.label,
+        group: eng.group,
         highlight: eng.highlight,
         value: Number(st.median ?? e[eng.key]?.[`${w.id}_ms`] ?? 0),
         min: Number(st.min ?? 0),
@@ -394,6 +397,7 @@ function buildWebsiteData(data) {
 
   suites.push({
     id: "cold_startup",
+    label: "Cold Startup",
     title: "Cold Process Startup (SELECT 1)",
     shortTitle: "Cold Startup",
     unit: "ms",
@@ -403,7 +407,9 @@ function buildWebsiteData(data) {
       const st = e[eng.key]?.cold_startup_ms || {};
       return {
         key: eng.key,
+        lang: eng.label,
         label: eng.label,
+        group: eng.group,
         highlight: eng.highlight,
         value: Number(st.median ?? 0),
         min: Number(st.min ?? 0),
@@ -415,6 +421,7 @@ function buildWebsiteData(data) {
 
   suites.push({
     id: "peak_rss",
+    label: "Peak RSS",
     title: "Isolated Process Peak RSS",
     shortTitle: "Peak RSS Memory",
     unit: "MiB",
@@ -422,7 +429,9 @@ function buildWebsiteData(data) {
     lowerIsBetter: true,
     rows: engines.map((eng) => ({
       key: eng.key,
+      lang: eng.label,
       label: eng.label,
+      group: eng.group,
       highlight: eng.highlight,
       value: Number(e[eng.key]?.peak_rss_mb ?? 0),
       peakRssKib: Number(e[eng.key]?.peak_rss_kib ?? 0)
@@ -431,6 +440,7 @@ function buildWebsiteData(data) {
 
   const meta = {
     package: "up.orm",
+    sourceUrl: "https://github.com/KennethanCeyer/up.orm/tree/main/benchmarks",
     headline:
       env.machineType && env.machineType !== "local"
         ? `GCP ${env.machineType} ORM Benchmarks`

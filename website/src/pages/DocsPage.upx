@@ -1,0 +1,34 @@
+import { DocsLayout } from 'wrapup'
+import { ORM_DOC_CHAPTERS, ORM_DOC_GROUPS } from '../data/docs.upx'
+
+export func DocsPage({ slug, navigate, theme }) {
+    const active = slug || "quick-start"
+    return <DocsLayout
+        chapters={ORM_DOC_CHAPTERS}
+        groups={ORM_DOC_GROUPS}
+        activeSlug={active}
+        docsBasePath="/docs"
+        navigate={navigate}
+        theme={theme}
+        editUrl="https://github.com/KennethanCeyer/up.orm/edit/main/website/src/data/docs.upx"
+        issueUrl="https://github.com/KennethanCeyer/up.orm/issues/new"
+        sidebarFooter={<div style={{ marginTop: "16px", paddingTop: "12px", borderTop: "1px solid var(--border-subtle)" }}>
+            <button type="button" className="docs-nav-btn" onClick={() => navigate("/guides")}>
+                <i className="ri-compass-3-line" style={{ marginRight: "8px" }} aria-hidden="true" />
+                <span>Cookbook Guides</span>
+            </button>
+            <button type="button" className="docs-nav-btn" onClick={() => navigate("/examples")}>
+                <i className="ri-gallery-line" style={{ marginRight: "8px" }} aria-hidden="true" />
+                <span>Runnable Examples</span>
+            </button>
+            <button type="button" className="docs-nav-btn" onClick={() => navigate("/playground")}>
+                <i className="ri-sliders-line" style={{ marginRight: "8px" }} aria-hidden="true" />
+                <span>SQL Playground</span>
+            </button>
+            <button type="button" className="docs-nav-btn" onClick={() => navigate("/reference/database")}>
+                <i className="ri-code-s-slash-line" style={{ marginRight: "8px" }} aria-hidden="true" />
+                <span>API Reference</span>
+            </button>
+        </div>}
+    />
+}
