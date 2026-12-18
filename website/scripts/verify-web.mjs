@@ -162,6 +162,7 @@ class CdpClient {
 
 async function launchChrome(chromeBin) {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "uporm-chrome-"));
+  const childEnv = { ...process.env, DBUS_SESSION_BUS_ADDRESS: "" };
   const proc = spawn(
     chromeBin,
     [
@@ -169,16 +170,19 @@ async function launchChrome(chromeBin) {
       "--no-sandbox",
       "--disable-gpu",
       "--disable-dev-shm-usage",
+      "--disable-extensions",
+      "--disable-background-networking",
+      "--no-first-run",
       "--remote-debugging-port=0",
       `--user-data-dir=${userDataDir}`,
       "about:blank"
     ],
-    { stdio: ["ignore", "pipe", "pipe"] }
+    { stdio: ["ignore", "pipe", "pipe"], env: childEnv }
   );
 
   const wsEndpoint = await new Promise((resolve, reject) => {
     let stderrBuf = "";
-    const timer = setTimeout(() => reject(new Error("Chrome failed to start in 15s:\n" + stderrBuf)), 15000);
+    const timer = setTimeout(() => reject(new Error("Chrome failed to start in 35s:\n" + stderrBuf)), 35000);
     proc.stderr.on("data", (chunk) => {
       stderrBuf += chunk.toString();
       const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
