@@ -15,7 +15,7 @@ func main() {
     # Single dialect-neutral QuerySpec IR
     qb = queryFrom("users", "u")
         .selectExpr(col("u.id"))
-        .selectExpr(fnStringAgg(col("u.name"), ",").asAlias("names"))
+        .selectExpr(fnStringAgg(col("u.name"), ",").alias("names"))
         .filter(col("u.email").ilike("%@uplang.dev"))
         .groupBy(["u.id"])
         .having(fnCountAll().gtInt(0))

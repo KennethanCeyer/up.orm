@@ -1,6 +1,6 @@
 # up.orm API Reference
 
-Complete API reference for `up.orm` covering 1379 exported symbols across 43 modules.
+Complete API reference for `up.orm` covering 1458 exported symbols across 43 modules.
 
 ## Modules
 
@@ -11,9 +11,9 @@ Complete API reference for `up.orm` covering 1379 exported symbols across 43 mod
 | [Declarative Schema Metadata](#schema-meta) | `src/schema/meta.up` | 48 | TableMeta, ColumnMeta, ForeignKeyMeta, IndexMeta (standard/partial/expression), CheckMeta, RelationMeta, and schema namespace descriptors. |
 | [Compile-Time @ Annotation Reflection & Validation](#schema-reflect) | `src/schema/reflect.up` | 18 | Compile-time @table/@column/@id/@deletedAt/@version/@relation reflection via reflect plus SchemaValidationResult rules. |
 | [SchemaRegistry & Field Encryption](#schema-registry) | `src/schema/registry.up` | 13 | Central SchemaRegistry, ChaCha20-Poly1305 AEAD @encrypted field sealing/unsealing, and insert/update value normalization. |
-| [SQL Expression AST & JSON/JSONB Combinators](#query-expr) | `src/query/expr.up` | 64 | Compositional Expr AST, binary/unary/aggregate builders, COUNT(DISTINCT), FILTER (WHERE), and dialect-portable JSON/JSONB (->, ->>, @>) helpers. |
+| [SQL Expression AST & JSON/JSONB Combinators](#query-expr) | `src/query/expr.up` | 90 | Compositional Expr AST, binary/unary/aggregate builders, COUNT(DISTINCT), FILTER (WHERE), and dialect-portable JSON/JSONB (->, ->>, @>) helpers. |
 | [CTEs, JOIN Specs & Window Functions](#query-cte-window) | `src/query/cte_window.up` | 18 | JoinSpec, OrderSpec, CteSpec, IncludeSpec, SetOpSpec, and analytical Window function builders (ROW_NUMBER, RANK, DENSE_RANK, LAG, LEAD, SUM, AVG). |
-| [SELECT QuerySpec IR, Fluent QueryBuilder & QueryableTable](#query-select) | `src/query/select.up` | 72 | Dialect-agnostic QuerySpec IR, derived-table subqueries, forward/backward keyset cursor pagination, soft-delete scopes, set operations, and QueryableTable. |
+| [SELECT QuerySpec IR, Fluent QueryBuilder & UpQueryProvider](#query-select) | `src/query/select.up` | 64 | Dialect-agnostic QuerySpec IR, derived-table subqueries, forward/backward keyset cursor pagination, soft-delete scopes, set operations, and UpQueryProvider. |
 | [Fluent DML Mutation Builders](#query-mutation) | `src/query/mutation.up` | 27 | Dialect-agnostic InsertBuilder, UpsertBuilder, UpdateBuilder, and DeleteBuilder specifications. |
 | [In-Memory Expression & Aggregate Evaluator](#query-eval) | `src/query/eval.up` | 8 | Pure-up SQL expression, LIKE/ILIKE, JSON/JSONB containment, and aggregate group evaluator powering MemoryDriver and upquery parity tests. |
 | [Native upquery SQL Pushdown](#upquery) | `src/upquery.up` | 34 | First-class @upqueryProvider SQL pushdown compiler lowering native up v0.4.2 upquery clauses into parameterized multi-dialect DbQuery pipelines. |
@@ -40,8 +40,8 @@ Complete API reference for `up.orm` covering 1379 exported symbols across 43 mod
 | [Multi-Database Constructors](#db-open) | `src/db/open.up` | 11 | Ergonomic constructors for Memory, SQLite, PostgreSQL, MySQL, MariaDB, MSSQL, Oracle, DuckDB, CockroachDB, LibSQL, and custom DbDriver instances. |
 | [RAII Transactions, Savepoints & Backoff Retry](#db-tx) | `src/db/tx.up` | 22 | RAII Transaction and SavepointScope guards with isolation levels and exponential-backoff deadlock / SQLSTATE 40001 / optimistic-lock retry. |
 | [CRUD, Batch Insert/Update, Upsert & Optimistic Locking](#db-mutations) | `src/db/mutations.up` | 19 | Hook-aware insert, batch insert, zero-boxing StmtBinder DML, portable upsert, optimistic-lock versioned updates, and atomic batchUpdate. |
-| [Relation Preloader (Batch IN & JOIN) & Nested Writes](#db-preload) | `src/db/preload.up` | 11 | N+1-free hasOne/hasMany/belongsTo/manyToMany preloader (Batch IN and single-query LEFT JOIN strategies), multi-level dot paths, and atomic createWithRelations/upsertWithRelations. |
-| [Fluent DbQuery, CursorPage, CursorStream & PreparedQuery](#db-query-handle) | `src/db/query_handle.up` | 87 | Fluent DbQuery executor, forward/backward keyset CursorPage pagination, bounded-memory CursorStream iterator, eachChunk, and reusable PreparedQuery. |
+| [Relation Preloader (Batch IN & JOIN) & Nested Writes](#db-preload) | `src/db/preload.up` | 12 | N+1-free hasOne/hasMany/belongsTo/manyToMany preloader (Batch IN and single-query LEFT JOIN strategies), multi-level dot paths, and atomic createWithRelations/upsertWithRelations. |
+| [Fluent DbQuery, QueryableTable, CursorPage, CursorStream & PreparedQuery](#db-query-handle) | `src/db/query_handle.up` | 147 | Fluent DbQuery and bound QueryableTable (db.table(...).join(...).select(...).execOne()) executors, keyset CursorPage pagination, CursorStream, eachChunk, and PreparedQuery. |
 | [Connection Pool, Statement LRU & Replica Router](#pool) | `src/pool.up` | 31 | upflow-safe ConnectionPool with RAII PoolLease, proactive healthCheckAll, idle eviction, PreparedStmtLru cache, and read/write ReplicaRouter. |
 | [Lifecycle Hooks, Slow-Query Tracing & Masked Logger](#hooks) | `src/hooks.up` | 43 | before/after Insert/Update/Delete hooks with cancellation plus structured JSON QueryLogger with slow-query callbacks and automatic sensitive parameter masking. |
 | [Schema Snapshots & O(T) AST Diff Engine](#migrations-graph) | `src/migrations/graph.up` | 32 | Normalized SchemaGraph (JSON/TOML) and O(T) merge AST Diff engine with rename detection, destructive safety guards, and Expand-Contract guidance. |
@@ -2418,10 +2418,10 @@ Deep-clone this Expr node so cloned queries own independent expression subtrees.
 
 Returns: Independent deep copy of this Expr.
 
-### `Expr.asAlias`
+### `Expr.alias`
 
 ```up
-func Expr.asAlias(name: str) -> Expr
+func Expr.alias(name: str) -> Expr
 ```
 
 Attach an output column alias (`AS alias`) and return self.
@@ -2561,6 +2561,19 @@ Parameters:
 
 Returns: Binary equality Expr.
 
+### `Expr.eqFloat`
+
+```up
+func Expr.eqFloat(v: float) -> Expr
+```
+
+Compare equality against a float parameter.
+
+Parameters:
+- `v`: Float value.
+
+Returns: Binary equality Expr.
+
 ### `Expr.eqStr`
 
 ```up
@@ -2586,6 +2599,84 @@ Parameters:
 - `v`: Boolean value.
 
 Returns: Binary equality Expr.
+
+### `Expr.neqVal`
+
+```up
+func Expr.neqVal(v: SqlValue) -> Expr
+```
+
+Compare inequality against a SqlValue parameter (`this <> $p`).
+
+Parameters:
+- `v`: Parameter value.
+
+Returns: Binary inequality Expr.
+
+### `Expr.neqInt`
+
+```up
+func Expr.neqInt(v: int) -> Expr
+```
+
+Compare inequality against an integer parameter.
+
+Parameters:
+- `v`: Integer value.
+
+Returns: Binary inequality Expr.
+
+### `Expr.neqFloat`
+
+```up
+func Expr.neqFloat(v: float) -> Expr
+```
+
+Compare inequality against a float parameter.
+
+Parameters:
+- `v`: Float value.
+
+Returns: Binary inequality Expr.
+
+### `Expr.neqStr`
+
+```up
+func Expr.neqStr(v: str) -> Expr
+```
+
+Compare inequality against a string parameter.
+
+Parameters:
+- `v`: String value.
+
+Returns: Binary inequality Expr.
+
+### `Expr.neqBool`
+
+```up
+func Expr.neqBool(v: bool) -> Expr
+```
+
+Compare inequality against a boolean parameter.
+
+Parameters:
+- `v`: Boolean value.
+
+Returns: Binary inequality Expr.
+
+### `Expr.gtVal`
+
+```up
+func Expr.gtVal(v: SqlValue) -> Expr
+```
+
+Compare greater-than against a SqlValue parameter.
+
+Parameters:
+- `v`: Parameter value.
+
+Returns: Binary comparison Expr.
 
 ### `Expr.gtInt`
 
@@ -2613,6 +2704,71 @@ Parameters:
 
 Returns: Binary comparison Expr.
 
+### `Expr.gtStr`
+
+```up
+func Expr.gtStr(v: str) -> Expr
+```
+
+Compare greater-than against a string parameter.
+
+Parameters:
+- `v`: String value.
+
+Returns: Binary comparison Expr.
+
+### `Expr.gteVal`
+
+```up
+func Expr.gteVal(v: SqlValue) -> Expr
+```
+
+Compare greater-than-or-equal against a SqlValue parameter.
+
+Parameters:
+- `v`: Parameter value.
+
+Returns: Binary comparison Expr.
+
+### `Expr.gteInt`
+
+```up
+func Expr.gteInt(v: int) -> Expr
+```
+
+Compare greater-than-or-equal against an integer parameter.
+
+Parameters:
+- `v`: Integer value.
+
+Returns: Binary comparison Expr.
+
+### `Expr.gteFloat`
+
+```up
+func Expr.gteFloat(v: float) -> Expr
+```
+
+Compare greater-than-or-equal against a float parameter.
+
+Parameters:
+- `v`: Float value.
+
+Returns: Binary comparison Expr.
+
+### `Expr.ltVal`
+
+```up
+func Expr.ltVal(v: SqlValue) -> Expr
+```
+
+Compare less-than against a SqlValue parameter.
+
+Parameters:
+- `v`: Parameter value.
+
+Returns: Binary comparison Expr.
+
 ### `Expr.ltInt`
 
 ```up
@@ -2626,10 +2782,75 @@ Parameters:
 
 Returns: Binary comparison Expr.
 
-### `Expr.andExpr`
+### `Expr.ltFloat`
 
 ```up
-func Expr.andExpr(rhs: Expr) -> Expr
+func Expr.ltFloat(v: float) -> Expr
+```
+
+Compare less-than against a float parameter.
+
+Parameters:
+- `v`: Float value.
+
+Returns: Binary comparison Expr.
+
+### `Expr.ltStr`
+
+```up
+func Expr.ltStr(v: str) -> Expr
+```
+
+Compare less-than against a string parameter.
+
+Parameters:
+- `v`: String value.
+
+Returns: Binary comparison Expr.
+
+### `Expr.lteVal`
+
+```up
+func Expr.lteVal(v: SqlValue) -> Expr
+```
+
+Compare less-than-or-equal against a SqlValue parameter.
+
+Parameters:
+- `v`: Parameter value.
+
+Returns: Binary comparison Expr.
+
+### `Expr.lteInt`
+
+```up
+func Expr.lteInt(v: int) -> Expr
+```
+
+Compare less-than-or-equal against an integer parameter.
+
+Parameters:
+- `v`: Integer value.
+
+Returns: Binary comparison Expr.
+
+### `Expr.lteFloat`
+
+```up
+func Expr.lteFloat(v: float) -> Expr
+```
+
+Compare less-than-or-equal against a float parameter.
+
+Parameters:
+- `v`: Float value.
+
+Returns: Binary comparison Expr.
+
+### `Expr.and`
+
+```up
+func Expr.and(rhs: Expr) -> Expr
 ```
 
 Combine two predicates with logical AND.
@@ -2639,10 +2860,10 @@ Parameters:
 
 Returns: Logical AND Expr.
 
-### `Expr.orExpr`
+### `Expr.or`
 
 ```up
-func Expr.orExpr(rhs: Expr) -> Expr
+func Expr.or(rhs: Expr) -> Expr
 ```
 
 Combine two predicates with logical OR.
@@ -2652,10 +2873,10 @@ Parameters:
 
 Returns: Logical OR Expr.
 
-### `Expr.notExpr`
+### `Expr.not`
 
 ```up
-func Expr.notExpr() -> Expr
+func Expr.not() -> Expr
 ```
 
 Negate this boolean predicate (`NOT this`).
@@ -2747,6 +2968,32 @@ Parameters:
 
 Returns: IN list Expr.
 
+### `Expr.inInts`
+
+```up
+func Expr.inInts(vals: List<int>) -> Expr
+```
+
+Build a parameterized `IN (...)` list predicate from integers.
+
+Parameters:
+- `vals`: Integer values.
+
+Returns: IN list Expr.
+
+### `Expr.inStrs`
+
+```up
+func Expr.inStrs(vals: List<str>) -> Expr
+```
+
+Build a parameterized `IN (...)` list predicate from strings.
+
+Parameters:
+- `vals`: String values.
+
+Returns: IN list Expr.
+
 ### `Expr.notInValues`
 
 ```up
@@ -2757,6 +3004,32 @@ Build a parameterized `NOT IN (...)` list predicate.
 
 Parameters:
 - `vals`: Parameter values.
+
+Returns: NOT IN list Expr.
+
+### `Expr.notInInts`
+
+```up
+func Expr.notInInts(vals: List<int>) -> Expr
+```
+
+Build a parameterized `NOT IN (...)` list predicate from integers.
+
+Parameters:
+- `vals`: Integer values.
+
+Returns: NOT IN list Expr.
+
+### `Expr.notInStrs`
+
+```up
+func Expr.notInStrs(vals: List<str>) -> Expr
+```
+
+Build a parameterized `NOT IN (...)` list predicate from strings.
+
+Parameters:
+- `vals`: String values.
 
 Returns: NOT IN list Expr.
 
@@ -2774,6 +3047,34 @@ Parameters:
 
 Returns: BETWEEN Expr.
 
+### `Expr.betweenInt`
+
+```up
+func Expr.betweenInt(low: int, high: int) -> Expr
+```
+
+Build a parameterized `BETWEEN low AND high` predicate for integers.
+
+Parameters:
+- `low`: Lower integer bound (inclusive).
+- `high`: Upper integer bound (inclusive).
+
+Returns: BETWEEN Expr.
+
+### `Expr.betweenFloat`
+
+```up
+func Expr.betweenFloat(low: float, high: float) -> Expr
+```
+
+Build a parameterized `BETWEEN low AND high` predicate for floats.
+
+Parameters:
+- `low`: Lower float bound (inclusive).
+- `high`: Upper float bound (inclusive).
+
+Returns: BETWEEN Expr.
+
 ### `Expr.like`
 
 ```up
@@ -2784,6 +3085,45 @@ Build a parameterized SQL `LIKE` pattern predicate.
 
 Parameters:
 - `pattern`: SQL LIKE pattern string (for example "%@uplang.dev").
+
+Returns: LIKE Expr.
+
+### `Expr.contains`
+
+```up
+func Expr.contains(substr: str) -> Expr
+```
+
+Build a parameterized `LIKE '%substr%'` substring match predicate.
+
+Parameters:
+- `substr`: Substring to match.
+
+Returns: LIKE Expr.
+
+### `Expr.startsWith`
+
+```up
+func Expr.startsWith(prefix: str) -> Expr
+```
+
+Build a parameterized `LIKE 'prefix%'` prefix match predicate.
+
+Parameters:
+- `prefix`: Prefix to match.
+
+Returns: LIKE Expr.
+
+### `Expr.endsWith`
+
+```up
+func Expr.endsWith(suffix: str) -> Expr
+```
+
+Build a parameterized `LIKE '%suffix'` suffix match predicate.
+
+Parameters:
+- `suffix`: Suffix to match.
 
 Returns: LIKE Expr.
 
@@ -2800,10 +3140,10 @@ Parameters:
 
 Returns: ILIKE Expr.
 
-### `Expr.castAs`
+### `Expr.cast`
 
 ```up
-func Expr.castAs(targetType: str) -> Expr
+func Expr.cast(targetType: str) -> Expr
 ```
 
 Build a SQL `CAST(this AS targetType)` expression.
@@ -3421,9 +3761,9 @@ Parameters:
 - `subqueryIdx`: Index into QuerySpec.subqueries for the right-hand SELECT query.
 
 <a id="query-select"></a>
-## SELECT QuerySpec IR, Fluent QueryBuilder & QueryableTable
+## SELECT QuerySpec IR, Fluent QueryBuilder & UpQueryProvider
 
-Dialect-agnostic QuerySpec IR, derived-table subqueries, forward/backward keyset cursor pagination, soft-delete scopes, set operations, and QueryableTable.
+Dialect-agnostic QuerySpec IR, derived-table subqueries, forward/backward keyset cursor pagination, soft-delete scopes, set operations, and UpQueryProvider.
 
 ### `QuerySpec`
 
@@ -3567,6 +3907,19 @@ Parameters:
 
 Returns: Self QueryBuilder.
 
+### `QueryBuilder.selectExprs`
+
+```up
+func QueryBuilder.selectExprs(exprs: List<Expr>) -> QueryBuilder
+```
+
+Append multiple Expr projections to the SELECT list in one call.
+
+Parameters:
+- `exprs`: List of projection expressions.
+
+Returns: Self QueryBuilder.
+
 ### `QueryBuilder.selectSubquery`
 
 ```up
@@ -3650,6 +4003,22 @@ Parameters:
 
 Returns: Self QueryBuilder.
 
+### `QueryBuilder.joinEq`
+
+```up
+func QueryBuilder.joinEq(table: str, alias: str, leftCol: str, rightCol: str) -> QueryBuilder
+```
+
+Append an equi-join `INNER JOIN table alias ON leftCol = rightCol`.
+
+Parameters:
+- `table`: Joined table name.
+- `alias`: Alias for joined table.
+- `leftCol`: Left join column name.
+- `rightCol`: Right join column name.
+
+Returns: Self QueryBuilder.
+
 ### `QueryBuilder.leftJoin`
 
 ```up
@@ -3662,6 +4031,22 @@ Parameters:
 - `table`: Joined table name.
 - `onExpr`: Join predicate expression.
 - `alias`: Optional alias for joined table.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.leftJoinEq`
+
+```up
+func QueryBuilder.leftJoinEq(table: str, alias: str, leftCol: str, rightCol: str) -> QueryBuilder
+```
+
+Append a left equi-join `LEFT JOIN table alias ON leftCol = rightCol`.
+
+Parameters:
+- `table`: Joined table name.
+- `alias`: Alias for joined table.
+- `leftCol`: Left join column name.
+- `rightCol`: Right join column name.
 
 Returns: Self QueryBuilder.
 
@@ -3749,6 +4134,19 @@ Parameters:
 
 Returns: Self QueryBuilder.
 
+### `QueryBuilder.and`
+
+```up
+func QueryBuilder.and(pred: Expr) -> QueryBuilder
+```
+
+Concise alias for `andWhere(pred)` appending an AND WHERE clause.
+
+Parameters:
+- `pred`: Boolean predicate expression.
+
+Returns: Self QueryBuilder.
+
 ### `QueryBuilder.orWhere`
 
 ```up
@@ -3756,6 +4154,19 @@ func QueryBuilder.orWhere(pred: Expr) -> QueryBuilder
 ```
 
 Combine a WHERE predicate with existing WHERE predicates using OR.
+
+Parameters:
+- `pred`: Boolean predicate expression.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.or`
+
+```up
+func QueryBuilder.or(pred: Expr) -> QueryBuilder
+```
+
+Concise alias for `orWhere(pred)` combining an OR WHERE predicate.
 
 Parameters:
 - `pred`: Boolean predicate expression.
@@ -3892,6 +4303,19 @@ Add an arbitrary expression to `ORDER BY`.
 Parameters:
 - `expr`: Expression to sort by (for example `fnSum(col("o.total"))`).
 - `dir`: SortDir.Asc or SortDir.Desc.
+
+Returns: Self QueryBuilder.
+
+### `QueryBuilder.orderByExprDesc`
+
+```up
+func QueryBuilder.orderByExprDesc(expr: Expr) -> QueryBuilder
+```
+
+Add an arbitrary expression to `ORDER BY ... DESC`.
+
+Parameters:
+- `expr`: Expression to sort descending.
 
 Returns: Self QueryBuilder.
 
@@ -4195,187 +4619,6 @@ Parameters:
 - `aliasName`: Derived table alias.
 
 Returns: QueryBuilder targeting the derived table.
-
-### `QueryableTable`
-
-```up
-class QueryableTable
-```
-
-First-class `upquery`-compatible pushdown source representing a database table.
-
-Fields:
-- `builder: QueryBuilder`
-
-### `QueryableTable.init`
-
-```up
-func QueryableTable.init(table: str, alias: str = "") -> QueryableTable
-```
-
-Create a QueryableTable bound to a table name and optional alias.
-
-Parameters:
-- `table`: Table name.
-- `alias`: Optional table alias.
-
-### `QueryableTable.toQuerySpec`
-
-```up
-func QueryableTable.toQuerySpec() -> QuerySpec
-```
-
-Return the accumulated QuerySpec IR.
-
-Returns: Underlying QuerySpec.
-
-### `QueryableTable.queryJoin`
-
-```up
-func QueryableTable.queryJoin(table: str, alias: str, leftCol: str, rightCol: str) -> QueryableTable
-```
-
-Push down an INNER JOIN clause.
-
-Parameters:
-- `table`: Joined table name.
-- `alias`: Joined table alias.
-- `leftCol`: Left join column.
-- `rightCol`: Right join column.
-
-Returns: Self QueryableTable.
-
-### `QueryableTable.queryLeftJoin`
-
-```up
-func QueryableTable.queryLeftJoin(table: str, alias: str, leftCol: str, rightCol: str) -> QueryableTable
-```
-
-Push down a LEFT OUTER JOIN clause.
-
-Parameters:
-- `table`: Joined table name.
-- `alias`: Joined table alias.
-- `leftCol`: Left join column.
-- `rightCol`: Right join column.
-
-Returns: Self QueryableTable.
-
-### `QueryableTable.queryCrossJoin`
-
-```up
-func QueryableTable.queryCrossJoin(table: str, alias: str) -> QueryableTable
-```
-
-Push down a CROSS JOIN clause.
-
-Parameters:
-- `table`: Joined table name.
-- `alias`: Joined table alias.
-
-Returns: Self QueryableTable.
-
-### `QueryableTable.queryWhere`
-
-```up
-func QueryableTable.queryWhere(pred: Expr) -> QueryableTable
-```
-
-Push down a WHERE predicate expression.
-
-Parameters:
-- `pred`: Filter predicate Expr.
-
-Returns: Self QueryableTable.
-
-### `QueryableTable.queryGroupBy`
-
-```up
-func QueryableTable.queryGroupBy(cols: List<str>) -> QueryableTable
-```
-
-Push down a GROUP BY key column list.
-
-Parameters:
-- `cols`: Grouping columns.
-
-Returns: Self QueryableTable.
-
-### `QueryableTable.queryHaving`
-
-```up
-func QueryableTable.queryHaving(pred: Expr) -> QueryableTable
-```
-
-Push down a HAVING group predicate.
-
-Parameters:
-- `pred`: Aggregate predicate Expr.
-
-Returns: Self QueryableTable.
-
-### `QueryableTable.queryOrderBy`
-
-```up
-func QueryableTable.queryOrderBy(expr: Expr, desc: bool = false) -> QueryableTable
-```
-
-Push down an ORDER BY key expression.
-
-Parameters:
-- `expr`: Sort key expression.
-- `desc`: True for descending order.
-
-Returns: Self QueryableTable.
-
-### `QueryableTable.queryDistinct`
-
-```up
-func QueryableTable.queryDistinct() -> QueryableTable
-```
-
-Push down a DISTINCT projection modifier.
-
-Returns: Self QueryableTable.
-
-### `QueryableTable.querySkip`
-
-```up
-func QueryableTable.querySkip(n: int) -> QueryableTable
-```
-
-Push down a SKIP (OFFSET) clause.
-
-Parameters:
-- `n`: Rows to skip.
-
-Returns: Self QueryableTable.
-
-### `QueryableTable.queryTake`
-
-```up
-func QueryableTable.queryTake(n: int) -> QueryableTable
-```
-
-Push down a TAKE (LIMIT) clause.
-
-Parameters:
-- `n`: Maximum rows to take.
-
-Returns: Self QueryableTable.
-
-### `QueryableTable.querySelect`
-
-```up
-func QueryableTable.querySelect(exprs: List<Expr>) -> QueryableTable
-```
-
-Push down a SELECT projection list.
-
-Parameters:
-- `exprs`: Projected expressions.
-
-Returns: Self QueryableTable.
 
 <a id="query-mutation"></a>
 ## Fluent DML Mutation Builders
@@ -12110,6 +12353,21 @@ Parameters:
 - `rel`: RelationMeta with kind ManyToMany and configured throughTable.
 - `parents`: Parent HydratedRows to hydrate in-place.
 
+### `qualifyParentExpr`
+
+```up
+func qualifyParentExpr(expr: Expr, parentTable: str, parentAlias: str) -> Expr
+```
+
+Rewrite unqualified or parent-table-qualified column references inside an Expr to `parentAlias` for JOIN preloading.
+
+Parameters:
+- `expr`: Source Expr subtree.
+- `parentTable`: Physical parent table name.
+- `parentAlias`: Active SQL alias for the parent table (`__p` or user alias).
+
+Returns: Cloned Expr with parent column references qualified by `parentAlias`.
+
 ### `Database.preloadViaJoin`
 
 ```up
@@ -12221,9 +12479,9 @@ Parameters:
 Returns: Parent ExecResult.
 
 <a id="db-query-handle"></a>
-## Fluent DbQuery, CursorPage, CursorStream & PreparedQuery
+## Fluent DbQuery, QueryableTable, CursorPage, CursorStream & PreparedQuery
 
-Fluent DbQuery executor, forward/backward keyset CursorPage pagination, bounded-memory CursorStream iterator, eachChunk, and reusable PreparedQuery.
+Fluent DbQuery and bound QueryableTable (db.table(...).join(...).select(...).execOne()) executors, keyset CursorPage pagination, CursorStream, eachChunk, and PreparedQuery.
 
 ### `CursorPage`
 
@@ -12395,6 +12653,14 @@ func DbQuery.selectExpr(expr: Expr) -> DbQuery
 
 Project an expression.
 
+### `DbQuery.selectExprs`
+
+```up
+func DbQuery.selectExprs(exprs: List<Expr>) -> DbQuery
+```
+
+Project multiple expressions in one call.
+
 ### `DbQuery.selectSubquery`
 
 ```up
@@ -12443,6 +12709,14 @@ func DbQuery.join(table: str, onExpr: Expr, aliasName: str = "") -> DbQuery
 
 Append an INNER JOIN.
 
+### `DbQuery.joinEq`
+
+```up
+func DbQuery.joinEq(table: str, aliasName: str, leftCol: str, rightCol: str) -> DbQuery
+```
+
+Append an equi-join `INNER JOIN table alias ON leftCol = rightCol`.
+
 ### `DbQuery.leftJoin`
 
 ```up
@@ -12450,6 +12724,14 @@ func DbQuery.leftJoin(table: str, onExpr: Expr, aliasName: str = "") -> DbQuery
 ```
 
 Append a LEFT JOIN.
+
+### `DbQuery.leftJoinEq`
+
+```up
+func DbQuery.leftJoinEq(table: str, aliasName: str, leftCol: str, rightCol: str) -> DbQuery
+```
+
+Append a left equi-join `LEFT JOIN table alias ON leftCol = rightCol`.
 
 ### `DbQuery.rightJoin`
 
@@ -12499,6 +12781,14 @@ func DbQuery.andWhere(pred: Expr) -> DbQuery
 
 Append an AND WHERE predicate.
 
+### `DbQuery.and`
+
+```up
+func DbQuery.and(pred: Expr) -> DbQuery
+```
+
+Concise alias for `andWhere(pred)`.
+
 ### `DbQuery.orWhere`
 
 ```up
@@ -12506,6 +12796,14 @@ func DbQuery.orWhere(pred: Expr) -> DbQuery
 ```
 
 Combine an OR WHERE predicate.
+
+### `DbQuery.or`
+
+```up
+func DbQuery.or(pred: Expr) -> DbQuery
+```
+
+Concise alias for `orWhere(pred)`.
 
 ### `DbQuery.whereInSubquery`
 
@@ -12586,6 +12884,14 @@ func DbQuery.orderByExpr(expr: Expr, dir: int = SortDir.Asc) -> DbQuery
 ```
 
 Add ORDER BY expression.
+
+### `DbQuery.orderByExprDesc`
+
+```up
+func DbQuery.orderByExprDesc(expr: Expr) -> DbQuery
+```
+
+Add descending ORDER BY expression.
 
 ### `DbQuery.limit`
 
@@ -12866,6 +13172,16 @@ Execute the query and return the full ResultSet.
 
 Returns: ResultSet.
 
+### `DbQuery.exec`
+
+```up
+func DbQuery.exec() -> ResultSet
+```
+
+Execute the query and return the full ResultSet (alias for `all()`).
+
+Returns: ResultSet.
+
 ### `DbQuery.eachRow`
 
 ```up
@@ -12897,6 +13213,16 @@ Execute the query with `LIMIT 1` and return the first Row or nil.
 
 Returns: First Row or nil.
 
+### `DbQuery.execFirst`
+
+```up
+func DbQuery.execFirst() -> Row?
+```
+
+Execute the query with `LIMIT 1` and return the first Row or nil (alias for `first()`).
+
+Returns: First Row or nil.
+
 ### `DbQuery.one`
 
 ```up
@@ -12904,6 +13230,16 @@ func DbQuery.one() -> Row
 ```
 
 Execute the query with `LIMIT 1` and return the single Row or throw NotFoundError.
+
+Returns: First Row.
+
+### `DbQuery.execOne`
+
+```up
+func DbQuery.execOne() -> Row
+```
+
+Execute the query with `LIMIT 1` and return the single Row or throw NotFoundError (alias for `one()`).
 
 Returns: First Row.
 
@@ -13008,6 +13344,428 @@ Parameters:
 
 Returns: ResultSet.
 
+### `QueryableTable`
+
+```up
+class QueryableTable
+```
+
+Concise fluent table query handle bound to a Database (`db.table("users", "u").join(...).groupBy(...).having(...).select(...).execOne()`).
+
+Fields:
+- `db: Database?`
+- `builder: QueryBuilder`
+
+### `QueryableTable.init`
+
+```up
+func QueryableTable.init(table: str, alias: str = "", db: Database? = nil) -> QueryableTable
+```
+
+Create a QueryableTable bound to a table name, optional alias, and optional Database handle.
+
+Parameters:
+- `table`: Table name.
+- `alias`: Optional table alias.
+- `db`: Optional bound Database for direct `.exec()` / `.execOne()` execution.
+
+### `QueryableTable.toQuerySpec`
+
+```up
+func QueryableTable.toQuerySpec() -> QuerySpec
+```
+
+Return the accumulated QuerySpec IR.
+
+Returns: Underlying QuerySpec.
+
+### `QueryableTable.requireDb`
+
+```up
+func QueryableTable.requireDb() -> Database
+```
+
+Require a bound Database handle before direct execution.
+
+### `QueryableTable.join`
+
+```up
+func QueryableTable.join(table: str, alias: str, leftCol: str, rightCol: str) -> QueryableTable
+```
+
+Append an equi-join `INNER JOIN table alias ON leftCol = rightCol`.
+
+### `QueryableTable.joinOn`
+
+```up
+func QueryableTable.joinOn(table: str, onExpr: Expr, alias: str = "") -> QueryableTable
+```
+
+Append an `INNER JOIN` with a custom `ON` predicate expression.
+
+### `QueryableTable.leftJoin`
+
+```up
+func QueryableTable.leftJoin(table: str, alias: str, leftCol: str, rightCol: str) -> QueryableTable
+```
+
+Append a left equi-join `LEFT JOIN table alias ON leftCol = rightCol`.
+
+### `QueryableTable.leftJoinOn`
+
+```up
+func QueryableTable.leftJoinOn(table: str, onExpr: Expr, alias: str = "") -> QueryableTable
+```
+
+Append a `LEFT JOIN` with a custom `ON` predicate expression.
+
+### `QueryableTable.rightJoin`
+
+```up
+func QueryableTable.rightJoin(table: str, alias: str, leftCol: str, rightCol: str) -> QueryableTable
+```
+
+Append a right equi-join `RIGHT JOIN table alias ON leftCol = rightCol`.
+
+### `QueryableTable.fullJoin`
+
+```up
+func QueryableTable.fullJoin(table: str, alias: str, leftCol: str, rightCol: str) -> QueryableTable
+```
+
+Append a full outer equi-join `FULL OUTER JOIN table alias ON leftCol = rightCol`.
+
+### `QueryableTable.crossJoin`
+
+```up
+func QueryableTable.crossJoin(table: str, alias: str = "") -> QueryableTable
+```
+
+Append a `CROSS JOIN table [alias]`.
+
+### `QueryableTable.filter`
+
+```up
+func QueryableTable.filter(pred: Expr) -> QueryableTable
+```
+
+Append a WHERE filter predicate.
+
+### `QueryableTable.and`
+
+```up
+func QueryableTable.and(pred: Expr) -> QueryableTable
+```
+
+Append an AND WHERE filter predicate.
+
+### `QueryableTable.or`
+
+```up
+func QueryableTable.or(pred: Expr) -> QueryableTable
+```
+
+Combine an OR WHERE filter predicate.
+
+### `QueryableTable.groupBy`
+
+```up
+func QueryableTable.groupBy(cols: List<str>) -> QueryableTable
+```
+
+Add GROUP BY columns.
+
+### `QueryableTable.groupByExpr`
+
+```up
+func QueryableTable.groupByExpr(expr: Expr) -> QueryableTable
+```
+
+Add a GROUP BY expression.
+
+### `QueryableTable.having`
+
+```up
+func QueryableTable.having(pred: Expr) -> QueryableTable
+```
+
+Add a HAVING aggregate predicate.
+
+### `QueryableTable.orderBy`
+
+```up
+func QueryableTable.orderBy(expr: Expr, desc: bool = false) -> QueryableTable
+```
+
+Add an ORDER BY expression (set `desc = true` for descending order).
+
+### `QueryableTable.orderByDesc`
+
+```up
+func QueryableTable.orderByDesc(expr: Expr) -> QueryableTable
+```
+
+Add a descending ORDER BY expression.
+
+### `QueryableTable.orderByCol`
+
+```up
+func QueryableTable.orderByCol(colName: str, desc: bool = false) -> QueryableTable
+```
+
+Add an ORDER BY column by name (set `desc = true` for descending order).
+
+### `QueryableTable.distinct`
+
+```up
+func QueryableTable.distinct() -> QueryableTable
+```
+
+Apply SELECT DISTINCT.
+
+### `QueryableTable.skip`
+
+```up
+func QueryableTable.skip(n: int) -> QueryableTable
+```
+
+Skip the first `n` rows (`OFFSET n`).
+
+### `QueryableTable.offset`
+
+```up
+func QueryableTable.offset(n: int) -> QueryableTable
+```
+
+Alias for `skip(n)`.
+
+### `QueryableTable.take`
+
+```up
+func QueryableTable.take(n: int) -> QueryableTable
+```
+
+Limit the maximum returned rows (`LIMIT n`).
+
+### `QueryableTable.limit`
+
+```up
+func QueryableTable.limit(n: int) -> QueryableTable
+```
+
+Alias for `take(n)`.
+
+### `QueryableTable.paginate`
+
+```up
+func QueryableTable.paginate(page: int, pageSize: int) -> QueryableTable
+```
+
+Apply 1-based offset pagination.
+
+### `QueryableTable.select`
+
+```up
+func QueryableTable.select(exprs: List<Expr>) -> QueryableTable
+```
+
+Project a list of Expr items (`col("u.name").alias("name")`, `fnSum(...)`, etc.).
+
+### `QueryableTable.selectCols`
+
+```up
+func QueryableTable.selectCols(cols: List<str>) -> QueryableTable
+```
+
+Project column names by string (`["u.id", "u.name"]`).
+
+### `QueryableTable.selectExpr`
+
+```up
+func QueryableTable.selectExpr(expr: Expr) -> QueryableTable
+```
+
+Append a single Expr projection.
+
+### `QueryableTable.include`
+
+```up
+func QueryableTable.include(relName: str, strategy: int = IncludeStrategy.BatchIn) -> QueryableTable
+```
+
+Eagerly include a declared relation.
+
+### `QueryableTable.includeJoin`
+
+```up
+func QueryableTable.includeJoin(relName: str) -> QueryableTable
+```
+
+Eagerly include a relation via single-query LEFT JOIN.
+
+### `QueryableTable.preload`
+
+```up
+func QueryableTable.preload(relName: str) -> QueryableTable
+```
+
+Preload a relation via batched `IN (...)`.
+
+### `QueryableTable.withTrashed`
+
+```up
+func QueryableTable.withTrashed() -> QueryableTable
+```
+
+Include soft-deleted rows.
+
+### `QueryableTable.onlyTrashed`
+
+```up
+func QueryableTable.onlyTrashed() -> QueryableTable
+```
+
+Restrict to soft-deleted rows only.
+
+### `QueryableTable.timeout`
+
+```up
+func QueryableTable.timeout(ms: int) -> QueryableTable
+```
+
+Set a per-query timeout in milliseconds.
+
+### `QueryableTable.toSql`
+
+```up
+func QueryableTable.toSql() -> CompiledSql
+```
+
+Compile this query to SQL + bound parameters without executing.
+
+Returns: CompiledSql for the active Database dialect.
+
+### `QueryableTable.explain`
+
+```up
+func QueryableTable.explain() -> ExplainPlan
+```
+
+Inspect the database execution plan (`EXPLAIN` / `EXPLAIN QUERY PLAN`).
+
+Returns: Structured ExplainPlan.
+
+### `QueryableTable.explainAnalyze`
+
+```up
+func QueryableTable.explainAnalyze() -> ExplainPlan
+```
+
+Execute `EXPLAIN ANALYZE` capturing live execution timing.
+
+Returns: Structured ExplainPlan.
+
+### `QueryableTable.exec`
+
+```up
+func QueryableTable.exec() -> ResultSet
+```
+
+Execute the query and return the full ResultSet.
+
+Returns: ResultSet.
+
+### `QueryableTable.all`
+
+```up
+func QueryableTable.all() -> ResultSet
+```
+
+Execute the query and return the full ResultSet (alias for `exec()`).
+
+Returns: ResultSet.
+
+### `QueryableTable.execOne`
+
+```up
+func QueryableTable.execOne() -> Row
+```
+
+Execute the query with `LIMIT 1` and return the single Row or throw NotFoundError.
+
+Returns: First Row.
+
+### `QueryableTable.one`
+
+```up
+func QueryableTable.one() -> Row
+```
+
+Execute the query with `LIMIT 1` and return the single Row or throw NotFoundError (alias for `execOne()`).
+
+Returns: First Row.
+
+### `QueryableTable.execFirst`
+
+```up
+func QueryableTable.execFirst() -> Row?
+```
+
+Execute the query with `LIMIT 1` and return the first Row or nil.
+
+Returns: First Row or nil.
+
+### `QueryableTable.first`
+
+```up
+func QueryableTable.first() -> Row?
+```
+
+Execute the query with `LIMIT 1` and return the first Row or nil (alias for `execFirst()`).
+
+Returns: First Row or nil.
+
+### `QueryableTable.count`
+
+```up
+func QueryableTable.count() -> int
+```
+
+Execute a `SELECT COUNT(*)` aggregate using the current filters/joins.
+
+Returns: Matching row count.
+
+### `QueryableTable.exists`
+
+```up
+func QueryableTable.exists() -> bool
+```
+
+Return true when at least one row matches the query.
+
+Returns: True if matching rows exist.
+
+### `QueryableTable.eachRow`
+
+```up
+func QueryableTable.eachRow(onRow: (RowReader) -> nil) -> nil
+```
+
+Stream every matching row directly through a zero-copy RowReader callback.
+
+Parameters:
+- `onRow`: Callback invoked once per result row.
+
+### `QueryableTable.allWithRelations`
+
+```up
+func QueryableTable.allWithRelations() -> List<HydratedRow>
+```
+
+Execute the query and eagerly hydrate all requested `.include()`/`.preload()` relations.
+
+Returns: List of HydratedRow objects.
+
 ### `Database.query`
 
 ```up
@@ -13028,13 +13786,13 @@ Returns: Fluent DbQuery instance.
 func Database.table(name: str, alias: str = "") -> QueryableTable
 ```
 
-Return a first-class `upquery`-compatible QueryableTable source for SQL pushdown.
+Return a concise fluent QueryableTable bound to this Database (`db.table("users", "u").join(...).select(...).execOne()`).
 
 Parameters:
 - `name`: Table name.
 - `alias`: Optional table alias.
 
-Returns: QueryableTable pushdown handle.
+Returns: Bound QueryableTable handle.
 
 ### `Database.execQueryable`
 
@@ -13045,7 +13803,7 @@ func Database.execQueryable(qt: QueryableTable) -> ResultSet
 Compile and execute a `QueryableTable` pushdown query directly against the database.
 
 Parameters:
-- `qt`: QueryableTable carrying accumulated `upquery` clauses.
+- `qt`: QueryableTable carrying accumulated query clauses.
 
 Returns: ResultSet from SQL pushdown execution.
 
@@ -13089,6 +13847,48 @@ Parameters:
 - `alias`: Optional alias.
 
 Returns: DbQuery bound to the active transaction.
+
+### `Transaction.table`
+
+```up
+func Transaction.table(name: str, alias: str = "") -> QueryableTable
+```
+
+Start a concise fluent QueryableTable inside this transaction (always routed to primary).
+
+Parameters:
+- `name`: Table name.
+- `alias`: Optional alias.
+
+Returns: Bound QueryableTable handle.
+
+### `Transaction.findById`
+
+```up
+func Transaction.findById(table: str, id: int) -> Row?
+```
+
+Look up a single row by integer primary key inside this transaction.
+
+Parameters:
+- `table`: Target table name.
+- `id`: Integer primary key value.
+
+Returns: Matching Row or nil.
+
+### `Transaction.findByPk`
+
+```up
+func Transaction.findByPk(table: str, pkVal: SqlValue) -> Row?
+```
+
+Look up a single row by arbitrary primary key inside this transaction.
+
+Parameters:
+- `table`: Target table name.
+- `pkVal`: Primary key SqlValue.
+
+Returns: Matching Row or nil.
 
 <a id="pool"></a>
 ## Connection Pool, Statement LRU & Replica Router

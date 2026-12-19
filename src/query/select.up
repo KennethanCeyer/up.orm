@@ -1,4 +1,4 @@
-# up.orm: QuerySpec IR, Fluent SELECT QueryBuilder, Derived Tables, Keyset Pagination, and QueryableTable
+# up.orm: QuerySpec IR, Fluent SELECT QueryBuilder, Derived Tables, Keyset Pagination, and UpQueryProvider contract
 
 import { LockMode, SqlValue } from types
 import {
@@ -175,6 +175,17 @@ class QueryBuilder {
         return this
     }
 
+    ## Append multiple Expr projections to the SELECT list in one call.
+    ##
+    ## @param exprs List of projection expressions.
+    ## @return Self QueryBuilder.
+    func selectExprs(exprs: List<Expr>) -> QueryBuilder {
+        for i in range(len(exprs)) {
+            this.spec.selects.push(exprs[i])
+        }
+        return this
+    }
+
     ## Append a scalar subquery projection `(SELECT ...) AS alias`.
     ##
     ## @param sub Nested QueryBuilder.
@@ -244,6 +255,17 @@ class QueryBuilder {
         return this
     }
 
+    ## Append an equi-join `INNER JOIN table alias ON leftCol = rightCol`.
+    ##
+    ## @param table Joined table name.
+    ## @param alias Alias for joined table.
+    ## @param leftCol Left join column name.
+    ## @param rightCol Right join column name.
+    ## @return Self QueryBuilder.
+    func joinEq(table: str, alias: str, leftCol: str, rightCol: str) -> QueryBuilder {
+        return this.join(table, col(leftCol).eq(col(rightCol)), alias)
+    }
+
     ## Append a `LEFT JOIN table [alias] ON onExpr`.
     ##
     ## @param table Joined table name.
@@ -253,6 +275,17 @@ class QueryBuilder {
     func leftJoin(table: str, onExpr: Expr, alias: str = "") -> QueryBuilder {
         this.spec.joins.push(JoinSpec(JoinKind.Left, table, alias, onExpr))
         return this
+    }
+
+    ## Append a left equi-join `LEFT JOIN table alias ON leftCol = rightCol`.
+    ##
+    ## @param table Joined table name.
+    ## @param alias Alias for joined table.
+    ## @param leftCol Left join column name.
+    ## @param rightCol Right join column name.
+    ## @return Self QueryBuilder.
+    func leftJoinEq(table: str, alias: str, leftCol: str, rightCol: str) -> QueryBuilder {
+        return this.leftJoin(table, col(leftCol).eq(col(rightCol)), alias)
     }
 
     ## Append a `RIGHT JOIN table [alias] ON onExpr`.
@@ -316,6 +349,14 @@ class QueryBuilder {
         return this
     }
 
+    ## Concise alias for `andWhere(pred)` appending an AND WHERE clause.
+    ##
+    ## @param pred Boolean predicate expression.
+    ## @return Self QueryBuilder.
+    func and(pred: Expr) -> QueryBuilder {
+        return this.andWhere(pred)
+    }
+
     ## Combine a WHERE predicate with existing WHERE predicates using OR.
     ##
     ## @param pred Boolean predicate expression.
@@ -333,6 +374,14 @@ class QueryBuilder {
         combined = binExpr("OR", cur.clone(), pred.clone())
         this.spec.wheres = [combined]
         return this
+    }
+
+    ## Concise alias for `orWhere(pred)` combining an OR WHERE predicate.
+    ##
+    ## @param pred Boolean predicate expression.
+    ## @return Self QueryBuilder.
+    func or(pred: Expr) -> QueryBuilder {
+        return this.orWhere(pred)
     }
 
     ## Add a `WHERE colName IN (SELECT ...)` subquery predicate.
@@ -442,6 +491,14 @@ class QueryBuilder {
     func orderByExpr(expr: Expr, dir: int = SortDir.Asc) -> QueryBuilder {
         this.spec.orderBy.push(OrderSpec(expr, dir))
         return this
+    }
+
+    ## Add an arbitrary expression to `ORDER BY ... DESC`.
+    ##
+    ## @param expr Expression to sort descending.
+    ## @return Self QueryBuilder.
+    func orderByExprDesc(expr: Expr) -> QueryBuilder {
+        return this.orderByExpr(expr, SortDir.Desc)
     }
 
     ## Limit the maximum number of returned rows (`LIMIT n`).
@@ -719,136 +776,4 @@ func queryFromSubquery(sub: QueryBuilder, aliasName: str) -> QueryBuilder {
 interface UpQueryProvider {
     ## Return the underlying QuerySpec IR accumulated by `upquery` clause pushdown.
     func toQuerySpec() -> QuerySpec
-}
-
-## First-class `upquery`-compatible pushdown source representing a database table.
-class QueryableTable : UpQueryProvider {
-    builder: QueryBuilder
-
-    ## Create a QueryableTable bound to a table name and optional alias.
-    ##
-    ## @param table Table name.
-    ## @param alias Optional table alias.
-    func init(table: str, alias: str = "") {
-        this.builder = QueryBuilder(table, alias)
-    }
-
-    ## Return the accumulated QuerySpec IR.
-    ##
-    ## @return Underlying QuerySpec.
-    override func toQuerySpec() -> QuerySpec {
-        return this.builder.spec
-    }
-
-    ## Push down an INNER JOIN clause.
-    ##
-    ## @param table Joined table name.
-    ## @param alias Joined table alias.
-    ## @param leftCol Left join column.
-    ## @param rightCol Right join column.
-    ## @return Self QueryableTable.
-    func queryJoin(table: str, alias: str, leftCol: str, rightCol: str) -> QueryableTable {
-        this.builder.join(table, col(leftCol).eq(col(rightCol)), alias)
-        return this
-    }
-
-    ## Push down a LEFT OUTER JOIN clause.
-    ##
-    ## @param table Joined table name.
-    ## @param alias Joined table alias.
-    ## @param leftCol Left join column.
-    ## @param rightCol Right join column.
-    ## @return Self QueryableTable.
-    func queryLeftJoin(table: str, alias: str, leftCol: str, rightCol: str) -> QueryableTable {
-        this.builder.leftJoin(table, col(leftCol).eq(col(rightCol)), alias)
-        return this
-    }
-
-    ## Push down a CROSS JOIN clause.
-    ##
-    ## @param table Joined table name.
-    ## @param alias Joined table alias.
-    ## @return Self QueryableTable.
-    func queryCrossJoin(table: str, alias: str) -> QueryableTable {
-        this.builder.crossJoin(table, alias)
-        return this
-    }
-
-    ## Push down a WHERE predicate expression.
-    ##
-    ## @param pred Filter predicate Expr.
-    ## @return Self QueryableTable.
-    func queryWhere(pred: Expr) -> QueryableTable {
-        this.builder.filter(pred)
-        return this
-    }
-
-    ## Push down a GROUP BY key column list.
-    ##
-    ## @param cols Grouping columns.
-    ## @return Self QueryableTable.
-    func queryGroupBy(cols: List<str>) -> QueryableTable {
-        this.builder.groupBy(cols)
-        return this
-    }
-
-    ## Push down a HAVING group predicate.
-    ##
-    ## @param pred Aggregate predicate Expr.
-    ## @return Self QueryableTable.
-    func queryHaving(pred: Expr) -> QueryableTable {
-        this.builder.having(pred)
-        return this
-    }
-
-    ## Push down an ORDER BY key expression.
-    ##
-    ## @param expr Sort key expression.
-    ## @param desc True for descending order.
-    ## @return Self QueryableTable.
-    func queryOrderBy(expr: Expr, desc: bool = false) -> QueryableTable {
-        if desc {
-            this.builder.orderByExpr(expr, SortDir.Desc)
-        } else {
-            this.builder.orderByExpr(expr, SortDir.Asc)
-        }
-        return this
-    }
-
-    ## Push down a DISTINCT projection modifier.
-    ##
-    ## @return Self QueryableTable.
-    func queryDistinct() -> QueryableTable {
-        this.builder.distinct()
-        return this
-    }
-
-    ## Push down a SKIP (OFFSET) clause.
-    ##
-    ## @param n Rows to skip.
-    ## @return Self QueryableTable.
-    func querySkip(n: int) -> QueryableTable {
-        this.builder.skip(n)
-        return this
-    }
-
-    ## Push down a TAKE (LIMIT) clause.
-    ##
-    ## @param n Maximum rows to take.
-    ## @return Self QueryableTable.
-    func queryTake(n: int) -> QueryableTable {
-        this.builder.take(n)
-        return this
-    }
-
-    ## Push down a SELECT projection list.
-    ##
-    ## @param exprs Projected expressions.
-    ## @return Self QueryableTable.
-    func querySelect(exprs: List<Expr>) -> QueryableTable {
-        for i in range(len(exprs)) {
-            this.builder.selectExpr(exprs[i])
-        }
-        return this
-    }
 }

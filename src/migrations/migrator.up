@@ -281,7 +281,7 @@ class MigrationLock {
         if !this.acquired { return }
         this.acquired = false
         try {
-            _ = this.db.deleteWhere(MIGRATION_LOCK_TABLE, col("id").eqInt(1).andExpr(col("owner").eqStr(this.ownerId)))
+            _ = this.db.deleteWhere(MIGRATION_LOCK_TABLE, col("id").eqInt(1).and(col("owner").eqStr(this.ownerId)))
             dk = this.db.dialectKind()
             nativeSql = this.nativeReleaseSql(dk)
             if len(nativeSql) > 0 && !this.db.router.primary.supportsStructuredExec() {

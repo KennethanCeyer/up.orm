@@ -486,19 +486,19 @@ test "core: JOINs, GROUP BY, HAVING, Aggregates, Window Functions, CTE, Subqueri
 
     # 1. upquery-equivalent 3-way JOIN + LEFT JOIN + WHERE + GROUP BY + HAVING + ORDER BY + SKIP/TAKE
     qt = db.table("users", "u")
-        .queryJoin("orders", "o", "u.id", "o.user_id")
-        .queryLeftJoin("payments", "p", "o.id", "p.order_id")
-        .queryWhere(col("u.active").eqBool(true))
-        .queryGroupBy(["u.id", "u.user_name"])
-        .queryHaving(fnSum(col("o.total")).gtFloat(1000.0))
-        .queryOrderBy(fnSum(col("o.total")), true)
-        .querySkip(0)
-        .queryTake(20)
-        .querySelect([
-            col("u.id").asAlias("user_id"),
-            col("u.user_name").asAlias("name"),
-            fnSum(col("o.total")).asAlias("total_spend"),
-            fnCount(col("o.id")).asAlias("order_cnt")
+        .join("orders", "o", "u.id", "o.user_id")
+        .leftJoin("payments", "p", "o.id", "p.order_id")
+        .filter(col("u.active").eqBool(true))
+        .groupBy(["u.id", "u.user_name"])
+        .having(fnSum(col("o.total")).gtFloat(1000.0))
+        .orderBy(fnSum(col("o.total")), true)
+        .skip(0)
+        .take(20)
+        .select([
+            col("u.id").alias("user_id"),
+            col("u.user_name").alias("name"),
+            fnSum(col("o.total")).alias("total_spend"),
+            fnCount(col("o.id")).alias("order_cnt")
         ])
     aggRs = db.execQueryable(qt)
     assertEq(aggRs.rowCount(), 1)
@@ -518,8 +518,8 @@ test "core: JOINs, GROUP BY, HAVING, Aggregates, Window Functions, CTE, Subqueri
         .withCte("big_orders", cteSub)
         .selectExpr(col("user_id"))
         .selectExpr(col("total"))
-        .selectExpr(winRowNumber([col("user_id")], [col("total")], [SortDir.Desc]).asAlias("rn"))
-        .selectExpr(winSum(col("total"), [col("user_id")], [col("total")], [SortDir.Desc]).asAlias("run_total"))
+        .selectExpr(winRowNumber([col("user_id")], [col("total")], [SortDir.Desc]).alias("rn"))
+        .selectExpr(winSum(col("total"), [col("user_id")], [col("total")], [SortDir.Desc]).alias("run_total"))
         .orderBy("user_id")
         .orderByDesc("total")
         .all()

@@ -365,7 +365,7 @@ import { dialectFor } from up.orm
 func main() {
     q = queryFrom("accounts", "a")
         .select(["a.id"])
-        .selectExpr(fnJsonExtract(col("a.settings"), "$.region").asAlias("region"))
+        .selectExpr(fnJsonExtract(col("a.settings"), "$.region").alias("region"))
         .filter(col("a.active").eqBool(true))
         .orderByDesc("a.id")
         .limit(5)

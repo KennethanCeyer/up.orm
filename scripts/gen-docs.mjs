@@ -96,8 +96,8 @@ const MODULE_META = [
     id: "query-select",
     group: "Query & upquery",
     file: "query/select.up",
-    title: "SELECT QuerySpec IR, Fluent QueryBuilder & QueryableTable",
-    summary: "Dialect-agnostic QuerySpec IR, derived-table subqueries, forward/backward keyset cursor pagination, soft-delete scopes, set operations, and QueryableTable."
+    title: "SELECT QuerySpec IR, Fluent QueryBuilder & UpQueryProvider",
+    summary: "Dialect-agnostic QuerySpec IR, derived-table subqueries, forward/backward keyset cursor pagination, soft-delete scopes, set operations, and UpQueryProvider."
   },
   {
     id: "query-mutation",
@@ -292,8 +292,8 @@ const MODULE_META = [
     id: "db-query-handle",
     group: "Transactions, Pools & Hooks",
     file: "db/query_handle.up",
-    title: "Fluent DbQuery, CursorPage, CursorStream & PreparedQuery",
-    summary: "Fluent DbQuery executor, forward/backward keyset CursorPage pagination, bounded-memory CursorStream iterator, eachChunk, and reusable PreparedQuery."
+    title: "Fluent DbQuery, QueryableTable, CursorPage, CursorStream & PreparedQuery",
+    summary: "Fluent DbQuery and bound QueryableTable (db.table(...).join(...).select(...).execOne()) executors, keyset CursorPage pagination, CursorStream, eachChunk, and PreparedQuery."
   },
   {
     id: "pool",

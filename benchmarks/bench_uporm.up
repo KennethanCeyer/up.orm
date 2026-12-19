@@ -257,9 +257,9 @@ func runWorkload2(db: Database, acc: BenchAcc) -> float {
 func runWorkload3(db: Database, acc: BenchAcc) -> float {
     aggStmt = db.query("users", "u")
         .select(["u.region"])
-        .selectExpr(fnCount(col("o.id")).asAlias("order_cnt"))
-        .selectExpr(fnSum(col("o.amount_cents")).asAlias("gross_cents"))
-        .selectExpr(fnSum(col("p.settled_cents")).asAlias("settled_cents"))
+        .selectExpr(fnCount(col("o.id")).alias("order_cnt"))
+        .selectExpr(fnSum(col("o.amount_cents")).alias("gross_cents"))
+        .selectExpr(fnSum(col("p.settled_cents")).alias("settled_cents"))
         .join("orders", col("u.id").eq(col("o.user_id")), "o")
         .leftJoin("payments", col("o.id").eq(col("p.order_id")), "p")
         .filter(col("u.active").eqInt(1))

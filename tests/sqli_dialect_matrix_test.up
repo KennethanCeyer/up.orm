@@ -155,8 +155,8 @@ test "6-dialect SQL snapshot matrix: SQLite, PostgreSQL, MySQL, MSSQL, DuckDB, O
 
     # 1. JSON/JSONB operators (->, ->>, @>) across all 6 dialects
     qJson = queryFrom("events")
-        .selectExpr(fnJsonArrow(col("payload"), "meta").asAlias("m"))
-        .selectExpr(fnJsonArrowText(col("payload"), "tier").asAlias("t"))
+        .selectExpr(fnJsonArrow(col("payload"), "meta").alias("m"))
+        .selectExpr(fnJsonArrowText(col("payload"), "tier").alias("t"))
         .filter(fnJsonContains(col("payload"), "{\"tier\":\"gold\"}"))
         .spec
 
@@ -199,10 +199,10 @@ test "6-dialect SQL snapshot matrix: SQLite, PostgreSQL, MySQL, MSSQL, DuckDB, O
     assertTrue(dOracle.compileUpsert("users", uCols, uVals, ["id"], ["name"]).sql.contains("MERGE INTO \"users\" AS t USING (SELECT :1 AS \"id\", :2 AS \"name\" FROM DUAL)"))
 
     # 3. CTE + Derived Table + Window Frame + Keyset Cursor + Set Ops (EXCEPT vs Oracle MINUS)
-    sub = queryFrom("orders").select(["user_id"]).selectExpr(fnSum(col("total")).asAlias("spent")).groupBy(["user_id"])
+    sub = queryFrom("orders").select(["user_id"]).selectExpr(fnSum(col("total")).alias("spent")).groupBy(["user_id"])
     qComplex = queryFromSubquery(sub, "agg")
         .select(["user_id", "spent"])
-        .selectExpr(winRowNumber(List<Expr>(), [col("spent")], [SortDir.Desc]).withFrame("ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW").asAlias("rn"))
+        .selectExpr(winRowNumber(List<Expr>(), [col("spent")], [SortDir.Desc]).withFrame("ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW").alias("rn"))
         .afterCursor("user_id", sqlInt(10), 25, false)
         .forUpdate()
         .skipLocked()

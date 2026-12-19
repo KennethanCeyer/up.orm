@@ -12,7 +12,7 @@ import {
     sqlInt
 } from types
 import { ColumnMeta, RelationKind, RelationMeta, TableMeta } from schema.meta
-import { IncludeStrategy, col, tcol } from query.expr
+import { Expr, ExprKind, IncludeStrategy, col, tcol } from query.expr
 import { IncludeSpec } from query.cte_window
 import { QueryBuilder, QuerySpec } from query.select
 import { Database } from db.client
@@ -190,6 +190,25 @@ func Database.preloadManyToMany(rel: RelationMeta, parents: List<HydratedRow>) {
     }
 }
 
+## Rewrite unqualified or parent-table-qualified column references inside an Expr to `parentAlias` for JOIN preloading.
+##
+## @param expr Source Expr subtree.
+## @param parentTable Physical parent table name.
+## @param parentAlias Active SQL alias for the parent table (`__p` or user alias).
+## @return Cloned Expr with parent column references qualified by `parentAlias`.
+func qualifyParentExpr(expr: Expr, parentTable: str, parentAlias: str) -> Expr {
+    e = expr.clone()
+    if e.kind == ExprKind.Column && (len(e.tableName) == 0 || e.tableName == parentTable) {
+        e.tableName = parentAlias
+    }
+    if e.left != nil { e.left = qualifyParentExpr(e.left as Expr, parentTable, parentAlias) }
+    if e.right != nil { e.right = qualifyParentExpr(e.right as Expr, parentTable, parentAlias) }
+    if e.extra != nil { e.extra = qualifyParentExpr(e.extra as Expr, parentTable, parentAlias) }
+    if e.filterExpr != nil { e.filterExpr = qualifyParentExpr(e.filterExpr as Expr, parentTable, parentAlias) }
+    for i in range(len(e.args)) { e.args[i] = qualifyParentExpr(e.args[i], parentTable, parentAlias) }
+    return e
+}
+
 ## Eagerly load a single direct relation (`HasOne`, `HasMany`, or `BelongsTo`) via a single SQL `LEFT JOIN` query (`IncludeStrategy.Join`).
 ##
 ## @param spec Base QuerySpec targeting the parent table.
@@ -214,15 +233,15 @@ func Database.preloadViaJoin(spec: QuerySpec, rel: RelationMeta) -> List<Hydrate
     tAlias = "__r"
 
     qb = QueryBuilder(spec.table, pAlias)
-    for i in range(len(pCols)) { _ = qb.selectExpr(tcol(pAlias, pCols[i]).asAlias("__p_" + pCols[i])) }
-    for i in range(len(tCols)) { _ = qb.selectExpr(tcol(tAlias, tCols[i]).asAlias("__r_" + tCols[i])) }
+    for i in range(len(pCols)) { _ = qb.selectExpr(tcol(pAlias, pCols[i]).alias("__p_" + pCols[i])) }
+    for i in range(len(tCols)) { _ = qb.selectExpr(tcol(tAlias, tCols[i]).alias("__r_" + tCols[i])) }
     if rel.kind == RelationKind.BelongsTo {
         _ = qb.leftJoin(rel.targetTable, tcol(pAlias, rel.foreignKey).eq(tcol(tAlias, rel.localKey)), tAlias)
     } else {
         _ = qb.leftJoin(rel.targetTable, tcol(pAlias, rel.localKey).eq(tcol(tAlias, rel.foreignKey)), tAlias)
     }
-    for wi in range(len(spec.wheres)) { _ = qb.filter(spec.wheres[wi].clone()) }
-    for oi in range(len(spec.orderBy)) { _ = qb.orderByExpr(spec.orderBy[oi].expr.clone(), spec.orderBy[oi].dir) }
+    for wi in range(len(spec.wheres)) { _ = qb.filter(qualifyParentExpr(spec.wheres[wi], spec.table, pAlias)) }
+    for oi in range(len(spec.orderBy)) { _ = qb.orderByExpr(qualifyParentExpr(spec.orderBy[oi].expr, spec.table, pAlias), spec.orderBy[oi].dir) }
     qb.spec.includeSoftDeleted = spec.includeSoftDeleted
     qb.spec.onlySoftDeleted = spec.onlySoftDeleted
     joinedRs = this.executeQuerySpec(qb.spec)

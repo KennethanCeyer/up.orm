@@ -187,9 +187,73 @@ Grace | 1100 | 1`
                 id: "expressiveness-mechanics",
                 heading: "Portable SQL Composition Without Dropping to Strings",
                 paragraphs: [
-                    "QueryBuilder and DbQuery represent every SQL clause as a structured AST (QuerySpec). That means dialect-specific rewrites happen automatically at compile time:",
+                    "QueryBuilder, DbQuery, and the bound table handle `db.table(name, alias)` represent every SQL clause as a structured AST (QuerySpec). That means dialect-specific rewrites happen automatically at compile time:",
                     "Aggregate FILTER (WHERE ...) compiles natively on PostgreSQL, SQLite 3.30+, and DuckDB, and rewrites transparently to SUM(CASE WHEN ... THEN expr ELSE NULL END) on MySQL, MSSQL, and Oracle. EXCEPT rewrites to MINUS on Oracle, and fnJsonExtract adapts across PostgreSQL #>>, MySQL JSON_UNQUOTE(JSON_EXTRACT), MSSQL/Oracle JSON_VALUE, and SQLite json_extract."
                 ]
+            },
+            {
+                id: "concise-table-joins",
+                heading: "Concise Fluent Joins & Grouping with db.table()",
+                paragraphs: [
+                    "For concise multi-table joins and grouped projections without repeating `col(a).eq(col(b))` or multiple `.selectExpr(...)` calls, chain `.join()`, `.groupBy()`, `.having()`, `.select([...])`, and `.execOne()` directly on `db.table(name, alias)`."
+                ],
+                codeTitle: "table_join_having.up",
+                codeLang: "up",
+                runnable: true,
+                code: `import {
+    ColumnMeta,
+    SqlType,
+    TableMeta,
+    col,
+    dbSqlite,
+    fnSum,
+    sqlFloat,
+    sqlInt,
+    sqlStr
+} from up.orm
+
+func main() {
+    users = TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64).primaryKey(true))
+        .addColumn(ColumnMeta("userName", "user_name", SqlType.Str))
+    orders = TableMeta("Order", "orders")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64).primaryKey(true))
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64).references("users", "id"))
+        .addColumn(ColumnMeta("total", "total", SqlType.Float64))
+
+    with dbSqlite(":memory:") as db {
+        db.registerTable(users)
+        db.registerTable(orders)
+        db.syncSchema()
+        u1 = db.insert("users", {"user_name": sqlStr("Alice")}).lastInsertId
+        _ = db.insert("orders", {"user_id": sqlInt(u1), "total": sqlFloat(750.0)})
+        _ = db.insert("orders", {"user_id": sqlInt(u1), "total": sqlFloat(500.0)})
+
+        top = db.table("users", "u")
+            .join("orders", "o", "u.id", "o.user_id")
+            .groupBy(["u.id", "u.user_name"])
+            .having(fnSum(col("o.total")).gtFloat(1000.0))
+            .select([
+                col("u.user_name").alias("name"),
+                fnSum(col("o.total")).alias("spend")
+            ])
+            .execOne()
+        print("Top spender:", top.getStr("name"), "| spend:", top.getFloat("spend"))
+    }
+}`,
+                sqlOutput: {
+                    dialect: "SQLite / PostgreSQL",
+                    sql: `SELECT "u"."user_name" AS "name", SUM("o"."total") AS "spend"
+FROM "users" AS "u"
+INNER JOIN "orders" AS "o" ON ("u"."id" = "o"."user_id")
+GROUP BY "u"."id", "u"."user_name"
+HAVING (SUM("o"."total") > $1)
+LIMIT 1`,
+                    params: "[1000.0]",
+                    columns: ["name", "spend"],
+                    rows: [["Alice", "1250.0"]],
+                    stdout: "Top spender: Alice | spend: 1250"
+                }
             },
             {
                 id: "analytical-code",
@@ -235,8 +299,8 @@ func main() {
         # 1. Conditional aggregation with FILTER (WHERE ...)
         agg = db.query("deals")
             .select(["team"])
-            .selectExpr(fnSum(col("amount")).filterWhere(col("stage").eqStr("won")).asAlias("won_sum"))
-            .selectExpr(fnCount(col("id")).filterWhere(col("stage").eqStr("lost")).asAlias("lost_cnt"))
+            .selectExpr(fnSum(col("amount")).filterWhere(col("stage").eqStr("won")).alias("won_sum"))
+            .selectExpr(fnCount(col("id")).filterWhere(col("stage").eqStr("lost")).alias("lost_cnt"))
             .groupBy(["team"])
             .one()
         print("Won sum:", agg.getInt("won_sum"), "| Lost count:", agg.getInt("lost_cnt"))
@@ -244,8 +308,8 @@ func main() {
         # 2. Rolling 2-day window frame + JSON path extraction
         winRs = db.query("deals")
             .select(["day"])
-            .selectExpr(winSum(col("amount"), [col("team")], [col("day")], [SortDir.Asc]).withFrame("ROWS BETWEEN 1 PRECEDING AND CURRENT ROW").asAlias("rolling"))
-            .selectExpr(fnJsonExtract(col("meta"), "$.tier").asAlias("tier"))
+            .selectExpr(winSum(col("amount"), [col("team")], [col("day")], [SortDir.Asc]).withFrame("ROWS BETWEEN 1 PRECEDING AND CURRENT ROW").alias("rolling"))
+            .selectExpr(fnJsonExtract(col("meta"), "$.tier").alias("tier"))
             .orderBy("day")
             .all()
         print("Day 3 rolling:", winRs.rows[2].getInt("rolling"), "| tier:", winRs.rows[2].getStr("tier"))

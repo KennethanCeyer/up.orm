@@ -115,7 +115,7 @@ test "integrity: composite PK, composite FK cascade/update, and granular constra
         assertEq(invAfterUpd.getStr("sku"), "WIDGET-B")
 
         # ON DELETE CASCADE removes dependent inventory rows automatically
-        _ = db.deleteWhere("products", col("tenant_id").eqInt(1).andExpr(col("sku").eqStr("WIDGET-B")))
+        _ = db.deleteWhere("products", col("tenant_id").eqInt(1).and(col("sku").eqStr("WIDGET-B")))
         assertEq(db.query("inventory").count(), 0)
     }
 

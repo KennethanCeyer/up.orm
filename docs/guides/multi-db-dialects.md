@@ -34,8 +34,8 @@ import { dialectFor } from up.orm
 func main() {
     q = queryFrom("users", "u")
         .select(["u.id"])
-        .selectExpr(fnStringAgg(col("u.name"), ", ").asAlias("names"))
-        .selectExpr(fnJsonExtract(col("u.meta"), "$.plan").asAlias("plan"))
+        .selectExpr(fnStringAgg(col("u.name"), ", ").alias("names"))
+        .selectExpr(fnJsonExtract(col("u.meta"), "$.plan").alias("plan"))
         .filter(col("u.email").ilike("%@uplang.dev"))
         .groupBy(["u.id"])
         .having(fnCountAll().gtInt(1))

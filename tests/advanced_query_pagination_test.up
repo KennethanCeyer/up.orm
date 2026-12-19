@@ -260,7 +260,7 @@ test "derived tables (fromSubquery) & JSON/JSONB (->, ->>, @>) parity across SQL
         # Derived table: aggregate by region, then filter derived table for sum >= 300
         inner = queryFrom("events")
             .select(["region"])
-            .selectExpr(fnSum(col("amount")).asAlias("total"))
+            .selectExpr(fnSum(col("amount")).alias("total"))
             .groupBy(["region"])
         outer = db.query("")
             .fromSubquery(inner, "regional")
@@ -306,7 +306,7 @@ test "derived tables (fromSubquery) & JSON/JSONB (->, ->>, @>) parity across SQL
             assertEq(objMiss.rowCount(), 0)
             typeMiss = db.query("events").filter(col("payload").jsonContains("[1,2]")).all()
             assertEq(typeMiss.rowCount(), 0)
-            arrowProj = db.query("events").selectExpr(col("payload").jsonArrow("nested").asAlias("n")).filter(col("id").eqInt(5)).all()
+            arrowProj = db.query("events").selectExpr(col("payload").jsonArrow("nested").alias("n")).filter(col("id").eqInt(5)).all()
             assertEq(arrowProj.rowCount(), 1)
         }
 

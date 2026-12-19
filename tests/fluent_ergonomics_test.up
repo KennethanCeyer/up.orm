@@ -1,0 +1,295 @@
+# up.orm: Concise fluent API tests (db.table chaining, Expr combinators, DbQuery/QueryBuilder & Transaction helpers)
+
+import {
+    ColumnMeta,
+    IncludeStrategy,
+    QueryableTable,
+    RelationKind,
+    RelationMeta,
+    Row,
+    RowReader,
+    SqlType,
+    TableMeta,
+    col,
+    dbSqlite,
+    fnCount,
+    fnSum,
+    queryFrom,
+    sqlBool,
+    sqlFloat,
+    sqlInt,
+    sqlStr
+} from src.mod
+
+func setupFluentSchema() -> TableMeta {
+    users = TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64).primaryKey(true))
+        .addColumn(ColumnMeta("userName", "user_name", SqlType.Str))
+        .addColumn(ColumnMeta("score", "score", SqlType.Float64))
+        .addColumn(ColumnMeta("active", "active", SqlType.Bool))
+        .addColumn(ColumnMeta("role", "role", SqlType.Str))
+        .addColumn(ColumnMeta("deletedAt", "deleted_at", SqlType.TimestampTz, true).softDelete())
+        .addRelation(RelationMeta("orders", RelationKind.HasMany, "Order", "orders", "id", "user_id"))
+    return users
+}
+
+func setupOrdersSchema() -> TableMeta {
+    return TableMeta("Order", "orders")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64).primaryKey(true))
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64).references("users", "id", "CASCADE"))
+        .addColumn(ColumnMeta("total", "total", SqlType.Float64))
+        .addColumn(ColumnMeta("status", "status", SqlType.Str))
+}
+
+test "fluent: concise db.table().join().groupBy().having().select().execOne() chaining" {
+    with dbSqlite(":memory:") as db {
+        db.registerTable(setupFluentSchema())
+        db.registerTable(setupOrdersSchema())
+        db.syncSchema()
+
+        u1 = db.insert("users", {"user_name": sqlStr("Alice"), "score": sqlFloat(95.5), "active": sqlBool(true), "role": sqlStr("admin")}).lastInsertId
+        u2 = db.insert("users", {"user_name": sqlStr("Bob"), "score": sqlFloat(72.0), "active": sqlBool(true), "role": sqlStr("member")}).lastInsertId
+        u3 = db.insert("users", {"user_name": sqlStr("Carol"), "score": sqlFloat(40.0), "active": sqlBool(false), "role": sqlStr("guest")}).lastInsertId
+
+        _ = db.insert("orders", {"user_id": sqlInt(u1), "total": sqlFloat(750.0), "status": sqlStr("paid")})
+        _ = db.insert("orders", {"user_id": sqlInt(u1), "total": sqlFloat(500.0), "status": sqlStr("paid")})
+        _ = db.insert("orders", {"user_id": sqlInt(u2), "total": sqlFloat(300.0), "status": sqlStr("pending")})
+        _ = db.insert("orders", {"user_id": sqlInt(u3), "total": sqlFloat(50.0), "status": sqlStr("cancelled")})
+
+        # Exact concise fluent chain with .join / .groupBy / .having / .select / .alias / .execOne
+        top = db.table("users", "u")
+            .join("orders", "o", "u.id", "o.user_id")
+            .groupBy(["u.id", "u.user_name"])
+            .having(fnSum(col("o.total")).gtFloat(1000.0))
+            .select([
+                col("u.user_name").alias("name"),
+                fnSum(col("o.total")).alias("spend")
+            ])
+            .execOne()
+        assertEq(top.getStr("name"), "Alice")
+        assertTrue(top.getFloat("spend") > 1249.0 && top.getFloat("spend") < 1251.0)
+
+        # Direct execution variants on db.table(...)
+        allRs = db.table("users", "u")
+            .leftJoin("orders", "o", "u.id", "o.user_id")
+            .filter(col("u.active").eqBool(true))
+            .and(col("u.score").gteFloat(70.0))
+            .groupByExpr(col("u.id"))
+            .orderByDesc(fnSum(col("o.total")))
+            .select([col("u.user_name").alias("name"), fnCount(col("o.id")).alias("cnt")])
+            .exec()
+        assertEq(allRs.rowCount(), 2)
+        assertEq(allRs.rows[0].getStr("name"), "Alice")
+        assertEq(allRs.rows[0].getInt("cnt"), 2)
+
+        # all / one / first / execFirst / count / exists / eachRow / toSql / explain / explainAnalyze
+        assertEq(db.table("users").filter(col("active").eqBool(true)).count(), 2)
+        assertTrue(db.table("users").filter(col("user_name").eqStr("Alice")).exists())
+        assertTrue(!db.table("users").filter(col("user_name").eqStr("Missing")).exists())
+        assertEq(db.table("users").filter(col("user_name").eqStr("Bob")).one().getStr("role"), "member")
+        assertTrue(db.table("users").filter(col("user_name").eqStr("Missing")).first() == nil)
+        assertEq((db.table("users").orderByCol("id", false).execFirst() as Row).getStr("user_name"), "Alice")
+        assertEq(db.table("users").orderByCol("id", true).selectCols(["id", "user_name"]).all().rows[0].getStr("user_name"), "Carol")
+
+        # distinct, skip/offset, take/limit, paginate, timeout, selectExpr, joinOn, leftJoinOn, or, orderBy
+        page = db.table("users")
+            .distinct()
+            .filter(col("role").eqStr("admin"))
+            .or(col("role").eqStr("member"))
+            .orderBy(col("id"), false)
+            .skip(0)
+            .offset(0)
+            .take(5)
+            .limit(5)
+            .paginate(1, 2)
+            .timeout(5000)
+            .selectExpr(col("user_name").alias("uname"))
+            .exec()
+        assertEq(page.rowCount(), 2)
+
+        # SQL compilation & EXPLAIN on QueryableTable
+        compiled = db.table("users", "u")
+            .joinOn("orders", col("u.id").eq(col("o.user_id")), "o")
+            .leftJoinOn("orders", col("u.id").eq(col("o2.user_id")), "o2")
+            .selectCols(["u.id"])
+            .toSql()
+        assertTrue(compiled.sql.contains("INNER JOIN"))
+        assertTrue(compiled.sql.contains("LEFT JOIN"))
+
+        plan = db.table("users").filter(col("id").eqInt(u1)).explain()
+        assertTrue(len(plan.lines) > 0)
+        planA = db.table("users").filter(col("id").eqInt(u1)).explainAnalyze()
+        assertTrue(len(planA.lines) > 0)
+
+        # rightJoin / fullJoin / crossJoin SQL generation on QueryableTable
+        rjSql = db.table("users", "u").rightJoin("orders", "o", "u.id", "o.user_id").toSql().sql
+        assertTrue(rjSql.contains("RIGHT JOIN"))
+        fjSql = db.table("users", "u").fullJoin("orders", "o", "u.id", "o.user_id").toSql().sql
+        assertTrue(fjSql.contains("FULL OUTER JOIN"))
+        cjSql = db.table("users", "u").crossJoin("orders", "o").toSql().sql
+        assertTrue(cjSql.contains("CROSS JOIN"))
+
+        # eachRow streaming on QueryableTable
+        seenIds = List<int>()
+        db.table("users").selectCols(["id"]).eachRow(func(rr: RowReader) {
+            seenIds.push(rr.intAt(0))
+        })
+        assertEq(len(seenIds), 3)
+
+        # include / preload / includeJoin / allWithRelations + softDelete withTrashed / onlyTrashed
+        hydBatch = db.table("users").preload("orders").orderByCol("id").allWithRelations()
+        assertEq(len(hydBatch), 3)
+        assertEq(len(hydBatch[0].relation("orders")), 2)
+
+        hydInc = db.table("users").include("orders", IncludeStrategy.BatchIn).orderByCol("id").allWithRelations()
+        assertEq(len(hydInc[0].relation("orders")), 2)
+
+        hydJoin = db.table("users").includeJoin("orders").orderByCol("id").allWithRelations()
+        assertEq(len(hydJoin[0].relation("orders")), 2)
+        hydJoin2 = db.table("users").includeJoin("orders").filter(col("users.active").eqBool(true)).orderByCol("users.id").allWithRelations()
+        assertEq(len(hydJoin2), 2)
+
+        _ = db.delete("users", sqlInt(u3))
+        assertEq(db.table("users").count(), 2)
+        assertEq(db.table("users").withTrashed().count(), 3)
+        assertEq(db.table("users").onlyTrashed().count(), 1)
+
+        # Unbound QueryableTable throws a clear error on direct exec
+        unboundThrew = false
+        try {
+            _ = QueryableTable("users").exec()
+        } catch e {
+            unboundThrew = e.message().contains("not bound")
+        }
+        assertTrue(unboundThrew)
+    }
+}
+
+test "fluent: Expr complete typed combinators (and/or/not/cast/alias, neq/gte/lte, inInts/inStrs, between, string match)" {
+    with dbSqlite(":memory:") as db {
+        db.registerTable(setupFluentSchema())
+        db.syncSchema()
+
+        _ = db.insert("users", {"user_name": sqlStr("Alice"), "score": sqlFloat(95.5), "active": sqlBool(true), "role": sqlStr("admin")})
+        _ = db.insert("users", {"user_name": sqlStr("Bob"), "score": sqlFloat(72.0), "active": sqlBool(true), "role": sqlStr("member")})
+        _ = db.insert("users", {"user_name": sqlStr("Alicia"), "score": sqlFloat(85.0), "active": sqlBool(false), "role": sqlStr("editor")})
+        _ = db.insert("users", {"user_name": sqlStr("Dave"), "score": sqlFloat(60.0), "active": sqlBool(true), "role": sqlStr("guest")})
+
+        # eqFloat, neqInt, neqFloat, neqStr, neqBool, neqVal
+        assertEq(db.table("users").filter(col("score").eqFloat(95.5)).count(), 1)
+        assertEq(db.table("users").filter(col("id").neqInt(1)).count(), 3)
+        assertEq(db.table("users").filter(col("score").neqFloat(95.5)).count(), 3)
+        assertEq(db.table("users").filter(col("role").neqStr("guest")).count(), 3)
+        assertEq(db.table("users").filter(col("active").neqBool(false)).count(), 3)
+        assertEq(db.table("users").filter(col("role").neqVal(sqlStr("admin"))).count(), 3)
+
+        # gtVal, gtStr, gteVal, gteInt, gteFloat, ltVal, ltFloat, ltStr, lteVal, lteInt, lteFloat
+        assertEq(db.table("users").filter(col("id").gtVal(sqlInt(2))).count(), 2)
+        assertEq(db.table("users").filter(col("user_name").gtStr("Bob")).count(), 1)
+        assertEq(db.table("users").filter(col("id").gteVal(sqlInt(3))).count(), 2)
+        assertEq(db.table("users").filter(col("id").gteInt(3)).count(), 2)
+        assertEq(db.table("users").filter(col("score").gteFloat(85.0)).count(), 2)
+        assertEq(db.table("users").filter(col("id").ltVal(sqlInt(3))).count(), 2)
+        assertEq(db.table("users").filter(col("score").ltFloat(75.0)).count(), 2)
+        assertEq(db.table("users").filter(col("user_name").ltStr("Bob")).count(), 2)
+        assertEq(db.table("users").filter(col("id").lteVal(sqlInt(2))).count(), 2)
+        assertEq(db.table("users").filter(col("id").lteInt(2)).count(), 2)
+        assertEq(db.table("users").filter(col("score").lteFloat(72.0)).count(), 2)
+
+        # inInts, inStrs, notInInts, notInStrs
+        assertEq(db.table("users").filter(col("id").inInts([1, 3])).count(), 2)
+        assertEq(db.table("users").filter(col("role").inStrs(["admin", "editor"])).count(), 2)
+        assertEq(db.table("users").filter(col("id").notInInts([1, 3])).count(), 2)
+        assertEq(db.table("users").filter(col("role").notInStrs(["guest"])).count(), 3)
+
+        # betweenInt, betweenFloat
+        assertEq(db.table("users").filter(col("id").betweenInt(2, 3)).count(), 2)
+        assertEq(db.table("users").filter(col("score").betweenFloat(70.0, 90.0)).count(), 2)
+
+        # contains, startsWith, endsWith
+        assertEq(db.table("users").filter(col("user_name").contains("lic")).count(), 2)
+        assertEq(db.table("users").filter(col("user_name").startsWith("Ali")).count(), 2)
+        assertEq(db.table("users").filter(col("user_name").endsWith("ve")).count(), 1)
+
+        # and / or / not / cast / alias
+        combo = db.table("users")
+            .filter(col("active").eqBool(true).and(col("score").gteFloat(70.0)).or(col("role").eqStr("editor")))
+            .filter(col("role").eqStr("guest").not())
+            .orderByCol("id")
+            .select([col("id").cast("TEXT").alias("id_txt"), col("user_name").alias("name")])
+            .exec()
+        assertEq(combo.rowCount(), 3)
+        assertEq(combo.rows[0].getStr("id_txt"), "1")
+        assertEq(combo.rows[0].getStr("name"), "Alice")
+    }
+}
+
+test "fluent: DbQuery / QueryBuilder symmetry (joinEq/leftJoinEq/selectExprs/and/or/orderByExprDesc/exec/execOne/execFirst) & Transaction helpers" {
+    with dbSqlite(":memory:") as db {
+        db.registerTable(setupFluentSchema())
+        db.registerTable(setupOrdersSchema())
+        db.syncSchema()
+
+        with db.tx() as tx {
+            u1 = tx.insert("users", {"user_name": sqlStr("Alice"), "score": sqlFloat(90.0), "active": sqlBool(true), "role": sqlStr("admin")}).lastInsertId
+            u2 = tx.insert("users", {"user_name": sqlStr("Bob"), "score": sqlFloat(80.0), "active": sqlBool(true), "role": sqlStr("member")}).lastInsertId
+            _ = tx.insert("orders", {"user_id": sqlInt(u1), "total": sqlFloat(400.0), "status": sqlStr("paid")})
+            _ = tx.insert("orders", {"user_id": sqlInt(u2), "total": sqlFloat(150.0), "status": sqlStr("paid")})
+
+            # Transaction.findById, Transaction.findByPk, Transaction.table
+            rById = tx.findById("users", u1)
+            assertTrue(rById != nil)
+            assertEq((rById as Row).getStr("user_name"), "Alice")
+
+            rByPk = tx.findByPk("users", sqlInt(u2))
+            assertTrue(rByPk != nil)
+            assertEq((rByPk as Row).getStr("user_name"), "Bob")
+
+            topInTx = tx.table("users", "u")
+                .join("orders", "o", "u.id", "o.user_id")
+                .groupBy(["u.id", "u.user_name"])
+                .orderByDesc(fnSum(col("o.total")))
+                .select([col("u.user_name").alias("name"), fnSum(col("o.total")).alias("spend")])
+                .execOne()
+            assertEq(topInTx.getStr("name"), "Alice")
+            tx.commit()
+        }
+
+        # DbQuery: joinEq, leftJoinEq, selectExprs, and, or, orderByExprDesc, exec, execOne, execFirst
+        rs = db.query("users", "u")
+            .joinEq("orders", "o", "u.id", "o.user_id")
+            .filter(col("u.active").eqBool(true))
+            .and(col("u.score").gteFloat(75.0))
+            .or(col("u.role").eqStr("admin"))
+            .groupBy(["u.id", "u.user_name"])
+            .orderByExprDesc(fnSum(col("o.total")))
+            .selectExprs([col("u.user_name").alias("name"), fnSum(col("o.total")).alias("spend")])
+            .exec()
+        assertEq(rs.rowCount(), 2)
+        assertEq(rs.rows[0].getStr("name"), "Alice")
+
+        oneRow = db.query("users", "u")
+            .leftJoinEq("orders", "o", "u.id", "o.user_id")
+            .filter(col("u.user_name").eqStr("Bob"))
+            .selectExprs([col("u.user_name").alias("name"), col("o.total").alias("amt")])
+            .execOne()
+        assertEq(oneRow.getStr("name"), "Bob")
+
+        firstRow = db.query("users").filter(col("user_name").eqStr("Alice")).execFirst()
+        assertTrue(firstRow != nil)
+
+        # Standalone QueryBuilder symmetry
+        qb = queryFrom("users", "u")
+            .joinEq("orders", "o", "u.id", "o.user_id")
+            .leftJoinEq("orders", "o2", "u.id", "o2.user_id")
+            .filter(col("u.active").eqBool(true))
+            .and(col("u.score").gtFloat(50.0))
+            .or(col("u.role").eqStr("admin"))
+            .orderByExprDesc(col("u.score"))
+            .selectExprs([col("u.id").alias("uid")])
+        sql = db.dialect().compileSelect(qb.spec).sql
+        assertTrue(sql.contains("INNER JOIN"))
+        assertTrue(sql.contains("LEFT JOIN"))
+        assertTrue(sql.contains("DESC"))
+    }
+}

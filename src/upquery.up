@@ -275,7 +275,7 @@ class UpQueryTranslator {
             fnName = node["fn"] as str
             sub = this.translateExpr(node["expr"], lamArg)
             if fnName == "!" {
-                return sub.notExpr()
+                return sub.not()
             }
             if fnName == "-" {
                 e = Expr(ExprKind.Unary)

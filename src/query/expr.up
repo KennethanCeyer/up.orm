@@ -149,7 +149,7 @@ class Expr {
     ##
     ## @param name Alias identifier.
     ## @return Self Expr.
-    func asAlias(name: str) -> Expr {
+    func alias(name: str) -> Expr {
         this.alias = name
         return this
     }
@@ -220,6 +220,12 @@ class Expr {
     ## @return Binary equality Expr.
     func eqInt(v: int) -> Expr { return binExpr("=", this, paramExpr(sqlInt(v))) }
 
+    ## Compare equality against a float parameter.
+    ##
+    ## @param v Float value.
+    ## @return Binary equality Expr.
+    func eqFloat(v: float) -> Expr { return binExpr("=", this, paramExpr(sqlFloat(v))) }
+
     ## Compare equality against a string parameter.
     ##
     ## @param v String value.
@@ -231,6 +237,42 @@ class Expr {
     ## @param v Boolean value.
     ## @return Binary equality Expr.
     func eqBool(v: bool) -> Expr { return binExpr("=", this, paramExpr(sqlBool(v))) }
+
+    ## Compare inequality against a SqlValue parameter (`this <> $p`).
+    ##
+    ## @param v Parameter value.
+    ## @return Binary inequality Expr.
+    func neqVal(v: SqlValue) -> Expr { return binExpr("<>", this, paramExpr(v)) }
+
+    ## Compare inequality against an integer parameter.
+    ##
+    ## @param v Integer value.
+    ## @return Binary inequality Expr.
+    func neqInt(v: int) -> Expr { return binExpr("<>", this, paramExpr(sqlInt(v))) }
+
+    ## Compare inequality against a float parameter.
+    ##
+    ## @param v Float value.
+    ## @return Binary inequality Expr.
+    func neqFloat(v: float) -> Expr { return binExpr("<>", this, paramExpr(sqlFloat(v))) }
+
+    ## Compare inequality against a string parameter.
+    ##
+    ## @param v String value.
+    ## @return Binary inequality Expr.
+    func neqStr(v: str) -> Expr { return binExpr("<>", this, paramExpr(sqlStr(v))) }
+
+    ## Compare inequality against a boolean parameter.
+    ##
+    ## @param v Boolean value.
+    ## @return Binary inequality Expr.
+    func neqBool(v: bool) -> Expr { return binExpr("<>", this, paramExpr(sqlBool(v))) }
+
+    ## Compare greater-than against a SqlValue parameter.
+    ##
+    ## @param v Parameter value.
+    ## @return Binary comparison Expr.
+    func gtVal(v: SqlValue) -> Expr { return binExpr(">", this, paramExpr(v)) }
 
     ## Compare greater-than against an integer parameter.
     ##
@@ -244,28 +286,88 @@ class Expr {
     ## @return Binary comparison Expr.
     func gtFloat(v: float) -> Expr { return binExpr(">", this, paramExpr(sqlFloat(v))) }
 
+    ## Compare greater-than against a string parameter.
+    ##
+    ## @param v String value.
+    ## @return Binary comparison Expr.
+    func gtStr(v: str) -> Expr { return binExpr(">", this, paramExpr(sqlStr(v))) }
+
+    ## Compare greater-than-or-equal against a SqlValue parameter.
+    ##
+    ## @param v Parameter value.
+    ## @return Binary comparison Expr.
+    func gteVal(v: SqlValue) -> Expr { return binExpr(">=", this, paramExpr(v)) }
+
+    ## Compare greater-than-or-equal against an integer parameter.
+    ##
+    ## @param v Integer value.
+    ## @return Binary comparison Expr.
+    func gteInt(v: int) -> Expr { return binExpr(">=", this, paramExpr(sqlInt(v))) }
+
+    ## Compare greater-than-or-equal against a float parameter.
+    ##
+    ## @param v Float value.
+    ## @return Binary comparison Expr.
+    func gteFloat(v: float) -> Expr { return binExpr(">=", this, paramExpr(sqlFloat(v))) }
+
+    ## Compare less-than against a SqlValue parameter.
+    ##
+    ## @param v Parameter value.
+    ## @return Binary comparison Expr.
+    func ltVal(v: SqlValue) -> Expr { return binExpr("<", this, paramExpr(v)) }
+
     ## Compare less-than against an integer parameter.
     ##
     ## @param v Integer value.
     ## @return Binary comparison Expr.
     func ltInt(v: int) -> Expr { return binExpr("<", this, paramExpr(sqlInt(v))) }
 
+    ## Compare less-than against a float parameter.
+    ##
+    ## @param v Float value.
+    ## @return Binary comparison Expr.
+    func ltFloat(v: float) -> Expr { return binExpr("<", this, paramExpr(sqlFloat(v))) }
+
+    ## Compare less-than against a string parameter.
+    ##
+    ## @param v String value.
+    ## @return Binary comparison Expr.
+    func ltStr(v: str) -> Expr { return binExpr("<", this, paramExpr(sqlStr(v))) }
+
+    ## Compare less-than-or-equal against a SqlValue parameter.
+    ##
+    ## @param v Parameter value.
+    ## @return Binary comparison Expr.
+    func lteVal(v: SqlValue) -> Expr { return binExpr("<=", this, paramExpr(v)) }
+
+    ## Compare less-than-or-equal against an integer parameter.
+    ##
+    ## @param v Integer value.
+    ## @return Binary comparison Expr.
+    func lteInt(v: int) -> Expr { return binExpr("<=", this, paramExpr(sqlInt(v))) }
+
+    ## Compare less-than-or-equal against a float parameter.
+    ##
+    ## @param v Float value.
+    ## @return Binary comparison Expr.
+    func lteFloat(v: float) -> Expr { return binExpr("<=", this, paramExpr(sqlFloat(v))) }
+
     ## Combine two predicates with logical AND.
     ##
     ## @param rhs Right-hand predicate.
     ## @return Logical AND Expr.
-    func andExpr(rhs: Expr) -> Expr { return binExpr("AND", this, rhs) }
+    func and(rhs: Expr) -> Expr { return binExpr("AND", this, rhs) }
 
     ## Combine two predicates with logical OR.
     ##
     ## @param rhs Right-hand predicate.
     ## @return Logical OR Expr.
-    func orExpr(rhs: Expr) -> Expr { return binExpr("OR", this, rhs) }
+    func or(rhs: Expr) -> Expr { return binExpr("OR", this, rhs) }
 
     ## Negate this boolean predicate (`NOT this`).
     ##
     ## @return Logical NOT Expr.
-    func notExpr() -> Expr {
+    func not() -> Expr {
         e = Expr(ExprKind.Unary)
         e.op = "NOT"
         e.left = this
@@ -325,6 +427,26 @@ class Expr {
         return e
     }
 
+    ## Build a parameterized `IN (...)` list predicate from integers.
+    ##
+    ## @param vals Integer values.
+    ## @return IN list Expr.
+    func inInts(vals: List<int>) -> Expr {
+        ps = List<SqlValue>()
+        for i in range(len(vals)) { ps.push(sqlInt(vals[i])) }
+        return this.inValues(ps)
+    }
+
+    ## Build a parameterized `IN (...)` list predicate from strings.
+    ##
+    ## @param vals String values.
+    ## @return IN list Expr.
+    func inStrs(vals: List<str>) -> Expr {
+        ps = List<SqlValue>()
+        for i in range(len(vals)) { ps.push(sqlStr(vals[i])) }
+        return this.inValues(ps)
+    }
+
     ## Build a parameterized `NOT IN (...)` list predicate.
     ##
     ## @param vals Parameter values.
@@ -334,6 +456,26 @@ class Expr {
         e.left = this
         e.params = vals
         return e
+    }
+
+    ## Build a parameterized `NOT IN (...)` list predicate from integers.
+    ##
+    ## @param vals Integer values.
+    ## @return NOT IN list Expr.
+    func notInInts(vals: List<int>) -> Expr {
+        ps = List<SqlValue>()
+        for i in range(len(vals)) { ps.push(sqlInt(vals[i])) }
+        return this.notInValues(ps)
+    }
+
+    ## Build a parameterized `NOT IN (...)` list predicate from strings.
+    ##
+    ## @param vals String values.
+    ## @return NOT IN list Expr.
+    func notInStrs(vals: List<str>) -> Expr {
+        ps = List<SqlValue>()
+        for i in range(len(vals)) { ps.push(sqlStr(vals[i])) }
+        return this.notInValues(ps)
     }
 
     ## Build a parameterized `BETWEEN low AND high` predicate.
@@ -349,6 +491,24 @@ class Expr {
         return e
     }
 
+    ## Build a parameterized `BETWEEN low AND high` predicate for integers.
+    ##
+    ## @param low Lower integer bound (inclusive).
+    ## @param high Upper integer bound (inclusive).
+    ## @return BETWEEN Expr.
+    func betweenInt(low: int, high: int) -> Expr {
+        return this.between(sqlInt(low), sqlInt(high))
+    }
+
+    ## Build a parameterized `BETWEEN low AND high` predicate for floats.
+    ##
+    ## @param low Lower float bound (inclusive).
+    ## @param high Upper float bound (inclusive).
+    ## @return BETWEEN Expr.
+    func betweenFloat(low: float, high: float) -> Expr {
+        return this.between(sqlFloat(low), sqlFloat(high))
+    }
+
     ## Build a parameterized SQL `LIKE` pattern predicate.
     ##
     ## @param pattern SQL LIKE pattern string (for example "%@uplang.dev").
@@ -359,6 +519,24 @@ class Expr {
         e.right = paramExpr(sqlStr(pattern))
         return e
     }
+
+    ## Build a parameterized `LIKE '%substr%'` substring match predicate.
+    ##
+    ## @param substr Substring to match.
+    ## @return LIKE Expr.
+    func contains(substr: str) -> Expr { return this.like("%" + substr + "%") }
+
+    ## Build a parameterized `LIKE 'prefix%'` prefix match predicate.
+    ##
+    ## @param prefix Prefix to match.
+    ## @return LIKE Expr.
+    func startsWith(prefix: str) -> Expr { return this.like(prefix + "%") }
+
+    ## Build a parameterized `LIKE '%suffix'` suffix match predicate.
+    ##
+    ## @param suffix Suffix to match.
+    ## @return LIKE Expr.
+    func endsWith(suffix: str) -> Expr { return this.like("%" + suffix) }
 
     ## Build a parameterized case-insensitive `ILIKE` predicate (compiled portably per dialect).
     ##
@@ -375,7 +553,7 @@ class Expr {
     ##
     ## @param targetType Target SQL type name (for example "INTEGER" or "TEXT").
     ## @return CAST Expr.
-    func castAs(targetType: str) -> Expr {
+    func cast(targetType: str) -> Expr {
         e = Expr(ExprKind.Cast)
         e.left = this
         e.castType = targetType

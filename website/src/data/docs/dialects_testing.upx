@@ -44,7 +44,7 @@ export const DIALECTS_TESTING_CHAPTERS = [
 func main() {
     q = queryFrom("users", "u")
         .select(["u.id"])
-        .selectExpr(fnStringAgg(col("u.name"), ", ").asAlias("names"))
+        .selectExpr(fnStringAgg(col("u.name"), ", ").alias("names"))
         .filter(col("u.email").ilike("%@uplang.dev"))
         .groupBy(["u.id"])
         .orderByDesc("u.id")

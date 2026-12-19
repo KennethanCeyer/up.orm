@@ -4,14 +4,16 @@ import {
     ExecResult,
     ExplainPlan,
     HydratedRow,
+    OrmErrorKind,
     ResultSet,
     Row,
     SqlValue,
-    emptyResultSet
+    emptyResultSet,
+    ormErr
 } from types
 import { Expr, IncludeStrategy, SortDir, col, fnCountAll } from query.expr
 import { OrderSpec } from query.cte_window
-import { QueryBuilder, QuerySpec, QueryableTable } from query.select
+import { QueryBuilder, QuerySpec, UpQueryProvider } from query.select
 import { CompiledSql } from dialect
 import { DbDriver, RowReader } from driver
 import { SqliteCachedStmt, SqliteDriver } from drivers.sqlite
@@ -140,6 +142,8 @@ class DbQuery {
     func select(cols: List<str>) -> DbQuery { _ = this.qb.select(cols); return this }
     ## Project an expression.
     func selectExpr(expr: Expr) -> DbQuery { _ = this.qb.selectExpr(expr); return this }
+    ## Project multiple expressions in one call.
+    func selectExprs(exprs: List<Expr>) -> DbQuery { _ = this.qb.selectExprs(exprs); return this }
     ## Project a scalar subquery.
     func selectSubquery(sub: QueryBuilder, aliasName: str) -> DbQuery { _ = this.qb.selectSubquery(sub, aliasName); return this }
     ## Apply DISTINCT.
@@ -152,8 +156,12 @@ class DbQuery {
     func withRecursive(name: str, cols: List<str>, rawBody: str, params: List<SqlValue> = List<SqlValue>()) -> DbQuery { _ = this.qb.withRecursive(name, cols, rawBody, params); return this }
     ## Append an INNER JOIN.
     func join(table: str, onExpr: Expr, aliasName: str = "") -> DbQuery { _ = this.qb.join(table, onExpr, aliasName); return this }
+    ## Append an equi-join `INNER JOIN table alias ON leftCol = rightCol`.
+    func joinEq(table: str, aliasName: str, leftCol: str, rightCol: str) -> DbQuery { _ = this.qb.joinEq(table, aliasName, leftCol, rightCol); return this }
     ## Append a LEFT JOIN.
     func leftJoin(table: str, onExpr: Expr, aliasName: str = "") -> DbQuery { _ = this.qb.leftJoin(table, onExpr, aliasName); return this }
+    ## Append a left equi-join `LEFT JOIN table alias ON leftCol = rightCol`.
+    func leftJoinEq(table: str, aliasName: str, leftCol: str, rightCol: str) -> DbQuery { _ = this.qb.leftJoinEq(table, aliasName, leftCol, rightCol); return this }
     ## Append a RIGHT JOIN.
     func rightJoin(table: str, onExpr: Expr, aliasName: str = "") -> DbQuery { _ = this.qb.rightJoin(table, onExpr, aliasName); return this }
     ## Append a FULL OUTER JOIN.
@@ -166,8 +174,12 @@ class DbQuery {
     func filter(pred: Expr) -> DbQuery { _ = this.qb.filter(pred); return this }
     ## Append an AND WHERE predicate.
     func andWhere(pred: Expr) -> DbQuery { _ = this.qb.andWhere(pred); return this }
+    ## Concise alias for `andWhere(pred)`.
+    func and(pred: Expr) -> DbQuery { _ = this.qb.and(pred); return this }
     ## Combine an OR WHERE predicate.
     func orWhere(pred: Expr) -> DbQuery { _ = this.qb.orWhere(pred); return this }
+    ## Concise alias for `orWhere(pred)`.
+    func or(pred: Expr) -> DbQuery { _ = this.qb.or(pred); return this }
     ## Filter by `col IN (subquery)`.
     func whereInSubquery(colName: str, sub: QueryBuilder) -> DbQuery { _ = this.qb.whereInSubquery(colName, sub); return this }
     ## Filter by `col NOT IN (subquery)`.
@@ -188,6 +200,8 @@ class DbQuery {
     func orderByDesc(colName: str) -> DbQuery { _ = this.qb.orderByDesc(colName); return this }
     ## Add ORDER BY expression.
     func orderByExpr(expr: Expr, dir: int = SortDir.Asc) -> DbQuery { _ = this.qb.orderByExpr(expr, dir); return this }
+    ## Add descending ORDER BY expression.
+    func orderByExprDesc(expr: Expr) -> DbQuery { _ = this.qb.orderByExprDesc(expr); return this }
     ## Set LIMIT.
     func limit(n: int) -> DbQuery { _ = this.qb.limit(n); return this }
     ## Set LIMIT (alias).
@@ -376,6 +390,11 @@ class DbQuery {
     ## @return ResultSet.
     func all() -> ResultSet { return this.db.executeQuerySpec(this.qb.spec) }
 
+    ## Execute the query and return the full ResultSet (alias for `all()`).
+    ##
+    ## @return ResultSet.
+    func exec() -> ResultSet { return this.all() }
+
     ## Stream every matching row directly through a zero-copy RowReader callback.
     ##
     ## @param onRow Callback invoked once per result row.
@@ -395,6 +414,11 @@ class DbQuery {
         return this.db.executeQuerySpec(cp).first()
     }
 
+    ## Execute the query with `LIMIT 1` and return the first Row or nil (alias for `first()`).
+    ##
+    ## @return First Row or nil.
+    func execFirst() -> Row? { return this.first() }
+
     ## Execute the query with `LIMIT 1` and return the single Row or throw NotFoundError.
     ##
     ## @return First Row.
@@ -404,12 +428,17 @@ class DbQuery {
         return this.db.executeQuerySpec(cp).one()
     }
 
+    ## Execute the query with `LIMIT 1` and return the single Row or throw NotFoundError (alias for `one()`).
+    ##
+    ## @return First Row.
+    func execOne() -> Row { return this.one() }
+
     ## Execute a `SELECT COUNT(*)` aggregate using the current filters/joins and return the integer count.
     ##
     ## @return Matching row count.
     func count() -> int {
         cp = this.qb.spec.clone()
-        cp.selects = [fnCountAll().asAlias("cnt")]
+        cp.selects = [fnCountAll().alias("cnt")]
         cp.orderBy = List<OrderSpec>()
         cp.limitVal = -1
         cp.offsetVal = -1
@@ -495,6 +524,191 @@ class PreparedQuery {
     }
 }
 
+## Concise fluent table query handle bound to a Database (`db.table("users", "u").join(...).groupBy(...).having(...).select(...).execOne()`).
+class QueryableTable : UpQueryProvider {
+    db: Database?
+    builder: QueryBuilder
+
+    ## Create a QueryableTable bound to a table name, optional alias, and optional Database handle.
+    ##
+    ## @param table Table name.
+    ## @param alias Optional table alias.
+    ## @param db Optional bound Database for direct `.exec()` / `.execOne()` execution.
+    func init(table: str, alias: str = "", db: Database? = nil) {
+        this.db = db
+        this.builder = QueryBuilder(table, alias)
+    }
+
+    ## Return the accumulated QuerySpec IR.
+    ##
+    ## @return Underlying QuerySpec.
+    override func toQuerySpec() -> QuerySpec { return this.builder.spec }
+
+    ## Require a bound Database handle before direct execution.
+    func requireDb() -> Database {
+        if this.db == nil {
+            throw ormErr(OrmErrorKind.Query, "QueryableTable is not bound to a Database; open via db.table(...) or execute with db.execQueryable(qt)")
+        }
+        return this.db as Database
+    }
+
+    ## Append an equi-join `INNER JOIN table alias ON leftCol = rightCol`.
+    func join(table: str, alias: str, leftCol: str, rightCol: str) -> QueryableTable { _ = this.builder.joinEq(table, alias, leftCol, rightCol); return this }
+    ## Append an `INNER JOIN` with a custom `ON` predicate expression.
+    func joinOn(table: str, onExpr: Expr, alias: str = "") -> QueryableTable { _ = this.builder.join(table, onExpr, alias); return this }
+    ## Append a left equi-join `LEFT JOIN table alias ON leftCol = rightCol`.
+    func leftJoin(table: str, alias: str, leftCol: str, rightCol: str) -> QueryableTable { _ = this.builder.leftJoinEq(table, alias, leftCol, rightCol); return this }
+    ## Append a `LEFT JOIN` with a custom `ON` predicate expression.
+    func leftJoinOn(table: str, onExpr: Expr, alias: str = "") -> QueryableTable { _ = this.builder.leftJoin(table, onExpr, alias); return this }
+    ## Append a right equi-join `RIGHT JOIN table alias ON leftCol = rightCol`.
+    func rightJoin(table: str, alias: str, leftCol: str, rightCol: str) -> QueryableTable { _ = this.builder.rightJoin(table, col(leftCol).eq(col(rightCol)), alias); return this }
+    ## Append a full outer equi-join `FULL OUTER JOIN table alias ON leftCol = rightCol`.
+    func fullJoin(table: str, alias: str, leftCol: str, rightCol: str) -> QueryableTable { _ = this.builder.fullJoin(table, col(leftCol).eq(col(rightCol)), alias); return this }
+    ## Append a `CROSS JOIN table [alias]`.
+    func crossJoin(table: str, alias: str = "") -> QueryableTable { _ = this.builder.crossJoin(table, alias); return this }
+    ## Append a WHERE filter predicate.
+    func filter(pred: Expr) -> QueryableTable { _ = this.builder.filter(pred); return this }
+    ## Append an AND WHERE filter predicate.
+    func and(pred: Expr) -> QueryableTable { _ = this.builder.and(pred); return this }
+    ## Combine an OR WHERE filter predicate.
+    func or(pred: Expr) -> QueryableTable { _ = this.builder.or(pred); return this }
+    ## Add GROUP BY columns.
+    func groupBy(cols: List<str>) -> QueryableTable { _ = this.builder.groupBy(cols); return this }
+    ## Add a GROUP BY expression.
+    func groupByExpr(expr: Expr) -> QueryableTable { _ = this.builder.groupByExpr(expr); return this }
+    ## Add a HAVING aggregate predicate.
+    func having(pred: Expr) -> QueryableTable { _ = this.builder.having(pred); return this }
+    ## Add an ORDER BY expression (set `desc = true` for descending order).
+    func orderBy(expr: Expr, desc: bool = false) -> QueryableTable {
+        if desc { _ = this.builder.orderByExpr(expr, SortDir.Desc) }
+        else { _ = this.builder.orderByExpr(expr, SortDir.Asc) }
+        return this
+    }
+    ## Add a descending ORDER BY expression.
+    func orderByDesc(expr: Expr) -> QueryableTable { _ = this.builder.orderByExprDesc(expr); return this }
+    ## Add an ORDER BY column by name (set `desc = true` for descending order).
+    func orderByCol(colName: str, desc: bool = false) -> QueryableTable {
+        if desc { _ = this.builder.orderByDesc(colName) }
+        else { _ = this.builder.orderBy(colName) }
+        return this
+    }
+    ## Apply SELECT DISTINCT.
+    func distinct() -> QueryableTable { _ = this.builder.distinct(); return this }
+    ## Skip the first `n` rows (`OFFSET n`).
+    func skip(n: int) -> QueryableTable { _ = this.builder.skip(n); return this }
+    ## Alias for `skip(n)`.
+    func offset(n: int) -> QueryableTable { _ = this.builder.offset(n); return this }
+    ## Limit the maximum returned rows (`LIMIT n`).
+    func take(n: int) -> QueryableTable { _ = this.builder.take(n); return this }
+    ## Alias for `take(n)`.
+    func limit(n: int) -> QueryableTable { _ = this.builder.limit(n); return this }
+    ## Apply 1-based offset pagination.
+    func paginate(page: int, pageSize: int) -> QueryableTable { _ = this.builder.paginate(page, pageSize); return this }
+    ## Project a list of Expr items (`col("u.name").alias("name")`, `fnSum(...)`, etc.).
+    func select(exprs: List<Expr>) -> QueryableTable { _ = this.builder.selectExprs(exprs); return this }
+    ## Project column names by string (`["u.id", "u.name"]`).
+    func selectCols(cols: List<str>) -> QueryableTable { _ = this.builder.select(cols); return this }
+    ## Append a single Expr projection.
+    func selectExpr(expr: Expr) -> QueryableTable { _ = this.builder.selectExpr(expr); return this }
+    ## Eagerly include a declared relation.
+    func include(relName: str, strategy: int = IncludeStrategy.BatchIn) -> QueryableTable { _ = this.builder.include(relName, strategy); return this }
+    ## Eagerly include a relation via single-query LEFT JOIN.
+    func includeJoin(relName: str) -> QueryableTable { _ = this.builder.includeJoin(relName); return this }
+    ## Preload a relation via batched `IN (...)`.
+    func preload(relName: str) -> QueryableTable { _ = this.builder.preload(relName); return this }
+    ## Include soft-deleted rows.
+    func withTrashed() -> QueryableTable { _ = this.builder.withTrashed(); return this }
+    ## Restrict to soft-deleted rows only.
+    func onlyTrashed() -> QueryableTable { _ = this.builder.onlyTrashed(); return this }
+    ## Set a per-query timeout in milliseconds.
+    func timeout(ms: int) -> QueryableTable { _ = this.builder.timeout(ms); return this }
+
+    ## Compile this query to SQL + bound parameters without executing.
+    ##
+    ## @return CompiledSql for the active Database dialect.
+    func toSql() -> CompiledSql {
+        d = this.requireDb()
+        return d.dialect().compileSelect(d.applySoftDeleteFilter(this.builder.spec))
+    }
+
+    ## Inspect the database execution plan (`EXPLAIN` / `EXPLAIN QUERY PLAN`).
+    ##
+    ## @return Structured ExplainPlan.
+    func explain() -> ExplainPlan { return this.requireDb().explainSpec(this.builder.spec, false) }
+
+    ## Execute `EXPLAIN ANALYZE` capturing live execution timing.
+    ##
+    ## @return Structured ExplainPlan.
+    func explainAnalyze() -> ExplainPlan { return this.requireDb().explainSpec(this.builder.spec, true) }
+
+    ## Execute the query and return the full ResultSet.
+    ##
+    ## @return ResultSet.
+    func exec() -> ResultSet { return this.requireDb().executeQuerySpec(this.builder.spec) }
+
+    ## Execute the query and return the full ResultSet (alias for `exec()`).
+    ##
+    ## @return ResultSet.
+    func all() -> ResultSet { return this.exec() }
+
+    ## Execute the query with `LIMIT 1` and return the single Row or throw NotFoundError.
+    ##
+    ## @return First Row.
+    func execOne() -> Row {
+        cp = this.builder.spec.clone()
+        cp.limitVal = 1
+        return this.requireDb().executeQuerySpec(cp).one()
+    }
+
+    ## Execute the query with `LIMIT 1` and return the single Row or throw NotFoundError (alias for `execOne()`).
+    ##
+    ## @return First Row.
+    func one() -> Row { return this.execOne() }
+
+    ## Execute the query with `LIMIT 1` and return the first Row or nil.
+    ##
+    ## @return First Row or nil.
+    func execFirst() -> Row? {
+        cp = this.builder.spec.clone()
+        cp.limitVal = 1
+        return this.requireDb().executeQuerySpec(cp).first()
+    }
+
+    ## Execute the query with `LIMIT 1` and return the first Row or nil (alias for `execFirst()`).
+    ##
+    ## @return First Row or nil.
+    func first() -> Row? { return this.execFirst() }
+
+    ## Execute a `SELECT COUNT(*)` aggregate using the current filters/joins.
+    ##
+    ## @return Matching row count.
+    func count() -> int {
+        cp = this.builder.spec.clone()
+        cp.selects = [fnCountAll().alias("cnt")]
+        cp.orderBy = List<OrderSpec>()
+        cp.limitVal = -1
+        cp.offsetVal = -1
+        rs = this.requireDb().executeQuerySpec(cp)
+        if rs.isEmpty() { return 0 }
+        return rs.rows[0].at(0).asInt()
+    }
+
+    ## Return true when at least one row matches the query.
+    ##
+    ## @return True if matching rows exist.
+    func exists() -> bool { return this.execFirst() != nil }
+
+    ## Stream every matching row directly through a zero-copy RowReader callback.
+    ##
+    ## @param onRow Callback invoked once per result row.
+    func eachRow(onRow: (RowReader) -> nil) { this.requireDb().queryEachSpec(this.builder.spec, onRow) }
+
+    ## Execute the query and eagerly hydrate all requested `.include()`/`.preload()` relations.
+    ##
+    ## @return List of HydratedRow objects.
+    func allWithRelations() -> List<HydratedRow> { return this.requireDb().executeQueryWithRelations(this.builder.spec) }
+}
+
 ## Create a fluent DbQuery bound to this Database for left-to-right chaining.
 ##
 ## @param table Primary table name.
@@ -504,18 +718,18 @@ func Database.query(table: str, alias: str = "") -> DbQuery {
     return DbQuery(this, table, alias)
 }
 
-## Return a first-class `upquery`-compatible QueryableTable source for SQL pushdown.
+## Return a concise fluent QueryableTable bound to this Database (`db.table("users", "u").join(...).select(...).execOne()`).
 ##
 ## @param name Table name.
 ## @param alias Optional table alias.
-## @return QueryableTable pushdown handle.
+## @return Bound QueryableTable handle.
 func Database.table(name: str, alias: str = "") -> QueryableTable {
-    return QueryableTable(name, alias)
+    return QueryableTable(name, alias, this)
 }
 
 ## Compile and execute a `QueryableTable` pushdown query directly against the database.
 ##
-## @param qt QueryableTable carrying accumulated `upquery` clauses.
+## @param qt QueryableTable carrying accumulated query clauses.
 ## @return ResultSet from SQL pushdown execution.
 func Database.execQueryable(qt: QueryableTable) -> ResultSet {
     return this.executeQuerySpec(qt.toQuerySpec())
@@ -547,4 +761,31 @@ func Database.prepareFindById(table: str) -> PreparedQuery {
 ## @return DbQuery bound to the active transaction.
 func Transaction.query(table: str, alias: str = "") -> DbQuery {
     return this.db.query(table, alias)
+}
+
+## Start a concise fluent QueryableTable inside this transaction (always routed to primary).
+##
+## @param name Table name.
+## @param alias Optional alias.
+## @return Bound QueryableTable handle.
+func Transaction.table(name: str, alias: str = "") -> QueryableTable {
+    return this.db.table(name, alias)
+}
+
+## Look up a single row by integer primary key inside this transaction.
+##
+## @param table Target table name.
+## @param id Integer primary key value.
+## @return Matching Row or nil.
+func Transaction.findById(table: str, id: int) -> Row? {
+    return this.db.findById(table, id)
+}
+
+## Look up a single row by arbitrary primary key inside this transaction.
+##
+## @param table Target table name.
+## @param pkVal Primary key SqlValue.
+## @return Matching Row or nil.
+func Transaction.findByPk(table: str, pkVal: SqlValue) -> Row? {
+    return this.db.findByPk(table, pkVal)
 }

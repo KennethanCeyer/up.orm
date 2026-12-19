@@ -97,15 +97,15 @@ test "drivers: LIVE native SQLite 3 C-ABI execution and 100% semantic equivalenc
 
     # Complex JOIN + WHERE + GROUP BY + HAVING + ORDER BY query executed on BOTH SQLite 3 and MemoryDriver
     qt = sq.table("users", "u")
-        .queryJoin("orders", "o", "u.id", "o.user_id")
-        .queryWhere(col("u.active").eqBool(true))
-        .queryGroupBy(["u.id", "u.name"])
-        .queryHaving(fnSum(col("o.total")).gtFloat(200.0))
-        .queryOrderBy(fnSum(col("o.total")), true)
-        .querySelect([
-            col("u.name").asAlias("name"),
-            fnSum(col("o.total")).asAlias("sum_total"),
-            fnCount(col("o.id")).asAlias("cnt")
+        .join("orders", "o", "u.id", "o.user_id")
+        .filter(col("u.active").eqBool(true))
+        .groupBy(["u.id", "u.name"])
+        .having(fnSum(col("o.total")).gtFloat(200.0))
+        .orderBy(fnSum(col("o.total")), true)
+        .select([
+            col("u.name").alias("name"),
+            fnSum(col("o.total")).alias("sum_total"),
+            fnCount(col("o.id")).alias("cnt")
         ])
 
     rsSq = sq.execQueryable(qt)
@@ -122,7 +122,7 @@ test "drivers: LIVE native SQLite 3 C-ABI execution and 100% semantic equivalenc
     winRs = sq.query("orders")
         .selectExpr(col("user_id"))
         .selectExpr(col("total"))
-        .selectExpr(winRowNumber([col("user_id")], [col("total")], [SortDir.Desc]).asAlias("rn"))
+        .selectExpr(winRowNumber([col("user_id")], [col("total")], [SortDir.Desc]).alias("rn"))
         .orderBy("user_id")
         .orderByDesc("total")
         .all()

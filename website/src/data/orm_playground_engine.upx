@@ -162,10 +162,10 @@ stock = TableMeta("Stock", "stock")
         ],
         code: `deals = db.query("deals", "d")
     .select(["d.team", "d.day"])
-    .selectExpr(fnSum(col("d.amount")).filterWhere(col("d.stage").eqStr("won")).asAlias("won_total"))
+    .selectExpr(fnSum(col("d.amount")).filterWhere(col("d.stage").eqStr("won")).alias("won_total"))
     .selectExpr(winSum(col("d.amount"), [col("d.team")], [col("d.day")], [SortDir.Asc])
-        .withFrame("ROWS BETWEEN 1 PRECEDING AND CURRENT ROW").asAlias("rolling_2d"))
-    .selectExpr(fnJsonExtract(col("d.meta"), "$.tier").asAlias("tier"))
+        .withFrame("ROWS BETWEEN 1 PRECEDING AND CURRENT ROW").alias("rolling_2d"))
+    .selectExpr(fnJsonExtract(col("d.meta"), "$.tier").alias("tier"))
     .groupBy(["d.team", "d.day", "d.amount", "d.meta"])`
     },
     {

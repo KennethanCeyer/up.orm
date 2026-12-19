@@ -35,7 +35,7 @@ func buildDialectSchemas() -> List<TableMeta> {
 test "dialects: full 10-dialect SQL compilation matrix (placeholders, quoting, pagination, upsert, locks, DDL)" {
     qb = queryFrom("users", "u")
         .selectExpr(col("u.id"))
-        .selectExpr(fnStringAgg(col("u.name"), ",").asAlias("names"))
+        .selectExpr(fnStringAgg(col("u.name"), ",").alias("names"))
         .filter(col("u.email").ilike("%@uplang.dev"))
         .groupBy(["u.id"])
         .having(fnCountAll().gtInt(0))

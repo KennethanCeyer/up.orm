@@ -115,7 +115,7 @@ test "sql semantics: correlated subqueries, empty IN/NULL 3-valued logic, CASE/C
         assertEq(rsNullNotIn.rowCount(), 0)
 
         # Correlated EXISTS & NOT EXISTS
-        hasWon = queryFrom("deals", "d").select(["d.id"]).filter(col("d.org_id").eq(col("o.id")).andExpr(col("d.stage").eqStr("won")))
+        hasWon = queryFrom("deals", "d").select(["d.id"]).filter(col("d.org_id").eq(col("o.id")).and(col("d.stage").eqStr("won")))
         rsExists = db.query("orgs", "o").select(["o.name"]).whereExists(hasWon).orderBy("o.id").all()
         assertEq(rsExists.rowCount(), 2)
         assertEq(rsExists.rows[0].getStr("name"), "Acme")
@@ -127,8 +127,8 @@ test "sql semantics: correlated subqueries, empty IN/NULL 3-valued logic, CASE/C
         # CASE WHEN + COALESCE + NULLIF
         rsExpr = db.query("orgs")
             .select(["name"])
-            .selectExpr(fnCoalesce(fnNullIf(col("note"), paramExpr(sqlStr("N/A"))), paramExpr(sqlStr("none"))).asAlias("clean_note"))
-            .selectExpr(caseWhen(col("id").gtInt(1), paramExpr(sqlStr("later")), paramExpr(sqlStr("first"))).asAlias("bucket"))
+            .selectExpr(fnCoalesce(fnNullIf(col("note"), paramExpr(sqlStr("N/A"))), paramExpr(sqlStr("none"))).alias("clean_note"))
+            .selectExpr(caseWhen(col("id").gtInt(1), paramExpr(sqlStr("later")), paramExpr(sqlStr("first"))).alias("bucket"))
             .orderBy("id")
             .all()
         assertEq(rsExpr.rows[0].getStr("clean_note"), "tier1")
@@ -140,9 +140,9 @@ test "sql semantics: correlated subqueries, empty IN/NULL 3-valued logic, CASE/C
         # COUNT(DISTINCT) + aggregate FILTER (WHERE ...) + multi-HAVING
         rsAgg = db.query("deals")
             .select(["org_id"])
-            .selectExpr(fnCountDistinct(col("stage")).asAlias("distinct_stages"))
-            .selectExpr(fnSum(col("amount")).filterWhere(col("stage").eqStr("won")).asAlias("won_total"))
-            .selectExpr(fnCount(col("id")).filterWhere(col("stage").eqStr("lost")).asAlias("lost_cnt"))
+            .selectExpr(fnCountDistinct(col("stage")).alias("distinct_stages"))
+            .selectExpr(fnSum(col("amount")).filterWhere(col("stage").eqStr("won")).alias("won_total"))
+            .selectExpr(fnCount(col("id")).filterWhere(col("stage").eqStr("lost")).alias("lost_cnt"))
             .groupBy(["org_id"])
             .having(fnSum(col("amount")).gtInt(200))
             .having(fnCount(col("id")).gtInt(0))
@@ -157,7 +157,7 @@ test "sql semantics: correlated subqueries, empty IN/NULL 3-valued logic, CASE/C
 
         # Verify MySQL & MSSQL compile FILTER (WHERE ...) to CASE WHEN fallback automatically
         filterQb = queryFrom("deals")
-            .selectExpr(fnSum(col("amount")).filterWhere(col("stage").eqStr("won")).asAlias("won_total"))
+            .selectExpr(fnSum(col("amount")).filterWhere(col("stage").eqStr("won")).alias("won_total"))
         mySql = dialectFor(DialectKind.Mysql).compileSelect(filterQb.spec).sql
         assertTrue(mySql.contains("CASE WHEN") && !mySql.contains("FILTER (WHERE"))
         pgSql = dialectFor(DialectKind.Postgres).compileSelect(filterQb.spec).sql
@@ -200,8 +200,8 @@ test "sql semantics: window frames, WITH RECURSIVE tree traversal, JSON path ext
         # Window rolling sum with ROWS BETWEEN 1 PRECEDING AND CURRENT ROW + JSON extract
         rsWin = db.query("sales")
             .select(["day"])
-            .selectExpr(winSum(col("rev"), [col("dept")], [col("day")], [SortDir.Asc]).withFrame("ROWS BETWEEN 1 PRECEDING AND CURRENT ROW").asAlias("rolling2"))
-            .selectExpr(fnJsonExtract(col("meta"), "$.tier").asAlias("tier"))
+            .selectExpr(winSum(col("rev"), [col("dept")], [col("day")], [SortDir.Asc]).withFrame("ROWS BETWEEN 1 PRECEDING AND CURRENT ROW").alias("rolling2"))
+            .selectExpr(fnJsonExtract(col("meta"), "$.tier").alias("tier"))
             .orderBy("day")
             .all()
         assertEq(rsWin.rowCount(), 3)
@@ -212,7 +212,7 @@ test "sql semantics: window frames, WITH RECURSIVE tree traversal, JSON path ext
         assertEq(rsWin.rows[1].getStr("tier"), "silver")
 
         # Multi-dialect JSON path compilation check
-        jq = queryFrom("sales").selectExpr(fnJsonExtract(col("meta"), "$.user.tier").asAlias("tier"))
+        jq = queryFrom("sales").selectExpr(fnJsonExtract(col("meta"), "$.user.tier").alias("tier"))
         assertTrue(dialectFor(DialectKind.Postgres).compileSelect(jq.spec).sql.contains("#>> '{user,tier}'"))
         assertTrue(dialectFor(DialectKind.Mysql).compileSelect(jq.spec).sql.contains("JSON_UNQUOTE(JSON_EXTRACT("))
         assertTrue(dialectFor(DialectKind.Mssql).compileSelect(jq.spec).sql.contains("JSON_VALUE("))
@@ -279,11 +279,11 @@ test "sql semantics: window frames, WITH RECURSIVE tree traversal, JSON path ext
             _ = mdb.insert("sales", r)
         }
         mRs = mdb.query("sales")
-            .selectExpr(fnNullIf(col("day"), paramExpr(sqlInt(2))).asAlias("nday"))
-            .selectExpr(fnJsonExtract(col("meta"), "$.tier").asAlias("tier"))
-            .selectExpr(fnJsonExtract(col("meta"), "$.active").asAlias("act"))
-            .selectExpr(fnJsonExtract(col("meta"), "$.n").asAlias("num"))
-            .selectExpr(fnJsonExtract(col("meta"), "$.missing").asAlias("miss"))
+            .selectExpr(fnNullIf(col("day"), paramExpr(sqlInt(2))).alias("nday"))
+            .selectExpr(fnJsonExtract(col("meta"), "$.tier").alias("tier"))
+            .selectExpr(fnJsonExtract(col("meta"), "$.active").alias("act"))
+            .selectExpr(fnJsonExtract(col("meta"), "$.n").alias("num"))
+            .selectExpr(fnJsonExtract(col("meta"), "$.missing").alias("miss"))
             .orderBy("id")
             .all()
         assertEq(mRs.rowCount(), 3)
@@ -296,8 +296,8 @@ test "sql semantics: window frames, WITH RECURSIVE tree traversal, JSON path ext
 
         mAgg = mdb.query("sales")
             .select(["dept"])
-            .selectExpr(fnSum(col("rev")).filterWhere(col("day").gtInt(1)).asAlias("late_sum"))
-            .selectExpr(fnCount(col("id")).filterWhere(col("day").gtInt(1)).asAlias("late_cnt"))
+            .selectExpr(fnSum(col("rev")).filterWhere(col("day").gtInt(1)).alias("late_sum"))
+            .selectExpr(fnCount(col("id")).filterWhere(col("day").gtInt(1)).alias("late_cnt"))
             .groupBy(["dept"])
             .all()
         assertEq(mAgg.rows[0].getInt("late_sum"), 50)

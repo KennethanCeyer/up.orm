@@ -212,7 +212,7 @@ test "observability: query timeout enforcement, slow-query hooks, and sensitive 
         _ = db.insert("users", row)
 
         rs = db.query("users")
-            .filter(col("email").eqStr("sec@uplang.dev").andExpr(col("password_hash").eqStr("raw-password-never-log")))
+            .filter(col("email").eqStr("sec@uplang.dev").and(col("password_hash").eqStr("raw-password-never-log")))
             .timeout(4000)
             .all()
         assertEq(rs.rowCount(), 1)
