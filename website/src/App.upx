@@ -23,6 +23,7 @@ import { BrandMark } from './components/BrandMark.upx'
 import { ORM_DOC_CHAPTERS, ORM_DOC_GROUPS, findOrmDocChapter } from './data/docs.upx'
 import { ORM_GUIDE_CHAPTERS, findOrmGuideChapter } from './data/guides.upx'
 import { REFERENCE_SEARCH_ITEMS, REFERENCE_STATS, findReferenceModule } from './data/reference.upx'
+import { trackPageView } from './lib/analytics.upx'
 
 export func getRouteMeta(route) {
     const p = normalizePath(route)
@@ -148,7 +149,9 @@ export func App({ initialPath }) {
 
     useEffect(() => {
         if typeof document === "undefined" { return }
-        document.title = getRouteMeta(route).title
+        const meta = getRouteMeta(route)
+        document.title = meta.title
+        trackPageView(route, meta)
     }, [route])
 
     const toggleTheme = () => {

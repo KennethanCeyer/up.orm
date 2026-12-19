@@ -7,15 +7,62 @@ import {
     findOrmPreset,
     ph
 } from '../data/orm_playground_engine.upx'
+import { trackCodeRun } from '../lib/analytics.upx'
 
 export func InlineOrmRunner({ presetId, initialDialect, title, navigate }) {
     const preset = findOrmPreset(presetId)
-    const [dialectId, setDialectId] = useState(initialDialect || "postgres")
+    const defaultDialect = initialDialect || "postgres"
+    const [dialectId, setDialectId] = useState(defaultDialect)
     const [runCount, setRunCount] = useState(1)
+    const [runError, setRunError] = useState("")
 
     const dialect = findOrmDialect(dialectId)
-    const sql = compilePresetSql(preset.id, dialect.id)
+    let sql = ""
+    try {
+        sql = compilePresetSql(preset.id, dialect.id)
+    } catch (_) {
+        sql = ""
+    }
     const dialects = INLINE_DIALECT_IDS.map((id) => findOrmDialect(id))
+
+    const handleRun = () => {
+        const t0 = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now()
+        try {
+            const d = findOrmDialect(dialectId)
+            const compiledSql = compilePresetSql(preset.id, d.id)
+            if !compiledSql {
+                throw new Error("SQL compilation returned empty output for dialect")
+            }
+            const t1 = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now()
+            setRunError("")
+            setRunCount((c) => c + 1)
+            trackCodeRun({
+                site: "up.orm",
+                surface: "inline_orm_runner",
+                preset: preset.id,
+                modified: dialectId !== defaultDialect,
+                code: preset.code || compiledSql,
+                ok: true,
+                engine: "up.orm " + d.label,
+                elapsedMs: Math.max(1, Math.round(t1 - t0))
+            })
+        } catch (err) {
+            const t1 = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now()
+            const errMsg = String(err && err.message ? err.message : err)
+            setRunError(errMsg)
+            trackCodeRun({
+                site: "up.orm",
+                surface: "inline_orm_runner",
+                preset: preset.id,
+                modified: dialectId !== defaultDialect,
+                code: preset.code || "",
+                ok: false,
+                engine: "up.orm " + dialect.label,
+                elapsedMs: Math.max(1, Math.round(t1 - t0)),
+                error: errMsg
+            })
+        }
+    }
 
     const onDialectKeyDown = (e, idx) => {
         if e.key === "ArrowRight" {
@@ -54,7 +101,10 @@ export func InlineOrmRunner({ presetId, initialDialect, title, navigate }) {
                 <button
                     type="button"
                     className="eco-chart-link orm-live-run-btn"
-                    onClick={() => setRunCount((c) => c + 1)}
+                    onClick={handleRun}
+                    data-ga-event="code_run"
+                    data-ga-site="up.orm"
+                    data-ga-surface="inline_orm_runner"
                 >
                     <i className="ri-play-fill" aria-hidden="true" />
                     <span>Run</span>
@@ -79,7 +129,7 @@ export func InlineOrmRunner({ presetId, initialDialect, title, navigate }) {
                 role="tab"
                 aria-selected={d.id === dialectId}
                 className={d.id === dialectId ? "eco-tab-btn is-active" : "eco-tab-btn"}
-                onClick={() => setDialectId(d.id)}
+                onClick={() => { setRunError(""); setDialectId(d.id) }}
                 onKeyDown={(e) => onDialectKeyDown(e, idx)}
             >
                 {d.label}
@@ -91,6 +141,8 @@ export func InlineOrmRunner({ presetId, initialDialect, title, navigate }) {
             lang="sql"
             code={sql}
         />
+
+        {runError !== "" && <div className="pg-error" role="alert">Error: {runError}</div>}
 
         {preset.params && preset.params.length > 0 && <div className="orm-bind-strip" aria-label="Bound SQL parameters">
             <span className="orm-bind-label">Bind Params</span>

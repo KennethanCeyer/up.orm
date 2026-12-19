@@ -296,6 +296,7 @@ async function main() {
     }
     const html = fs.readFileSync(htmlFile, "utf8");
     if (!html.includes(`googletagmanager.com/gtag/js?id=${GA4_ID}`)) failures.push(`${r}: missing GA4 script`);
+    if (!html.includes(`gtag("config", "${GA4_ID}", { send_page_view: false })`)) failures.push(`${r}: missing send_page_view: false GA4 SPA config`);
     if (!html.includes('rel="canonical"')) failures.push(`${r}: missing canonical link`);
     if (!html.includes('property="og:title"')) failures.push(`${r}: missing og:title`);
     if (!html.includes('application/ld+json')) failures.push(`${r}: missing JSON-LD`);
@@ -595,7 +596,21 @@ async function main() {
         codeOutLen = (document.querySelector(".code-output-pre")?.textContent || "").length;
       }
 
-      // Test Inline Live ORM Runner dialect switch (PostgreSQL -> MySQL 8 -> MSSQL)
+      // Test Inline Live ORM Runner Run button + data-ga-* attributes + dialect switch (PostgreSQL -> MySQL 8)
+      const inlineRunBtn = document.querySelector(".orm-live-run-btn");
+      const inlineGaOk = Boolean(
+        inlineRunBtn &&
+        inlineRunBtn.getAttribute("data-ga-event") === "code_run" &&
+        inlineRunBtn.getAttribute("data-ga-site") === "up.orm" &&
+        inlineRunBtn.getAttribute("data-ga-surface") === "inline_orm_runner"
+      );
+      let inlineRunCountOk = false;
+      if (inlineRunBtn) {
+        inlineRunBtn.click();
+        await new Promise((r) => setTimeout(r, 80));
+        const metricsText = document.querySelector(".orm-live-metrics")?.textContent || "";
+        inlineRunCountOk = metricsText.includes("run #2");
+      }
       const liveTabs = Array.from(document.querySelectorAll('.orm-live-dialects button[role="tab"]'));
       const mysqlTab = liveTabs.find((b) => b.textContent.trim() === "MySQL 8");
       let mysqlSqlOk = false;
@@ -618,13 +633,15 @@ async function main() {
       }
 
       return {
-        ok: groups === 6 && chapters === 19 && tocLinks >= 4 && relatedCards >= 2 && pagerBtns === 2 && codeOutLen > 40 && mysqlSqlOk && filteredCount >= 1 && filteredCount < chapters,
+        ok: groups === 6 && chapters === 19 && tocLinks >= 4 && relatedCards >= 2 && pagerBtns === 2 && codeOutLen > 40 && inlineGaOk && inlineRunCountOk && mysqlSqlOk && filteredCount >= 1 && filteredCount < chapters,
         groups,
         chapters,
         tocLinks,
         relatedCards,
         pagerBtns,
         codeOutLen,
+        inlineGaOk,
+        inlineRunCountOk,
         mysqlSqlOk,
         filteredCount
       };
@@ -648,14 +665,14 @@ async function main() {
     }
     console.log("[verify-web] Real ERD & Schema Diff SVG diagrams rendered cleanly");
 
-    // 8c. Run button + verified .code-output + live Run/Re-run/Reset verification across ALL 6 page types
+    // 8c. Run button + data-ga-* telemetry attributes + verified .code-output + live Run/Re-run/Reset verification across ALL 6 page types
     const runnableRoutes = [
-      { path: "/", expectOut: "Driver: sqlite3" },
-      { path: "/docs/relations", expectOut: "Users: 3" },
-      { path: "/guides/quickstart", expectOut: "Customer: Alice" },
-      { path: "/reference/upquery", expectOut: "Alice 1250" },
-      { path: "/examples", expectOut: "Driver: sqlite3" },
-      { path: "/playground", expectOut: "Alice | spend:" }
+      { path: "/", expectOut: "Driver: sqlite3", expectSurface: "code_block" },
+      { path: "/docs/relations", expectOut: "Users: 3", expectSurface: "code_block" },
+      { path: "/guides/quickstart", expectOut: "Customer: Alice", expectSurface: "code_block" },
+      { path: "/reference/upquery", expectOut: "Alice 1250", expectSurface: "code_block" },
+      { path: "/examples", expectOut: "Driver: sqlite3", expectSurface: "code_block" },
+      { path: "/playground", expectOut: "Alice | spend:", expectSurface: "playground" }
     ];
     for (const rr of runnableRoutes) {
       await waitForPageLoad(cdp, `${baseUrl}${rr.path}`);
@@ -664,12 +681,17 @@ async function main() {
         const verifiedText = verifiedPre ? verifiedPre.textContent || "" : "";
         const runBtn = document.querySelector(".code-run-btn");
         if (!runBtn) return { ok: false, reason: "missing .code-run-btn" };
+        const gaOk =
+          runBtn.getAttribute("data-ga-event") === "code_run" &&
+          runBtn.getAttribute("data-ga-site") === "up.orm" &&
+          runBtn.getAttribute("data-ga-surface") === ${JSON.stringify(rr.expectSurface)};
         runBtn.click();
         await new Promise((r) => setTimeout(r, 120));
         const liveBox = document.querySelector(".code-output-live");
         const liveText = liveBox ? (liveBox.querySelector(".code-output-pre")?.textContent || "") : "";
         const timeText = liveBox ? (liveBox.querySelector(".code-output-time")?.textContent || "") : "";
-        const hasRerun = Boolean(liveBox && Array.from(liveBox.querySelectorAll("button")).some((b) => b.textContent.includes("Re-run")));
+        const rerunBtn = liveBox ? Array.from(liveBox.querySelectorAll("button")).find((b) => b.textContent.includes("Re-run")) : null;
+        const hasRerun = Boolean(rerunBtn && rerunBtn.getAttribute("data-ga-event") === "code_run" && rerunBtn.getAttribute("data-ga-site") === "up.orm");
         const resetBtn = liveBox ? Array.from(liveBox.querySelectorAll("button")).find((b) => b.textContent.includes("Reset")) : null;
         let resetWorked = false;
         if (resetBtn) {
@@ -678,7 +700,8 @@ async function main() {
           resetWorked = Boolean(document.querySelector(".code-output-verified") && !document.querySelector(".code-output-live"));
         }
         return {
-          ok: verifiedText.includes(${JSON.stringify(rr.expectOut)}) && liveText.includes(${JSON.stringify(rr.expectOut)}) && timeText.includes("ms") && hasRerun && resetWorked,
+          ok: gaOk && verifiedText.includes(${JSON.stringify(rr.expectOut)}) && liveText.includes(${JSON.stringify(rr.expectOut)}) && timeText.includes("ms") && hasRerun && resetWorked,
+          gaOk,
           verifiedHas: verifiedText.includes(${JSON.stringify(rr.expectOut)}),
           liveHas: liveText.includes(${JSON.stringify(rr.expectOut)}),
           timeText,
@@ -687,10 +710,10 @@ async function main() {
         };
       })()`);
       if (!runCheck || !runCheck.ok) {
-        failures.push(`${rr.path}: CodeBlock Run + verified/live output check failed: ${JSON.stringify(runCheck)}`);
+        failures.push(`${rr.path}: CodeBlock Run + data-ga-* + verified/live output check failed: ${JSON.stringify(runCheck)}`);
       }
     }
-    console.log(`[verify-web] Run button + verified/live .code-output + Re-run/Reset verified across all ${runnableRoutes.length} page types`);
+    console.log(`[verify-web] Run button + data-ga-* + verified/live .code-output + Re-run/Reset verified across all ${runnableRoutes.length} page types`);
 
     // 9. Responsive 0px horizontal overflow at 320x568, 375x812, and 768x1024
     for (const vp of [

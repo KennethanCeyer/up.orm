@@ -11,6 +11,7 @@ import {
     findOrmPreset,
     ph
 } from '../data/orm_playground_engine.upx'
+import { lookupVerifiedOutput } from '../data/verified_outputs.upx'
 
 const VIEW_TABS = [
     { value: "sql", label: "Compiled SQL" },
@@ -50,13 +51,67 @@ export func OrmPlayground() {
     const activePreset = findOrmPreset(presetId)
     const dObj = findOrmDialect(dialectId)
     const dComp = findOrmDialect(compareDialectId)
-    const compiledPrimary = outputTab === "ddl"
-        ? compileSchemaDdl(dialectId)
-        : (outputTab === "erd" ? SAMPLE_ERD_MERMAID : compilePresetSql(presetId, dialectId))
-    const compiledCompare = outputTab === "ddl"
-        ? compileSchemaDdl(compareDialectId)
-        : (outputTab === "erd" ? SAMPLE_ERD_MERMAID : compilePresetSql(presetId, compareDialectId))
+
+    let compiledPrimary = ""
+    let compiledCompare = ""
+    try {
+        compiledPrimary = outputTab === "ddl"
+            ? compileSchemaDdl(dialectId)
+            : (outputTab === "erd" ? SAMPLE_ERD_MERMAID : compilePresetSql(presetId, dialectId))
+        compiledCompare = outputTab === "ddl"
+            ? compileSchemaDdl(compareDialectId)
+            : (outputTab === "erd" ? SAMPLE_ERD_MERMAID : compilePresetSql(presetId, compareDialectId))
+    } catch (_) {}
     const outLang = outputTab === "erd" ? "text" : "sql"
+
+    const handlePlaygroundExecute = async (source, resolvedPresetId) => {
+        const t0 = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now()
+        try {
+            const d = findOrmDialect(dialectId)
+            const primaryOut = outputTab === "ddl"
+                ? compileSchemaDdl(d.id)
+                : (outputTab === "erd" ? SAMPLE_ERD_MERMAID : compilePresetSql(resolvedPresetId || presetId, d.id))
+            if !primaryOut {
+                throw new Error("SQL compilation returned empty output for dialect")
+            }
+            const verified = lookupVerifiedOutput(source)
+            const parts = []
+            if verified {
+                parts.push(verified)
+            }
+            const label = outputTab === "ddl" ? "Schema Diff DDL" : (outputTab === "erd" ? "Mermaid ERD" : "Compiled SQL")
+            if parts.length > 0 { parts.push("") }
+            parts.push("-- " + label + " (" + d.label + ")")
+            parts.push(primaryOut)
+            if compareMode {
+                const dc = findOrmDialect(compareDialectId)
+                const compOut = outputTab === "ddl"
+                    ? compileSchemaDdl(dc.id)
+                    : (outputTab === "erd" ? SAMPLE_ERD_MERMAID : compilePresetSql(resolvedPresetId || presetId, dc.id))
+                if compOut {
+                    parts.push("")
+                    parts.push("-- " + label + " (" + dc.label + ")")
+                    parts.push(compOut)
+                }
+            }
+            const t1 = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now()
+            return {
+                ok: true,
+                output: parts.join("\n"),
+                engine: "up.orm " + d.label,
+                elapsedMs: Math.max(1, Math.round(t1 - t0))
+            }
+        } catch (err) {
+            const t1 = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now()
+            return {
+                ok: false,
+                output: "",
+                error: String(err && err.message ? err.message : err),
+                engine: "up.orm " + dObj.label,
+                elapsedMs: Math.max(1, Math.round(t1 - t0))
+            }
+        }
+    }
 
     const onDialectKeyDown = (e, idx, setter) => {
         if e.key === "ArrowRight" {
@@ -163,6 +218,8 @@ export func OrmPlayground() {
                     runnable={true}
                     presetId={activePreset.id}
                     dialectId={dialectId}
+                    surface="playground"
+                    onExecute={handlePlaygroundExecute}
                 />
                 {activePreset.resultHeaders && activePreset.resultRows && activePreset.resultRows.length > 0 && <div className="orm-live-result">
                     <div className="orm-live-result-bar">
