@@ -1,0 +1,342 @@
+// Group 5: Dialects, Patterns & Testing (3 single-concept chapters)
+
+export const DIALECTS_TESTING_CHAPTERS = [
+    {
+        slug: "dialects",
+        group: "Dialects, Patterns & Testing",
+        title: "Database Dialects (SQLite, PostgreSQL, MySQL & More)",
+        subtitle: "Target 10 SQL dialects and 7 native/wire drivers from one QuerySpec IR — including pure-up PostgreSQL v3, MySQL 8, and SQLite C-ABI.",
+        description: "Configure SQLite 3, PostgreSQL, MySQL 8, MariaDB, MSSQL, Oracle, DuckDB, CockroachDB, LibSQL, and MemoryDriver in up.orm with automatic SQL dialect adaptation.",
+        related: ["upquery", "joins-ctes", "connection-pooling", "migrations"],
+        sections: [
+            {
+                id: "dialect-matrix",
+                heading: "10 Dialects, 7 Drivers, One Database Facade",
+                paragraphs: [
+                    "Every QueryBuilder, DbTable<T> upquery, and Migrator plan compiles through an abstract SqlDialect so identifier quoting, bind placeholders, pagination, upserts, locking clauses, JSON operators, and DDL types adapt automatically without rewriting application queries."
+                ],
+                table: {
+                    headers: ["Database", "Constructor", "Driver / Protocol", "Placeholder & Quoting", "Special Features"],
+                    rows: [
+                        ["SQLite 3", "dbSqlite(path)", "Lazy @c.extern (libsqlite3 / winsqlite3)", "? and \"ident\"", "WAL, FTS5 BM25, stmt LRU, 12-step table recreate"],
+                        ["PostgreSQL", "dbPostgres(dsn)", "Pure-up TCP Wire v3 (SCRAM-SHA-256)", "$1..$n and \"ident\"", "COPY FROM/TO, LISTEN/NOTIFY, server stmt cache, JSONB @>"],
+                        ["MySQL 8 / MariaDB", "dbMysql(dsn) / dbMariaDb(dsn)", "Pure-up TCP v10 (caching_sha2 / native)", "? and `ident`", "ON DUPLICATE KEY UPDATE, GET_LOCK, FILTER->CASE fallback"],
+                        ["CockroachDB", "dbCockroach(dsn)", "PostgreSQL v3 + SQLSTATE 40001 retry", "$1..$n and \"ident\"", "Automatic serialization retry via withRetryBackoff"],
+                        ["MSSQL", "dbMssql(dsn)", "TDS 7.4 / ODBC (@c.extern)", "@p1..@pn and [ident]", "MERGE INTO, OFFSET/FETCH NEXT, WITH (UPDLOCK, READPAST)"],
+                        ["Oracle", "dbOracle(dsn)", "EZConnect / ODPI-C (@c.extern)", ":1..:n and \"ident\"", "MERGE INTO ... FROM DUAL, MINUS, IDENTITY"],
+                        ["DuckDB", "dbDuckDb(path)", "libduckdb (@c.extern)", "? and \"ident\"", "Analytical OLAP queries, Parquet/Arrow pipelines"],
+                        ["LibSQL / Memory", "dbLibSql / dbMemory()", "SQLite compat / Pure-up in-memory", "? and \"ident\"", "Zero-dependency unit tests on any OS"]
+                    ]
+                }
+            },
+            {
+                id: "dialect-code",
+                heading: "Compiling One Query Across 5 Dialects Simultaneously",
+                paragraphs: [
+                    "This runnable example builds a single query using fnStringAgg, ILIKE, ORDER BY DESC, LIMIT/OFFSET, and FOR UPDATE SKIP LOCKED, then compiles it across PostgreSQL, MySQL, MSSQL, Oracle, and SQLite."
+                ],
+                codeTitle: "multi_dialect_compile.up",
+                codeLang: "up",
+                runnable: true,
+                presetId: "upsert-lock",
+                code: `import { DialectKind, col, dialectFor, fnStringAgg, queryFrom } from up.orm
+
+func main() {
+    q = queryFrom("users", "u")
+        .select(["u.id"])
+        .selectExpr(fnStringAgg(col("u.name"), ", ").asAlias("names"))
+        .filter(col("u.email").ilike("%@uplang.dev"))
+        .groupBy(["u.id"])
+        .orderByDesc("u.id")
+        .limit(10)
+        .offset(20)
+        .forUpdate()
+        .skipLocked()
+
+    for dk in [DialectKind.Postgres, DialectKind.Mysql, DialectKind.Mssql, DialectKind.Oracle, DialectKind.Sqlite] {
+        d = dialectFor(dk)
+        c = d.compileSelect(q.spec)
+        print("[" + d.name() + "]", c.sql)
+    }
+}`
+            },
+            {
+                id: "dialect-sql-output",
+                heading: "Actual Compiled SQL Output Across 5 Dialects",
+                widget: {
+                    kind: "sql-output",
+                    caption: "Dialect Compilation Differences Observed from One QueryBuilder",
+                    tableHeaders: ["Dialect", "String Agg", "Case-Insensitive Match", "Pagination & Lock"],
+                    tableRows: [
+                        ["PostgreSQL", "STRING_AGG(\"u\".\"name\", ', ')", "ILIKE $1", "LIMIT 10 OFFSET 20 FOR UPDATE SKIP LOCKED"],
+                        ["MySQL 8", "GROUP_CONCAT(`u`.`name` SEPARATOR ', ')", "LOWER(...) LIKE LOWER(?)", "LIMIT 10 OFFSET 20 FOR UPDATE SKIP LOCKED"],
+                        ["MSSQL", "STRING_AGG([u].[name], ', ')", "LOWER(...) LIKE LOWER(@p1)", "WITH (UPDLOCK, ROWLOCK, READPAST) ... FETCH NEXT 10 ROWS ONLY"],
+                        ["Oracle", "LISTAGG(\"u\".\"name\", ', ')", "LOWER(...) LIKE LOWER(:1)", "OFFSET 20 ROWS FETCH NEXT 10 ROWS ONLY FOR UPDATE SKIP LOCKED"],
+                        ["SQLite 3", "GROUP_CONCAT(\"u\".\"name\", ', ')", "LOWER(...) LIKE LOWER(?)", "LIMIT 10 OFFSET 20"]
+                    ]
+                }
+            },
+            {
+                id: "live-dialect-compare",
+                heading: "Interactive Multi-Dialect Switcher",
+                widget: { kind: "inline-live-orm", presetId: "upsert-lock", initialDialect: "mysql", title: "Live Dialect Compiler (Switch PostgreSQL / MySQL / MSSQL / Oracle / SQLite)" }
+            },
+            {
+                id: "dialect-pitfalls",
+                heading: "Cross-Database Portability Tips",
+                callout: {
+                    tone: "tip",
+                    title: "Test against your production engine in CI",
+                    body: "Use SQLite :memory: for sub-second unit tests during local edits, and run a live PostgreSQL 16 / MySQL 8.0 service container job in CI (as up.orm's own CI does) to verify engine-specific locking, collation, and JSONB behaviors."
+                },
+                bullets: [
+                    "SQLite supports FTS5 full-text search via driver.createFts5Table(...) and driver.fts5Search(...) with BM25 ranking.",
+                    "PostgreSQL supports high-throughput bulk ingest via copyFromStdin(...) and async pub/sub via listen()/notify()."
+                ]
+            },
+            {
+                id: "related",
+                heading: "Related Documentation",
+                widget: { kind: "related-docs", slugs: ["upquery", "joins-ctes", "connection-pooling", "migrations"] }
+            }
+        ]
+    },
+    {
+        slug: "multi-tenant-saas",
+        group: "Dialects, Patterns & Testing",
+        title: "Multi-Tenant SaaS Patterns",
+        subtitle: "Combine tenant scoping, transparent ChaCha20-Poly1305 @encrypted fields, @version optimistic locking, @softDelete recovery, and keyset paging.",
+        description: "Architect multi-tenant SaaS databases in up.orm using tenant composite keys, @encrypted AEAD columns, @version optimistic locking, @softDelete, and cursor pagination.",
+        related: ["models", "constraints-indexes", "transactions", "pagination-streaming"],
+        sections: [
+            {
+                id: "saas-architecture",
+                heading: "Defense-in-Depth Multi-Tenancy in One Schema",
+                paragraphs: [
+                    "Production B2B SaaS applications combine four orthogonal data requirements on the same tables: (1) strict tenant_id isolation, (2) field-level encryption at rest for API keys/secrets, (3) optimistic concurrency control so two team members editing the same record cannot overwrite each other silently, and (4) reversible soft deletes for audit compliance.",
+                    "up.orm handles all four declaratively: @encrypted transparently seals values with ChaCha20-Poly1305 AEAD before writing to SQL and decrypts on ORM reads, @version injects AND version = ? + SET version = version + 1 on updates, and @softDelete automatically scopes SELECTs to deleted_at IS NULL."
+                ]
+            },
+            {
+                id: "saas-code",
+                heading: "Encrypted Fields, Optimistic Lock Conflict & Soft Delete Restore",
+                paragraphs: [
+                    "This runnable example verifies that raw SQL only ever sees ciphertext, stale @version updates are rejected, soft-deleted rows vanish from normal queries until db.restore(), and tenant feeds paginate cleanly via keyset cursors."
+                ],
+                codeTitle: "multi_tenant_saas.up",
+                codeLang: "up",
+                runnable: true,
+                presetId: "cursor-pagination",
+                code: `import reflect
+import {
+    PoolConfig,
+    SqlValue,
+    col,
+    dbSqlite,
+    schemaFromTypeInfo,
+    sqlInt,
+    sqlStr
+} from up.orm
+
+@table("documents")
+class TenantDoc {
+    @id(auto = true) id: int
+    tenantId: int
+    title: str
+    @encrypted secretPayload: str
+    @version version: int
+    @softDelete deletedAt: str?
+
+    func init() {
+        this.id = 0
+        this.tenantId = 0
+        this.title = ""
+        this.secretPayload = ""
+        this.version = 1
+    }
+}
+
+func main() {
+    encKey = "0123456789abcdef0123456789abcdef"
+    with dbSqlite(":memory:", PoolConfig(), encKey) as db {
+        db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<TenantDoc>()))
+        db.syncSchema()
+
+        row = Map<str, SqlValue>()
+        row["tenantId"] = sqlInt(42)
+        row["title"] = sqlStr("Billing Spec")
+        row["secretPayload"] = sqlStr("sk_live_confidential_99")
+        id = db.insert("documents", row).lastInsertId
+
+        raw = db.rawQuery("SELECT \"secret_payload\" FROM \"documents\" WHERE \"id\" = ?", [sqlInt(id)]).one()
+        dec = db.query("documents").filter(col("id").eqInt(id)).one()
+        print("Stored encrypted:", !raw.at(0).asStr().contains("sk_live"), "| Decrypted:", dec.getStr("secret_payload"))
+
+        # Optimistic lock: version 1 -> 2 succeeds, stale version 1 fails
+        upd = Map<str, SqlValue>()
+        upd["title"] = sqlStr("Billing Spec v2")
+        _ = db.update("documents", sqlInt(id), upd, 1)
+        staleBlocked = false
+        try { _ = db.update("documents", sqlInt(id), upd, 1) } catch _ { staleBlocked = true }
+
+        # Soft delete hides row from default queries; withTrashed() & restore() recover it
+        _ = db.delete("documents", sqlInt(id))
+        activeCnt = db.query("documents").filter(col("tenant_id").eqInt(42)).count()
+        trashedCnt = db.query("documents").filter(col("tenant_id").eqInt(42)).withTrashed().count()
+        _ = db.restore("documents", sqlInt(id))
+        print("Stale blocked:", staleBlocked, "| Active:", activeCnt, "| With trashed:", trashedCnt)
+    }
+}`
+            },
+            {
+                id: "saas-output",
+                heading: "Generated SQL Behavior & Observed State Transitions",
+                widget: {
+                    kind: "sql-output",
+                    sqlTitle: "Automatic SQL Rewrites for @version and @softDelete",
+                    sql: `-- Optimistic lock update (@version)
+UPDATE "documents" SET "title" = ?, "version" = "version" + 1
+WHERE "id" = ? AND "version" = ?; -- 0 rows affected -> OptimisticLockError
+
+-- Soft delete (@softDelete)
+UPDATE "documents" SET "deleted_at" = ? WHERE "id" = ?;
+SELECT COUNT(*) FROM "documents" WHERE "tenant_id" = ? AND "deleted_at" IS NULL;`,
+                    caption: "Multi-Tenant Security & Lifecycle Verification",
+                    tableHeaders: ["Check", "Storage Value / Behavior", "Verified"],
+                    tableRows: [
+                        ["@encrypted secretPayload", "ChaCha20-Poly1305 AEAD ciphertext on disk", "Plaintext decrypted on ORM read"],
+                        ["@version stale write (v1 after v2)", "OptimisticLockError thrown", "true"],
+                        ["@softDelete default query", "Injects deleted_at IS NULL", "0 active / 1 withTrashed"]
+                    ],
+                    stdoutTitle: "Actual Stdout",
+                    stdout: `Stored encrypted: true | Decrypted: sk_live_confidential_99
+Stale blocked: true | Active: 0 | With trashed: 1`
+                }
+            },
+            {
+                id: "saas-pitfalls",
+                heading: "Multi-Tenant Security Checklist",
+                callout: {
+                    tone: "warning",
+                    title: "Never accept tenant_id from an unverified request body",
+                    body: "Always derive tenant_id from the authenticated JWT/session context and enforce composite indexes starting with (tenant_id, ...). Remember that @encrypted columns cannot be range-queried with LIKE or ORDER BY in SQL; store a keyed HMAC blind index if exact lookup is needed."
+                },
+                bullets: [
+                    "Use db.forceDelete(table, id) only for GDPR/right-to-erasure workflows where physical row deletion is legally required.",
+                    "Use db.query(table).onlyTrashed() to build admin trash bins and scheduled retention purge jobs."
+                ]
+            },
+            {
+                id: "related",
+                heading: "Related Documentation",
+                widget: { kind: "related-docs", slugs: ["models", "constraints-indexes", "transactions", "pagination-streaming"] }
+            }
+        ]
+    },
+    {
+        slug: "testing-toolkit",
+        group: "Dialects, Patterns & Testing",
+        title: "Testing Toolkit, Fixtures & In-Memory SQLite",
+        subtitle: "Write zero-flake ORM tests with inMemoryDb(), isolatedTx() auto-rollback, seeded ModelFactory, QuerySpy N+1 assertions, and fault injection.",
+        description: "Test up.orm repositories with zero-setup inMemoryDb, transaction-per-test isolatedTx sandboxes, deterministic factories, QuerySpy N+1 detection, and deadlock injection.",
+        related: ["relations", "observability", "migrations", "raw-sql-safety"],
+        sections: [
+            {
+                id: "testing-mechanics",
+                heading: "Fast, Deterministic, Zero-State-Bleed Database Tests",
+                paragraphs: [
+                    "Slow Docker test suites discourage engineers from testing database queries thoroughly. up.orm's testing toolkit boots a real SQLite 3 :memory: engine (with foreign keys, CHECK constraints, indexes, and SQLite's real query planner) in under 1 millisecond via inMemoryDb(true, tables).",
+                    "Each test case can wrap mutations in with isolatedTx(db) as _ so changes roll back unconditionally even if assertions fail, inspect every issued SQL statement with with spy(db) as s, and deterministically inject deadlocks or timeouts with injectError()."
+                ],
+                table: {
+                    headers: ["Helper", "What It Does", "Catches"],
+                    rows: [
+                        ["inMemoryDb(useSqlite, tables)", "Boots SQLite :memory: or pure-up MemoryDriver + syncs tables", "Slow test setup, environment drift"],
+                        ["with isolatedTx(db) as tx", "Wraps test body in a transaction that ALWAYS rolls back", "Cross-test state pollution and ordering flakes"],
+                        ["ModelFactory(table, seed)", "Deterministic PRNG fixture generator with sequences & parents", "Brittle hand-copied test inserts"],
+                        ["with spy(db) as s", "Records SQL, bound params, latency (us), affected rows", "N+1 regressions, unparameterized SQL, extra queries"],
+                        ["injectError(db, kind, times)", "Fault-injects Deadlock / Timeout / ConnectionReset", "Untested retry and error-recovery paths"],
+                        ["assertMigrationRoundtrip()", "Runs up -> verify -> down -> up -> verify", "Broken DOWN scripts and irreversible DDL"]
+                    ]
+                }
+            },
+            {
+                id: "testing-code",
+                heading: "Complete Test Pattern: Factory + isolatedTx + QuerySpy + Fault Injection",
+                paragraphs: [
+                    "Run this example to verify seeded fixtures, zero state leak after isolatedTx, strict QuerySpy assertions (expectQueryCount, expectParameterized, expectNoNPlusOne), and deadlock retry recovery."
+                ],
+                codeTitle: "testing_toolkit.up",
+                codeLang: "up",
+                runnable: true,
+                presetId: "testing-spy",
+                code: `import {
+    ColumnMeta,
+    DbErrorKind,
+    ModelFactory,
+    SqlType,
+    SqlValue,
+    TableMeta,
+    inMemoryDb,
+    injectError,
+    isolatedTx,
+    spy,
+    sqlStr
+} from up.orm
+
+func main() {
+    users = TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("email", "email", SqlType.Str, false).unique())
+
+    db = inMemoryDb(true, [users])
+    fac = ModelFactory("users", 7).withSequence("email", "dev_")
+    _ = fac.createMany(db, 3)
+
+    # Transaction-per-test sandbox: rolls back unconditionally at scope exit
+    with isolatedTx(db) as _ {
+        tmp = Map<str, SqlValue>()
+        tmp["email"] = sqlStr("rolled_back@uplang.dev")
+        _ = db.insert("users", tmp)
+    }
+
+    with spy(db) as s {
+        rows = db.query("users").orderBy("id").all()
+        s.expectQueryCount(1)
+        s.expectParameterized()
+        s.expectNoNPlusOne()
+        print("Persisted rows:", rows.rowCount(), "| Captured queries:", s.count())
+    }
+
+    injectError(db, DbErrorKind.Deadlock, 1)
+    tries = db.withRetry(2, func() { _ = db.query("users").count() })
+    print("Deadlock recovered on attempt:", tries)
+    db.close()
+}`
+            },
+            {
+                id: "live-testing",
+                heading: "Observed QuerySpy Assertions & SQL Trace",
+                widget: { kind: "inline-live-orm", presetId: "testing-spy", initialDialect: "sqlite", title: "isolatedTx Sandbox + QuerySpy Trace" }
+            },
+            {
+                id: "testing-pitfalls",
+                heading: "Testing Best Practices",
+                callout: {
+                    tone: "tip",
+                    title: "Combine QuerySpy with 0-byte leak verification in CI",
+                    body: "Run up test --coverage --min-coverage 95 --no-cache tests/ alongside UP_LEAK_STRICT=1 to verify both SQL correctness and zero leaked allocations across every database test."
+                },
+                bullets: [
+                    "Keep a fixed numeric seed on ModelFactory(\"users\", 42) so test failures are 100% reproducible locally and in CI.",
+                    "Do not call tx.commit() inside isolatedTx(db) — the sandbox intentionally rolls back at scope exit."
+                ]
+            },
+            {
+                id: "related",
+                heading: "Related Documentation",
+                widget: { kind: "related-docs", slugs: ["relations", "observability", "migrations", "raw-sql-safety"] }
+            }
+        ]
+    }
+]

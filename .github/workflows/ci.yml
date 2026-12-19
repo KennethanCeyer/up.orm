@@ -94,6 +94,7 @@ jobs:
           up doc --coverage --check --min-coverage 100 src/
           node scripts/gen-docs.mjs --check
           node benchmarks/gen_charts.mjs --check
+          node scripts/gen-erd-assets.mjs --check
           node scripts/verify-doc-snippets.mjs
           up test --coverage --min-coverage 95 --no-cache tests/
           for f in examples/*.up; do

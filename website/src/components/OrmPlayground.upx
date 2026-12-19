@@ -1,80 +1,15 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Callout, CodeBlock, SegmentedControl } from 'wrapup'
-
-const DIALECTS = [
-    { id: "postgres", label: "PostgreSQL", quote: "\"", ph: "$1", upsert: "ON CONFLICT", pagination: "LIMIT / OFFSET" },
-    { id: "sqlite", label: "SQLite 3", quote: "\"", ph: "?", upsert: "ON CONFLICT", pagination: "LIMIT / OFFSET" },
-    { id: "mysql", label: "MySQL 8", quote: "`", ph: "?", upsert: "ON DUPLICATE KEY", pagination: "LIMIT / OFFSET" },
-    { id: "mariadb", label: "MariaDB", quote: "`", ph: "?", upsert: "ON DUPLICATE KEY", pagination: "LIMIT / OFFSET" },
-    { id: "mssql", label: "MSSQL", quote: "[]", ph: "@p1", upsert: "MERGE INTO", pagination: "OFFSET / FETCH NEXT" },
-    { id: "oracle", label: "Oracle", quote: "\"", ph: ":1", upsert: "MERGE INTO", pagination: "FETCH FIRST / NEXT" },
-    { id: "duckdb", label: "DuckDB", quote: "\"", ph: "?", upsert: "ON CONFLICT", pagination: "LIMIT / OFFSET" },
-    { id: "cockroachdb", label: "CockroachDB", quote: "\"", ph: "$1", upsert: "ON CONFLICT", pagination: "LIMIT / OFFSET" },
-    { id: "libsql", label: "LibSQL", quote: "\"", ph: "?", upsert: "ON CONFLICT", pagination: "LIMIT / OFFSET" }
-]
-
-const PRESETS = [
-    {
-        id: "upquery-agg",
-        label: "upquery Pushdown",
-        code: `users = DbTable<User>(db, "users")
-orders = DbTable<Order>(db, "orders")
-payments = DbTable<Payment>(db, "payments")
-minTotal = 1000.0
-
-report = from u in users
-    join o in orders on u.id == o.userId
-    left join p in payments on o.id == p.orderId
-    where u.active == true
-    group o by u.userName into g
-    having g.sum(x => x.total) > minTotal
-    orderby g.sum(x => x.total) desc
-    skip 0 take 20
-    select (g.key, g.sum(x => x.total), g.count())`
-    },
-    {
-        id: "upsert-lock",
-        label: "Upsert & Row Lock",
-        code: `db.upsert("users", ["email", "user_name", "version"],
-    [sqlStr("alice@uplang.dev"), sqlStr("Alice"), sqlInt(1)],
-    conflictCols = ["email"], updateCols = ["user_name"])
-
-locked = db.query("users", "u")
-    .filter(col("u.email").eqStr("alice@uplang.dev"))
-    .forUpdate().skipLocked()
-    .first()`
-    },
-    {
-        id: "set-window-filter",
-        label: "FILTER & Window",
-        code: `deals = db.query("deals", "d")
-    .select(["d.team"])
-    .selectExpr(fnSum(col("d.amount")).filterWhere(col("d.stage").eqStr("won")).asAlias("won_total"))
-    .selectExpr(winSum(col("d.amount"), [col("d.team")], [col("d.day")], [SortDir.Asc])
-        .withFrame("ROWS BETWEEN 1 PRECEDING AND CURRENT ROW").asAlias("rolling"))
-    .selectExpr(fnJsonExtract(col("d.meta"), "$.tier").asAlias("tier"))
-    .groupBy(["d.team", "d.day", "d.amount", "d.meta"])`
-    },
-    {
-        id: "explain-timeout",
-        label: "EXPLAIN + Timeout",
-        code: `db.setQueryTimeoutMs(2500)
-db.onSlowQuery(100, (ev) => print("SLOW:", ev.durationUs, "us", ev.sql))
-
-plan = db.query("orders", "o")
-    .filter(col("o.user_id").eqInt(42))
-    .timeout(500)
-    .explainAnalyze()
-print("Uses index:", plan.usesIndex(), "| Full scan:", plan.usesFullTableScan())`
-    },
-    {
-        id: "schema-diff",
-        label: "Schema Diff & ERD",
-        code: `diff = diffSchemaGraphs(v1Graph, v2Graph)
-plan = compileDiffDdl(diff, DialectKind.Postgres, DdlOptions(allowDestructive = false, concurrently = true))
-erd = exportErdMermaid(v2Graph)`
-    }
-]
+import {
+    ORM_DIALECTS,
+    ORM_PLAYGROUND_PRESETS,
+    SAMPLE_ERD_MERMAID,
+    compilePresetSql,
+    compileSchemaDdl,
+    findOrmDialect,
+    findOrmPreset,
+    ph
+} from '../data/orm_playground_engine.upx'
 
 const VIEW_TABS = [
     { value: "sql", label: "Compiled SQL" },
@@ -82,192 +17,59 @@ const VIEW_TABS = [
     { value: "erd", label: "Mermaid ERD" }
 ]
 
-func qIdent(d, name) {
-    if d === "mysql" || d === "mariadb" { return "`" + name + "`" }
-    if d === "mssql" { return "[" + name + "]" }
-    return "\"" + name + "\""
-}
-
-func ph(d, n) {
-    if d === "postgres" || d === "cockroachdb" { return "$" + String(n) }
-    if d === "mssql" { return "@p" + String(n) }
-    if d === "oracle" { return ":" + String(n) }
-    return "?"
-}
-
-func compilePresetSql(presetId, d) {
-    const u = qIdent(d, "u")
-    const o = qIdent(d, "o")
-    const p = qIdent(d, "p")
-    const users = qIdent(d, "users")
-    const orders = qIdent(d, "orders")
-    const payments = qIdent(d, "payments")
-
-    if presetId === "upquery-agg" {
-        const lim = d === "mssql"
-            ? "OFFSET 0 ROWS FETCH NEXT 20 ROWS ONLY"
-            : (d === "oracle" ? "OFFSET 0 ROWS FETCH NEXT 20 ROWS ONLY" : "LIMIT 20 OFFSET 0")
-        return [
-            "SELECT " + u + "." + qIdent(d, "user_name") + ", SUM(" + o + "." + qIdent(d, "total") + "), COUNT(*)",
-            "FROM " + users + " AS " + u,
-            "INNER JOIN " + orders + " AS " + o + " ON " + u + "." + qIdent(d, "id") + " = " + o + "." + qIdent(d, "user_id"),
-            "LEFT JOIN " + payments + " AS " + p + " ON " + o + "." + qIdent(d, "id") + " = " + p + "." + qIdent(d, "order_id"),
-            "WHERE " + u + "." + qIdent(d, "active") + " = " + ph(d, 1),
-            "GROUP BY " + u + "." + qIdent(d, "user_name"),
-            "HAVING SUM(" + o + "." + qIdent(d, "total") + ") > " + ph(d, 2),
-            "ORDER BY SUM(" + o + "." + qIdent(d, "total") + ") DESC",
-            lim + ";"
-        ].join("\n")
+func resolveInitialPreset() {
+    if typeof window !== "undefined" && window.location && window.location.search {
+        try {
+            const sp = new URLSearchParams(window.location.search)
+            const q = sp.get("preset")
+            if q {
+                return findOrmPreset(q).id
+            }
+        } catch (_) {}
     }
-
-    if presetId === "upsert-lock" {
-        const email = qIdent(d, "email")
-        const uname = qIdent(d, "user_name")
-        const ver = qIdent(d, "version")
-        let ups = "INSERT INTO " + users + " (" + email + ", " + uname + ", " + ver + ") VALUES (" + ph(d, 1) + ", " + ph(d, 2) + ", " + ph(d, 3) + ")\nON CONFLICT (" + email + ") DO UPDATE SET " + uname + " = EXCLUDED." + uname + ";"
-        if d === "mysql" || d === "mariadb" {
-            ups = "INSERT INTO " + users + " (" + email + ", " + uname + ", " + ver + ") VALUES (" + ph(d, 1) + ", " + ph(d, 2) + ", " + ph(d, 3) + ")\nON DUPLICATE KEY UPDATE " + uname + " = VALUES(" + uname + ");"
-        } else if d === "mssql" {
-            ups = "MERGE INTO " + users + " AS t\nUSING (SELECT " + ph(d, 1) + " AS " + email + ", " + ph(d, 2) + " AS " + uname + ", " + ph(d, 3) + " AS " + ver + ") AS s\nON (t." + email + " = s." + email + ")\nWHEN MATCHED THEN UPDATE SET t." + uname + " = s." + uname + "\nWHEN NOT MATCHED THEN INSERT (" + email + ", " + uname + ", " + ver + ") VALUES (s." + email + ", s." + uname + ", s." + ver + ");"
-        } else if d === "oracle" {
-            ups = "MERGE INTO " + users + " AS t\nUSING (SELECT " + ph(d, 1) + " AS " + email + ", " + ph(d, 2) + " AS " + uname + ", " + ph(d, 3) + " AS " + ver + " FROM DUAL) AS s\nON (t." + email + " = s." + email + ")\nWHEN MATCHED THEN UPDATE SET t." + uname + " = s." + uname + "\nWHEN NOT MATCHED THEN INSERT (" + email + ", " + uname + ", " + ver + ") VALUES (s." + email + ", s." + uname + ", s." + ver + ");"
-        }
-        const lockSel = d === "mssql"
-            ? "SELECT TOP (1) * FROM " + users + " AS " + u + " WITH (UPDLOCK, ROWLOCK, READPAST)\nWHERE " + u + "." + email + " = " + ph(d, 1) + ";"
-            : (d === "sqlite" || d === "duckdb" || d === "libsql"
-                ? "SELECT * FROM " + users + " AS " + u + " WHERE " + u + "." + email + " = " + ph(d, 1) + " LIMIT 1;"
-                : "SELECT * FROM " + users + " AS " + u + " WHERE " + u + "." + email + " = " + ph(d, 1) + " LIMIT 1 FOR UPDATE SKIP LOCKED;")
-        return ups + "\n\n" + lockSel
-    }
-
-    if presetId === "set-window-filter" {
-        const dt = qIdent(d, "deals")
-        const al = qIdent(d, "d")
-        const filterExpr = (d === "mysql" || d === "mariadb" || d === "mssql" || d === "oracle")
-            ? "SUM(CASE WHEN " + al + "." + qIdent(d, "stage") + " = " + ph(d, 1) + " THEN " + al + "." + qIdent(d, "amount") + " ELSE NULL END)"
-            : "SUM(" + al + "." + qIdent(d, "amount") + ") FILTER (WHERE " + al + "." + qIdent(d, "stage") + " = " + ph(d, 1) + ")"
-        const jsonExpr = (d === "postgres" || d === "cockroachdb")
-            ? "(" + al + "." + qIdent(d, "meta") + " #>> '{tier}')"
-            : ((d === "mssql" || d === "oracle")
-                ? "JSON_VALUE(" + al + "." + qIdent(d, "meta") + ", '$.tier')"
-                : ((d === "mysql" || d === "mariadb")
-                    ? "JSON_UNQUOTE(JSON_EXTRACT(" + al + "." + qIdent(d, "meta") + ", '$.tier'))"
-                    : "json_extract(" + al + "." + qIdent(d, "meta") + ", '$.tier')"))
-        return [
-            "SELECT " + al + "." + qIdent(d, "team") + ",",
-            "  " + filterExpr + " AS " + qIdent(d, "won_total") + ",",
-            "  SUM(" + al + "." + qIdent(d, "amount") + ") OVER (PARTITION BY " + al + "." + qIdent(d, "team") + " ORDER BY " + al + "." + qIdent(d, "day") + " ASC ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS " + qIdent(d, "rolling") + ",",
-            "  " + jsonExpr + " AS " + qIdent(d, "tier"),
-            "FROM " + dt + " AS " + al + ";"
-        ].join("\n")
-    }
-
-    if presetId === "explain-timeout" {
-        const base = "SELECT * FROM " + orders + " AS " + o + " WHERE " + o + "." + qIdent(d, "user_id") + " = " + ph(d, 1)
-        if d === "postgres" || d === "cockroachdb" {
-            return "SET statement_timeout = 500;\nEXPLAIN (ANALYZE, BUFFERS) " + base + ";"
-        }
-        if d === "mysql" || d === "mariadb" {
-            return "SET SESSION max_execution_time = 500;\nEXPLAIN ANALYZE " + base + ";"
-        }
-        if d === "mssql" {
-            return "SET LOCK_TIMEOUT 500;\nSET STATISTICS PROFILE ON; " + base + ";"
-        }
-        if d === "oracle" {
-            return "EXPLAIN PLAN FOR " + base + ";"
-        }
-        return "PRAGMA busy_timeout = 500;\nEXPLAIN QUERY PLAN " + base + ";"
-    }
-
-    return compileSchemaDdl(d)
-}
-
-func compileSchemaDdl(d) {
-    const users = qIdent(d, "users")
-    const planCol = qIdent(d, "plan")
-    const idx = qIdent(d, "idx_users_plan")
-    if d === "postgres" || d === "cockroachdb" {
-        return "ALTER TABLE " + users + " ADD COLUMN " + planCol + " TEXT NOT NULL DEFAULT 'free';\nCREATE INDEX CONCURRENTLY IF NOT EXISTS " + idx + " ON " + users + " (" + planCol + ");"
-    }
-    if d === "mssql" {
-        return "ALTER TABLE " + users + " ADD " + planCol + " NVARCHAR(MAX) NOT NULL DEFAULT 'free';\nCREATE INDEX " + idx + " ON " + users + " (" + planCol + ");"
-    }
-    if d === "oracle" {
-        return "ALTER TABLE " + users + " ADD " + planCol + " VARCHAR2(255) DEFAULT 'free' NOT NULL;\nCREATE INDEX " + idx + " ON " + users + " (" + planCol + ");"
-    }
-    if d === "mysql" || d === "mariadb" {
-        return "ALTER TABLE " + users + " ADD COLUMN " + planCol + " VARCHAR(120) NOT NULL DEFAULT 'free';\nCREATE INDEX " + idx + " ON " + users + " (" + planCol + ");"
-    }
-    return "ALTER TABLE " + users + " ADD COLUMN " + planCol + " TEXT NOT NULL DEFAULT 'free';\nCREATE INDEX IF NOT EXISTS " + idx + " ON " + users + " (" + planCol + ");"
-}
-
-const SAMPLE_ERD = `erDiagram
-    users {
-        bigint id PK
-        varchar user_name
-        varchar email UK
-        varchar plan
-        bigint version
-        timestamptz deleted_at
-    }
-    orders {
-        bigint id PK
-        bigint user_id FK
-        double total
-    }
-    payments {
-        bigint id PK
-        bigint order_id FK
-        bigint settled_cents
-    }
-    users ||--o{ orders : "hasMany"
-    orders ||--o{ payments : "hasMany"`
-
-func findDialect(id) {
-    for (let i = 0; i < DIALECTS.length; i = i + 1) {
-        if DIALECTS[i].id === id { return DIALECTS[i] }
-    }
-    return DIALECTS[0]
+    return ORM_PLAYGROUND_PRESETS[0].id
 }
 
 export func OrmPlayground() {
-    const [presetId, setPresetId] = useState(PRESETS[0].id)
+    const [presetId, setPresetId] = useState(resolveInitialPreset)
     const [dialectId, setDialectId] = useState("postgres")
     const [compareMode, setCompareMode] = useState(false)
     const [compareDialectId, setCompareDialectId] = useState("mysql")
     const [outputTab, setOutputTab] = useState("sql")
 
-    let activePreset = PRESETS[0]
-    for (let i = 0; i < PRESETS.length; i = i + 1) {
-        if PRESETS[i].id === presetId {
-            activePreset = PRESETS[i]
-            break
-        }
-    }
+    useEffect(() => {
+        if typeof window === "undefined" || !window.location || !window.location.search { return }
+        try {
+            const sp = new URLSearchParams(window.location.search)
+            const q = sp.get("preset")
+            if q { setPresetId(findOrmPreset(q).id) }
+        } catch (_) {}
+    }, [])
 
-    const dObj = findDialect(dialectId)
-    const dComp = findDialect(compareDialectId)
+    const activePreset = findOrmPreset(presetId)
+    const dObj = findOrmDialect(dialectId)
+    const dComp = findOrmDialect(compareDialectId)
     const compiledPrimary = outputTab === "ddl"
         ? compileSchemaDdl(dialectId)
-        : (outputTab === "erd" ? SAMPLE_ERD : compilePresetSql(presetId, dialectId))
+        : (outputTab === "erd" ? SAMPLE_ERD_MERMAID : compilePresetSql(presetId, dialectId))
     const compiledCompare = outputTab === "ddl"
         ? compileSchemaDdl(compareDialectId)
-        : (outputTab === "erd" ? SAMPLE_ERD : compilePresetSql(presetId, compareDialectId))
+        : (outputTab === "erd" ? SAMPLE_ERD_MERMAID : compilePresetSql(presetId, compareDialectId))
     const outLang = outputTab === "erd" ? "text" : "sql"
 
     const onDialectKeyDown = (e, idx, setter) => {
         if e.key === "ArrowRight" {
             e.preventDefault()
-            setter(DIALECTS[(idx + 1) % DIALECTS.length].id)
+            setter(ORM_DIALECTS[(idx + 1) % ORM_DIALECTS.length].id)
         } else if e.key === "ArrowLeft" {
             e.preventDefault()
-            setter(DIALECTS[(idx - 1 + DIALECTS.length) % DIALECTS.length].id)
+            setter(ORM_DIALECTS[(idx - 1 + ORM_DIALECTS.length) % ORM_DIALECTS.length].id)
         } else if e.key === "Home" {
             e.preventDefault()
-            setter(DIALECTS[0].id)
+            setter(ORM_DIALECTS[0].id)
         } else if e.key === "End" {
             e.preventDefault()
-            setter(DIALECTS[DIALECTS.length - 1].id)
+            setter(ORM_DIALECTS[ORM_DIALECTS.length - 1].id)
         }
     }
 
@@ -277,7 +79,7 @@ export func OrmPlayground() {
                 <p className="eco-eyebrow">Interactive SQL Compiler</p>
                 <h1 className="eco-h2">Multi-Dialect ORM Playground</h1>
                 <p className="eco-sub">
-                    Switch across 9 SQL dialects in real time to inspect identifier quoting, bind placeholders, pagination idioms, FILTER rewrites, EXPLAIN syntax, Schema Diff DDL, and Mermaid ERDs.
+                    Switch across 9 SQL dialects and 12 real ORM scenarios in real time to inspect identifier quoting, bind placeholders, executed result tables, Schema Diff DDL, and Mermaid ERDs.
                 </p>
             </div>
             <button
@@ -294,7 +96,7 @@ export func OrmPlayground() {
         <div className="orm-pg-toolbar">
             <div className="orm-pg-row">
                 <div className="eco-tab-strip" role="tablist" aria-label="Query presets">
-                    {PRESETS.map((p) => <button
+                    {ORM_PLAYGROUND_PRESETS.map((p) => <button
                         key={p.id}
                         type="button"
                         role="tab"
@@ -315,7 +117,7 @@ export func OrmPlayground() {
 
             <div className="orm-pg-row">
                 <div className="eco-tab-strip" role="tablist" aria-label="Primary SQL dialect">
-                    {DIALECTS.map((d, idx) => <button
+                    {ORM_DIALECTS.map((d, idx) => <button
                         key={d.id}
                         type="button"
                         role="tab"
@@ -332,7 +134,7 @@ export func OrmPlayground() {
             {compareMode && <div className="orm-pg-row">
                 <span className="eco-chart-unit">Compare against:</span>
                 <div className="eco-tab-strip" role="tablist" aria-label="Comparison SQL dialect">
-                    {DIALECTS.map((d, idx) => <button
+                    {ORM_DIALECTS.map((d, idx) => <button
                         key={d.id}
                         type="button"
                         role="tab"
@@ -352,8 +154,33 @@ export func OrmPlayground() {
         </p>
 
         <div className="eco-split-2">
-            <div style={{ minWidth: 0 }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
                 <CodeBlock title={"up.orm (" + activePreset.label + ")"} lang="up" code={activePreset.code} />
+                {activePreset.resultHeaders && activePreset.resultRows && activePreset.resultRows.length > 0 && <div className="orm-live-result">
+                    <div className="orm-live-result-bar">
+                        <span>
+                            <i className="ri-table-line" aria-hidden="true" style={{ marginRight: 6 }} />
+                            Executed Query Result
+                        </span>
+                        <span className="orm-live-metrics">{activePreset.metrics}</span>
+                    </div>
+                    <div className="docs-table-wrap">
+                        <table className="docs-table">
+                            <thead>
+                                <tr>
+                                    {activePreset.resultHeaders.map((h) => <th key={h}>{h}</th>)}
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {activePreset.resultRows.map((row, rIdx) => <tr key={rIdx}>
+                                    {row.map((cell, cIdx) => <td key={cIdx}>
+                                        {cIdx === 0 ? <code className="inline-code">{cell}</code> : cell}
+                                    </td>)}
+                                </tr>)}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>}
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
                 <CodeBlock
@@ -361,6 +188,14 @@ export func OrmPlayground() {
                     lang={outLang}
                     code={compiledPrimary}
                 />
+                {outputTab === "sql" && activePreset.params && activePreset.params.length > 0 && <div className="orm-bind-strip" aria-label="Bound parameters">
+                    <span className="orm-bind-label">Bind Params</span>
+                    <div className="orm-bind-list">
+                        {activePreset.params.map((bp) => <code key={String(bp.pos) + "-" + bp.expr} className="orm-bind-pill">
+                            {ph(dialectId, bp.pos) + " = " + bp.value + " (" + bp.type + ")"}
+                        </code>)}
+                    </div>
+                </div>}
                 {compareMode && <CodeBlock
                     title={dComp.label + " — " + (outputTab === "ddl" ? "Schema Diff DDL" : (outputTab === "erd" ? "Mermaid ERD" : "Compiled SQL"))}
                     lang={outLang}

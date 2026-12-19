@@ -157,11 +157,15 @@ export func App({ initialPath }) {
     }
 
     const navigate = (nextPath, hash) => {
-        const resolvedHash = parseRouteHash(nextPath, hash)
-        const target = normalizePath(nextPath)
+        const raw = String(nextPath || "/")
+        const resolvedHash = parseRouteHash(raw, hash)
+        const noHash = raw.split("#")[0]
+        const qIdx = noHash.indexOf("?")
+        const queryPart = qIdx >= 0 ? noHash.slice(qIdx) : ""
+        const target = normalizePath(noHash)
         if typeof window !== "undefined" {
-            const fullUrl = resolvedHash ? (target + "#" + resolvedHash) : target
-            if window.location.pathname !== target || (resolvedHash && window.location.hash !== "#" + resolvedHash) {
+            const fullUrl = target + queryPart + (resolvedHash ? ("#" + resolvedHash) : "")
+            if window.location.pathname !== target || window.location.search !== queryPart || (resolvedHash && window.location.hash !== "#" + resolvedHash) {
                 window.history.pushState({}, "", fullUrl)
             }
             if !resolvedHash {

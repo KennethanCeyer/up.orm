@@ -1,0 +1,483 @@
+// Group 2: Querying & SQL (4 single-concept chapters)
+
+export const QUERYING_CHAPTERS = [
+    {
+        slug: "upquery",
+        group: "Querying & SQL",
+        title: "upquery Type-Safe Query Builder",
+        subtitle: "Write language-integrated upquery comprehensions that type-check model fields at compile time and push down to parameterized SQL.",
+        description: "Use up v0.4.2's first-class @upqueryProvider with DbTable<T> to lower join, left join, where, group by, having, orderby, distinct, skip, and take directly to SQL.",
+        related: ["joins-ctes", "pagination-streaming", "raw-sql-safety", "dialects"],
+        sections: [
+            {
+                id: "upquery-mechanics",
+                heading: "How @upqueryProvider Compiles to SQL",
+                paragraphs: [
+                    "DbTable<T> implements up v0.4.2's @upqueryProvider protocol. When the up compiler sees from u in users ... select ..., it validates every field reference (u.userName, o.total) against the class definition at compile time, then lowers the comprehension into NativeUpQueryBuilder calls on DbTable<T> instead of pulling rows into memory.",
+                    "Captured outer variables (like minSpend) become positional bind parameters, null checks (== nil) become IS NULL, ?. + ?? becomes COALESCE, and string methods (.toLower(), .contains(), .startsWith()) push down to LOWER()/LIKE with escaped wildcards."
+                ],
+                steps: [
+                    { title: "Wrap registered tables in DbTable<T>", text: "Instantiate users = DbTable<User>(db, \"users\") and orders = DbTable<Order>(db, \"orders\")." },
+                    { title: "Compose clauses declaratively", text: "Chain join, left join, cross join, where, group ... by ... into g, having, orderby, distinct, skip, and take." },
+                    { title: "Inspect or execute", text: "The expression yields a DbQuery; call .toSql() to inspect SQL, .explain() to check the plan, or .all()/.one()/.eachRow() to execute." }
+                ]
+            },
+            {
+                id: "upquery-example",
+                heading: "Type-Safe Multi-Join Aggregation with Parity",
+                paragraphs: [
+                    "Every native upquery SQL pushdown in up.orm is tested for 100% semantic equivalence against in-memory List<T> upquery across SQLite 3, PostgreSQL 16, and MySQL 8.0."
+                ],
+                codeTitle: "upquery_pushdown.up",
+                codeLang: "up",
+                runnable: true,
+                presetId: "upquery-agg",
+                code: `import reflect
+import {
+    DbTable,
+    SqlValue,
+    dbSqlite,
+    schemaFromTypeInfo,
+    sqlBool,
+    sqlFloat,
+    sqlInt,
+    sqlStr
+} from up.orm
+
+@table("customers")
+class Customer {
+    @id(auto = true)
+    id: int
+
+    @column("name", type = "varchar(100)", nullable = false)
+    name: str
+
+    active: bool
+
+    func init() {
+        this.id = 0
+        this.name = ""
+        this.active = true
+    }
+}
+
+@table("invoices")
+class Invoice {
+    @id(auto = true)
+    id: int
+
+    @foreignKey(ref = "customers.id")
+    customerId: int
+
+    amount: float
+
+    func init() {
+        this.id = 0
+        this.customerId = 0
+        this.amount = 0.0
+    }
+}
+
+func main() {
+    db = dbSqlite(":memory:")
+    db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<Customer>()))
+    db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<Invoice>()))
+    db.syncSchema()
+
+    alice = Map<str, SqlValue>()
+    alice["name"] = sqlStr("Alice")
+    alice["active"] = sqlBool(true)
+    aliceId = db.insert("customers", alice).lastInsertId
+
+    bob = Map<str, SqlValue>()
+    bob["name"] = sqlStr("Bob")
+    bob["active"] = sqlBool(true)
+    bobId = db.insert("customers", bob).lastInsertId
+
+    grace = Map<str, SqlValue>()
+    grace["name"] = sqlStr("Grace")
+    grace["active"] = sqlBool(true)
+    graceId = db.insert("customers", grace).lastInsertId
+
+    for item in [(aliceId, 600.0), (aliceId, 650.0), (bobId, 200.0), (graceId, 1100.0)] {
+        inv = Map<str, SqlValue>()
+        inv["customerId"] = sqlInt(item.0)
+        inv["amount"] = sqlFloat(item.1)
+        _ = db.insert("invoices", inv)
+    }
+
+    customers = DbTable<Customer>(db, "customers")
+    invoices = DbTable<Invoice>(db, "invoices")
+    floorAmt = 500.0
+
+    q = from c in customers
+        join i in invoices on c.id == i.customerId
+        where c.active == true
+        group i by c.name into g
+        having g.sum(x => x.amount) >= floorAmt
+        orderby g.sum(x => x.amount) desc
+        select (g.key, g.sum(x => x.amount), g.count())
+
+    rs = q.all()
+    for r in rs.rows {
+        print(r.at(0).asStr(), "|", r.at(1).asFloat(), "|", r.at(2).asInt())
+    }
+    db.close()
+}`
+            },
+            {
+                id: "upquery-sql-result",
+                heading: "Compiled SQL & Actual Query Result",
+                widget: {
+                    kind: "sql-output",
+                    sqlTitle: "Compiled SQL (SQLite 3)",
+                    sql: `SELECT "c"."name", SUM("i"."amount"), COUNT(*)
+FROM "customers" AS "c"
+INNER JOIN "invoices" AS "i" ON "c"."id" = "i"."customer_id"
+WHERE "c"."active" = ?
+GROUP BY "c"."name"
+HAVING SUM("i"."amount") >= ?
+ORDER BY SUM("i"."amount") DESC;`,
+                    params: ["?1 = true (bool)", "?2 = 500.0 (float64)"],
+                    caption: "Executed Query Result (2 qualifying rows; Bob excluded by HAVING)",
+                    tableHeaders: ["name", "SUM(i.amount)", "COUNT(*)"],
+                    tableRows: [
+                        ["Alice", "1250.0", "2"],
+                        ["Grace", "1100.0", "1"]
+                    ],
+                    stdoutTitle: "Actual Stdout",
+                    stdout: `Alice | 1250 | 2
+Grace | 1100 | 1`
+                }
+            },
+            {
+                id: "live-upquery",
+                heading: "Try Live Across Dialects",
+                widget: { kind: "inline-live-orm", presetId: "upquery-agg", initialDialect: "postgres", title: "Live upquery SQL Compiler" }
+            },
+            {
+                id: "upquery-choice",
+                heading: "When to Use upquery vs Fluent DbQuery",
+                table: {
+                    headers: ["Need", "Recommended API", "Reason"],
+                    rows: [
+                        ["Static joins, filters, GROUP BY, HAVING, projections", "Native upquery (DbTable<T>)", "Compile-time field checking and zero string column typos."],
+                        ["Dynamic optional filters built from HTTP query params", "Fluent db.query(\"...\")", "Conditionally append .filter(...) clauses in if blocks."],
+                        ["Window frames, WITH RECURSIVE, UNION/EXCEPT, JSONB @>", "Fluent db.query(\"...\")", "Direct SQL-specific combinators (winSum, withRecursive, union)."],
+                        ["Hot single-row PK lookup loops (100k+ ops/sec)", "db.prepareFindById(\"...\")", "Reuses a pinned sqlite3_stmt / PG server statement with zero AST rebuild."]
+                    ]
+                }
+            },
+            {
+                id: "related",
+                heading: "Related Documentation",
+                widget: { kind: "related-docs", slugs: ["joins-ctes", "pagination-streaming", "raw-sql-safety", "dialects"] }
+            }
+        ]
+    },
+    {
+        slug: "joins-ctes",
+        group: "Querying & SQL",
+        title: "Joins, Aggregations, Subqueries & CTEs",
+        subtitle: "Compose multi-table joins, aggregate FILTER (WHERE), window frames, set operations (UNION/INTERSECT/EXCEPT), subqueries, JSON paths, and WITH RECURSIVE.",
+        description: "Build analytical SQL queries in up.orm using joins, FILTER (WHERE) aggregates, ROWS BETWEEN window frames, set operations, correlated subqueries, JSON paths, and recursive CTEs.",
+        related: ["upquery", "pagination-streaming", "observability", "dialects"],
+        sections: [
+            {
+                id: "expressiveness-mechanics",
+                heading: "Portable SQL Composition Without Dropping to Strings",
+                paragraphs: [
+                    "QueryBuilder and DbQuery represent every SQL clause as a structured AST (QuerySpec). That means dialect-specific rewrites happen automatically at compile time:",
+                    "Aggregate FILTER (WHERE ...) compiles natively on PostgreSQL, SQLite 3.30+, and DuckDB, and rewrites transparently to SUM(CASE WHEN ... THEN expr ELSE NULL END) on MySQL, MSSQL, and Oracle. EXCEPT rewrites to MINUS on Oracle, and fnJsonExtract adapts across PostgreSQL #>>, MySQL JSON_UNQUOTE(JSON_EXTRACT), MSSQL/Oracle JSON_VALUE, and SQLite json_extract."
+                ]
+            },
+            {
+                id: "analytical-code",
+                heading: "FILTER (WHERE), Rolling Window Frames, Recursive CTE & JSON Paths",
+                paragraphs: [
+                    "This runnable example combines conditional aggregation, a 2-row rolling window sum, JSON path extraction, and a UNION set operation in one SQLite database."
+                ],
+                codeTitle: "joins_ctes_windows.up",
+                codeLang: "up",
+                runnable: true,
+                presetId: "set-window-filter",
+                code: `import {
+    ColumnMeta,
+    SortDir,
+    SqlType,
+    SqlValue,
+    TableMeta,
+    col,
+    dbSqlite,
+    fnCount,
+    fnJsonExtract,
+    fnSum,
+    queryFrom,
+    winSum
+} from up.orm
+
+func main() {
+    deals = TableMeta("Deal", "deals")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("team", "team", SqlType.Str, false))
+        .addColumn(ColumnMeta("day", "day", SqlType.Int64, false))
+        .addColumn(ColumnMeta("stage", "stage", SqlType.Str, false))
+        .addColumn(ColumnMeta("amount", "amount", SqlType.Int64, false))
+        .addColumn(ColumnMeta("meta", "meta", SqlType.Json, false))
+
+    with dbSqlite(":memory:") as db {
+        db.createTable(deals, true)
+        _ = db.rawExec(
+            "INSERT INTO deals VALUES (1,'core',1,'won',300,'{\"tier\":\"pro\"}'), (2,'core',2,'lost',100,'{\"tier\":\"free\"}'), (3,'core',3,'won',500,'{\"tier\":\"pro\"}')",
+            List<SqlValue>()
+        )
+
+        # 1. Conditional aggregation with FILTER (WHERE ...)
+        agg = db.query("deals")
+            .select(["team"])
+            .selectExpr(fnSum(col("amount")).filterWhere(col("stage").eqStr("won")).asAlias("won_sum"))
+            .selectExpr(fnCount(col("id")).filterWhere(col("stage").eqStr("lost")).asAlias("lost_cnt"))
+            .groupBy(["team"])
+            .one()
+        print("Won sum:", agg.getInt("won_sum"), "| Lost count:", agg.getInt("lost_cnt"))
+
+        # 2. Rolling 2-day window frame + JSON path extraction
+        winRs = db.query("deals")
+            .select(["day"])
+            .selectExpr(winSum(col("amount"), [col("team")], [col("day")], [SortDir.Asc]).withFrame("ROWS BETWEEN 1 PRECEDING AND CURRENT ROW").asAlias("rolling"))
+            .selectExpr(fnJsonExtract(col("meta"), "$.tier").asAlias("tier"))
+            .orderBy("day")
+            .all()
+        print("Day 3 rolling:", winRs.rows[2].getInt("rolling"), "| tier:", winRs.rows[2].getStr("tier"))
+
+        # 3. WITH RECURSIVE sequence generation
+        rec = db.query("nums")
+            .withRecursive("nums", ["n"], "SELECT 1 UNION ALL SELECT n + 1 FROM nums WHERE n < 4")
+            .select(["n"])
+            .all()
+        print("Recursive CTE rows:", rec.rowCount())
+    }
+}`
+            },
+            {
+                id: "live-analytics",
+                heading: "Interactive FILTER + Window + JSON Dialect Rewrite",
+                paragraphs: [
+                    "Switch between PostgreSQL, SQLite 3, MySQL 8, MSSQL, and Oracle below to inspect how FILTER (WHERE) and JSON path extraction automatically adapt."
+                ],
+                widget: { kind: "inline-live-orm", presetId: "set-window-filter", initialDialect: "postgres", title: "FILTER (WHERE), Window Frame & JSON Path Extraction" }
+            },
+            {
+                id: "cte-pitfalls",
+                heading: "Performance Tips & Pitfalls",
+                callout: {
+                    tone: "warning",
+                    title: "Guard against infinite recursion in WITH RECURSIVE",
+                    body: "Always include an explicit depth bound (e.g. WHERE depth < 32) or cycle guard when traversing parent-child graphs so corrupt cyclic rows cannot exhaust database memory."
+                },
+                bullets: [
+                    "Prefer EXISTS (whereExists) over IN (subquery) when the subquery returns nullable columns — SQL 3-valued logic makes NOT IN return zero rows if any subquery row is NULL.",
+                    "Verify window PARTITION BY / ORDER BY indexes with .explainAnalyze() to avoid disk-spilling external sorts on large tables."
+                ]
+            },
+            {
+                id: "related",
+                heading: "Related Documentation",
+                widget: { kind: "related-docs", slugs: ["upquery", "pagination-streaming", "observability", "dialects"] }
+            }
+        ]
+    },
+    {
+        slug: "pagination-streaming",
+        group: "Querying & SQL",
+        title: "Keyset Pagination, Upserts & Streaming",
+        subtitle: "Replace slow OFFSET scans with O(log N) keyset cursors, issue dialect-native upserts, and stream millions of rows at constant RSS.",
+        description: "Implement stable keyset cursor pagination, cross-dialect upserts (ON CONFLICT / ON DUPLICATE KEY / MERGE INTO), batch updates, and bounded-memory streaming cursors.",
+        related: ["joins-ctes", "transactions", "observability", "comparison"],
+        sections: [
+            {
+                id: "offset-vs-keyset",
+                heading: "Why Keyset Pagination Beats OFFSET at Scale",
+                paragraphs: [
+                    "OFFSET 100000 LIMIT 20 forces the database to scan and discard 100,000 rows on every request — latency grows linearly with page depth, and concurrent inserts shift rows between pages causing duplicates or skipped items.",
+                    "cursorPage(keyCol, pageSize, afterVal) compiles WHERE id > ? ORDER BY id ASC LIMIT (pageSize + 1). The database jumps directly to the B-tree key in O(log N) time, determines hasMore without an expensive COUNT(*), and returns nextCursor / prevCursor for stable forward and backward paging."
+                ],
+                table: {
+                    headers: ["Technique", "Complexity at Page 5,000", "Concurrent Write Stability", "Best For"],
+                    rows: [
+                        ["OFFSET / LIMIT", "O(N) — scans & discards 100k rows", "Rows shift / duplicate on inserts", "Small admin tables (< 5,000 rows) needing random page jumps."],
+                        ["cursorPage() / afterCursor()", "O(log N) — indexed B-tree seek", "0 duplicates, 0 skipped rows", "Feeds, logs, API pagination, infinite scroll."],
+                        ["streamCursor() / eachChunk()", "O(N) total, O(batchSize) RAM", "Constant RSS (~17 MiB)", "ETL exports, nightly billing jobs, backfills."],
+                        ["eachRow(RowReader)", "Zero SqlValue/Row boxing", "Lowest latency & heap churn", "High-throughput streaming JSON/CSV responses."]
+                    ]
+                }
+            },
+            {
+                id: "pagination-code",
+                heading: "Keyset Cursor Pagination, Upsert & Streaming Cursor",
+                paragraphs: [
+                    "This runnable example inserts 10 events, pages through them with zero duplicates using cursorPage(), updates records idempotently with upsert(), and drains the table in 4-row chunks via streamCursor()."
+                ],
+                codeTitle: "pagination_upsert_stream.up",
+                codeLang: "up",
+                runnable: true,
+                presetId: "cursor-pagination",
+                code: `import {
+    ColumnMeta,
+    SqlType,
+    SqlValue,
+    TableMeta,
+    dbSqlite,
+    sqlInt,
+    sqlStr
+} from up.orm
+
+func main() {
+    events = TableMeta("Event", "events")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("code", "code", SqlType.Str, false).unique())
+        .addColumn(ColumnMeta("title", "title", SqlType.Str, false))
+
+    with dbSqlite(":memory:") as db {
+        db.registerTable(events)
+        db.syncSchema()
+
+        for i in range(1, 11) {
+            _ = db.upsertCols("events", ["id", "code", "title"], [sqlInt(i), sqlStr("EV-" + str(i)), sqlStr("Event #" + str(i))], ["code"], ["title"])
+        }
+        # Idempotent upsert on conflict updates title without creating a duplicate
+        _ = db.upsertCols("events", ["id", "code", "title"], [sqlInt(1), sqlStr("EV-1"), sqlStr("Event #1 (Updated)")], ["code"], ["title"])
+
+        # Forward keyset pagination (page size 3)
+        p1 = db.query("events").select(["id", "title"]).cursorPage("id", 3)
+        p2 = db.query("events").select(["id", "title"]).cursorPage("id", 3, p1.nextCursor)
+        print("Page 1 count:", p1.count(), "hasMore:", p1.hasMore, "| Page 2 first id:", p2.rows.rows[0].getInt("id"))
+
+        # Constant-memory cursor streaming (4 rows per batch)
+        stream = db.query("events").select(["id"]).streamCursor("id", 4)
+        batches = 0
+        while !stream.isDone() {
+            batch = stream.nextBatch()
+            if batch.rowCount() > 0 { batches = batches + 1 }
+        }
+        print("Streamed total:", stream.totalRead(), "across batches:", batches)
+    }
+}`
+            },
+            {
+                id: "live-pagination",
+                heading: "Live Keyset Pagination SQL & Output",
+                widget: { kind: "inline-live-orm", presetId: "cursor-pagination", initialDialect: "postgres", title: "Keyset Cursor Pagination (LIMIT pageSize + 1)" }
+            },
+            {
+                id: "live-upsert",
+                heading: "Cross-Dialect Upsert & Row Lock SQL",
+                paragraphs: [
+                    "Switch to MySQL, MSSQL, or Oracle below to see ON CONFLICT automatically compile into ON DUPLICATE KEY UPDATE or MERGE INTO."
+                ],
+                widget: { kind: "inline-live-orm", presetId: "upsert-lock", initialDialect: "postgres", title: "Dialect-Native Upsert & FOR UPDATE SKIP LOCKED" }
+            },
+            {
+                id: "related",
+                heading: "Related Documentation",
+                widget: { kind: "related-docs", slugs: ["joins-ctes", "transactions", "observability", "comparison"] }
+            }
+        ]
+    },
+    {
+        slug: "raw-sql-safety",
+        group: "Querying & SQL",
+        title: "Raw SQL & Parameterized Safety",
+        subtitle: "Drop down to raw SQL safely with pre-wire bind count validation, caret error diagnostics, sort-column whitelisting, and JSON path sanitization.",
+        description: "Execute parameterized raw SQL safely in up.orm, defend against SQL injection across values, identifiers, ORDER BY clauses, and JSON paths, and read caret diagnostics.",
+        related: ["upquery", "observability", "testing-toolkit", "dialects"],
+        sections: [
+            {
+                id: "defense-in-depth",
+                heading: "Three Layers of SQL Injection Defense",
+                paragraphs: [
+                    "SQL injection occurs whenever untrusted text is concatenated into SQL syntax — not only in WHERE values, but also in dynamic ORDER BY columns, table identifiers, and JSON path expressions. up.orm enforces three defense layers simultaneously:",
+                    "1. All query builder and upquery values bind as typed wire parameters. 2. rawQuery() / rawExec() parse placeholders before hitting the driver (skipping string literals, comments, and PostgreSQL :: casts) and throw BindMismatchError with a caret pointer if parameter counts differ. 3. validateSortColumn() and sanitizeJsonPath() enforce strict allowlists before any dynamic clause is assembled."
+                ]
+            },
+            {
+                id: "raw-sql-code",
+                heading: "Safe Raw SQL, Dynamic Sort Whitelist & Bind Diagnostics",
+                paragraphs: [
+                    "Run this example to see an injection payload neutralized as a bound string literal, an unsafe ORDER BY column rejected before compilation, and a placeholder mismatch pinpointed with a caret diagnostic."
+                ],
+                codeTitle: "raw_sql_safety.up",
+                codeLang: "up",
+                runnable: true,
+                presetId: "raw-sql-safety",
+                code: `import {
+    ColumnMeta,
+    SqlType,
+    SqlValue,
+    TableMeta,
+    dbSqlite,
+    sanitizeJsonPath,
+    sqlInt,
+    sqlStr,
+    validateSortColumn
+} from up.orm
+
+func main() {
+    users = TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("email", "email", SqlType.Str, false))
+
+    with dbSqlite(":memory:") as db {
+        db.registerTable(users)
+        db.syncSchema()
+
+        u = Map<str, SqlValue>()
+        u["email"] = sqlStr("alice@uplang.dev")
+        _ = db.insert("users", u)
+
+        # 1. Classic SQLi value payload is bound as a literal string -> 0 rows
+        payload = "' OR '1'='1"
+        safeCol = validateSortColumn("email", ["id", "email"])
+        rs = db.rawQuery("SELECT id, email FROM users WHERE email = ? ORDER BY " + safeCol, [sqlStr(payload)])
+        print("SQLi payload matched rows:", rs.rowCount())
+
+        # 2. Malicious ORDER BY and JSON path rejected before SQL runs
+        sortBlocked = false
+        try { _ = validateSortColumn("id; DROP TABLE users--", ["id", "email"]) } catch _ { sortBlocked = true }
+        jsonBlocked = false
+        try { _ = sanitizeJsonPath("$.a'); DROP TABLE users--") } catch _ { jsonBlocked = true }
+        print("Sort blocked:", sortBlocked, "| JSON path blocked:", jsonBlocked)
+
+        # 3. Placeholder mismatch caught locally with caret diagnostic
+        diag = ""
+        try { _ = db.rawQuery("SELECT * FROM users WHERE id = ? AND email = ?", [sqlInt(1)]) } catch e { diag = e.message() }
+        print("BindMismatch detected:", diag.contains("expected 2"))
+    }
+}`
+            },
+            {
+                id: "live-raw-safety",
+                heading: "Live Parameterized SQL & Blocked Attack Matrix",
+                widget: { kind: "inline-live-orm", presetId: "raw-sql-safety", initialDialect: "postgres", title: "Parameterized Raw SQL & Injection Guardrails" }
+            },
+            {
+                id: "raw-pitfalls",
+                heading: "Checklist for Auditing Raw SQL",
+                callout: {
+                    tone: "warning",
+                    title: "Never interpolate user input into rawQuery() or rawExpr()",
+                    body: "Even inside rawExpr(\"LOWER(email) = ?\", [sqlStr(v)]), pass every user value in the params list. For dynamic sorting or filtering fields, always pass through validateSortColumn(input, allowedCols)."
+                },
+                bullets: [
+                    "Enable spy.expectParameterized() in QuerySpy tests to fail CI if any query embeds unparameterized string literals.",
+                    "PostgreSQL :: casts (e.g. $1::jsonb) are recognized by findSqlPlaceholderPositions() so they never trigger false bind-count errors."
+                ]
+            },
+            {
+                id: "related",
+                heading: "Related Documentation",
+                widget: { kind: "related-docs", slugs: ["upquery", "observability", "testing-toolkit", "dialects"] }
+            }
+        ]
+    }
+]

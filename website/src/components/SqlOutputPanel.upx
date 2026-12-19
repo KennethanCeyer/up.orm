@@ -1,0 +1,49 @@
+import { CodeBlock } from 'wrapup'
+
+export func SqlOutputPanel({ sqlTitle, sql, params, stdoutTitle, stdout, tableHeaders, tableRows, caption }) {
+    return <div className="orm-sql-output">
+        {sql && <CodeBlock
+            title={sqlTitle || "Generated SQL"}
+            lang="sql"
+            code={sql}
+        />}
+
+        {params && params.length > 0 && <div className="orm-bind-strip" aria-label="SQL bind parameters">
+            <span className="orm-bind-label">Bound Params</span>
+            <div className="orm-bind-list">
+                {params.map((p, idx) => <code key={idx} className="orm-bind-pill">{p}</code>)}
+            </div>
+        </div>}
+
+        {tableHeaders && tableRows && tableRows.length > 0 && <div className="orm-live-result">
+            <div className="orm-live-result-bar">
+                <span>
+                    <i className="ri-table-line" aria-hidden="true" style={{ marginRight: 6 }} />
+                    {caption || ("Query Result (" + String(tableRows.length) + " row" + (tableRows.length === 1 ? "" : "s") + ")")}
+                </span>
+            </div>
+            <div className="docs-table-wrap">
+                <table className="docs-table">
+                    <thead>
+                        <tr>
+                            {tableHeaders.map((h) => <th key={h}>{h}</th>)}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {tableRows.map((row, rIdx) => <tr key={rIdx}>
+                            {row.map((cell, cIdx) => <td key={cIdx}>
+                                {cIdx === 0 ? <code className="inline-code">{cell}</code> : cell}
+                            </td>)}
+                        </tr>)}
+                    </tbody>
+                </table>
+            </div>
+        </div>}
+
+        {stdout && <CodeBlock
+            title={stdoutTitle || "Actual Stdout"}
+            lang="text"
+            code={stdout}
+        />}
+    </div>
+}

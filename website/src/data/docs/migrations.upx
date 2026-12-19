@@ -1,0 +1,339 @@
+// Group 4: Schema & Migrations (3 single-concept chapters with real Light/Dark ERD & Diff SVGs)
+
+export const MIGRATIONS_CHAPTERS = [
+    {
+        slug: "migrations",
+        group: "Schema & Migrations",
+        title: "Schema Migrations Workflow",
+        subtitle: "Apply versioned UP/DOWN migrations with SHA-256 checksum verification, distributed advisory locks, --dry-run previews, and rollback roundtrips.",
+        description: "Run safe, repeatable schema migrations with up.orm's Migrator: _up_orm_migrations history, SHA-256 tamper detection, distributed locks, dry-run previews, and rollbacks.",
+        related: ["schema-diff-introspect", "erd-generation", "constraints-indexes", "testing-toolkit"],
+        sections: [
+            {
+                id: "migrator-mechanics",
+                heading: "How Migrator Protects Production Deployments",
+                paragraphs: [
+                    "When multiple pods roll out simultaneously, concurrent schema migrations can corrupt tables or fail partway. Migrator coordinates execution across replicas using native distributed locks: pg_advisory_lock on PostgreSQL/CockroachDB, GET_LOCK on MySQL/MariaDB, exclusive transactions on SQLite, plus a lease table with stale-lock timeout recovery.",
+                    "Every applied migration is recorded in _up_orm_migrations along with its SHA-256 checksum. Calling migrator.verify() (or running migrateUp()) immediately halts if a previously applied migration file was edited retroactively."
+                ],
+                steps: [
+                    { title: "Preview with --dry-run", text: "Run migrator.dryRun() or migrateUpSafe(allowDestructive = false, dryRun = true) to inspect every SQL statement before execution." },
+                    { title: "Acquire distributed lock", text: "MigrationLock ensures only one worker applies DDL while peers wait or exit cleanly." },
+                    { title: "Verify checksums & apply UP", text: "Migrator validates all applied SHA-256 hashes, then runs pending migrations in version order." },
+                    { title: "Verify roundtrip in CI", text: "Run testing.assertMigrationRoundtrip(db, migrations) (up -> verify -> down -> up) on every pull request." }
+                ]
+            },
+            {
+                id: "migrator-code",
+                heading: "Versioned Migrations, Dry-Run, Rollback & Tamper Detection",
+                paragraphs: [
+                    "This runnable example creates two versioned migrations, previews the plan via dryRun(), applies them, verifies checksum integrity, rolls back 1 step with migrateDown(1), and reapplies cleanly."
+                ],
+                codeTitle: "migrations_runner.up",
+                codeLang: "up",
+                runnable: true,
+                presetId: "schema-diff",
+                code: `import {
+    Migration,
+    Migrator,
+    dbSqlite
+} from up.orm
+
+func main() {
+    m1 = Migration(
+        "20260101_001",
+        "create_users",
+        ["CREATE TABLE \"users\" (\"id\" INTEGER PRIMARY KEY AUTOINCREMENT, \"email\" TEXT NOT NULL UNIQUE)"],
+        ["DROP TABLE IF EXISTS \"users\""]
+    )
+    m2 = Migration(
+        "20260102_002",
+        "add_plan_and_index",
+        [
+            "ALTER TABLE \"users\" ADD COLUMN \"plan\" TEXT NOT NULL DEFAULT 'free'",
+            "CREATE INDEX IF NOT EXISTS \"idx_users_plan\" ON \"users\" (\"plan\")"
+        ],
+        [
+            "DROP INDEX IF EXISTS \"idx_users_plan\"",
+            "ALTER TABLE \"users\" DROP COLUMN \"plan\""
+        ]
+    )
+
+    db = dbSqlite(":memory:")
+    mig = Migrator(db, [m1, m2])
+
+    # 1. Non-destructive dry-run preview
+    preview = mig.migrateUpSafe(false, true)
+    print("Dry-run pending:", len(preview.pendingVersions), "| SQL count:", len(preview.statements))
+
+    # 2. Apply and verify SHA-256 integrity
+    applied = mig.migrateUp()
+    mig.verify()
+    print("Applied:", len(applied), "| Pending:", len(mig.status().pending))
+
+    # 3. Roll back 1 step and re-apply
+    rolled = mig.migrateDown(1)
+    reapplied = mig.migrateUp()
+    print("Rolled back:", len(rolled), "| Re-applied:", len(reapplied))
+    db.close()
+}`
+            },
+            {
+                id: "migrator-output",
+                heading: "CLI Preview & _up_orm_migrations History Table",
+                widget: {
+                    kind: "sql-output",
+                    stdoutTitle: "Actual CLI Output (uporm-cli migrate plan --dry-run)",
+                    stdout: `-- up.orm migration --dry-run preview (1 pending migration(s), 4 statement(s))
+CREATE TABLE IF NOT EXISTS "orders" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "user_id" INTEGER NOT NULL, "total" REAL NOT NULL, FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON DELETE CASCADE ON UPDATE RESTRICT);
+CREATE INDEX IF NOT EXISTS "idx_orders_user" ON "orders" ("user_id");
+CREATE TABLE IF NOT EXISTS "users" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "email" TEXT NOT NULL UNIQUE, "name" TEXT NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS "idx_users_email" ON "users" ("email");`,
+                    caption: "Recorded State in _up_orm_migrations",
+                    tableHeaders: ["version", "name", "checksum_sha256", "status"],
+                    tableRows: [
+                        ["20260101_001", "create_users", "8f3c...a91e", "APPLIED (verified)"],
+                        ["20260102_002", "add_plan_and_index", "4b1d...02cc", "APPLIED (verified)"]
+                    ]
+                }
+            },
+            {
+                id: "migrator-pitfalls",
+                heading: "Migration Operations & Expand-Contract Pattern",
+                callout: {
+                    tone: "warning",
+                    title: "Never edit an already-applied migration — use Expand-Contract",
+                    body: "Editing an old migration breaks SHA-256 verification on environments that already ran it. To rename or drop a column with zero downtime: (1) Expand by adding the new column, (2) dual-write & backfill while old pods still run, (3) Contract by dropping the legacy column in a later migration with allowDestructive = true."
+                },
+                bullets: [
+                    "Run uporm-cli migrate plan --dry-run in pull request CI so reviewers inspect exact DDL before merging.",
+                    "SQLite ALTER TABLE limitations (dropping constraints, changing column types) are handled automatically via up.orm's 12-step table recreation sequence."
+                ]
+            },
+            {
+                id: "related",
+                heading: "Related Documentation",
+                widget: { kind: "related-docs", slugs: ["schema-diff-introspect", "erd-generation", "constraints-indexes", "testing-toolkit"] }
+            }
+        ]
+    },
+    {
+        slug: "schema-diff-introspect",
+        group: "Schema & Migrations",
+        title: "Schema Diff & Database Introspection",
+        subtitle: "Compute O(T) AST diffs between live introspected databases and model graphs, block destructive changes by default, and reverse-engineer .up models.",
+        description: "Compare SchemaGraph snapshots with diffSchemaGraphs, block destructive drops automatically, compile 10-dialect UP/DOWN DDL, and introspect existing databases into .up models.",
+        related: ["migrations", "erd-generation", "models", "dialects"],
+        sections: [
+            {
+                id: "diff-pipeline",
+                heading: "Declarative Schema Diff & Safety Pipeline",
+                paragraphs: [
+                    "Instead of hand-writing every ALTER TABLE statement, up.orm represents both your model definitions (schemaGraphFromRegistry) and any live database (introspectDatabase) as canonical, deterministically sorted SchemaGraph snapshots (serializable to JSON or TOML).",
+                    "diffSchemaGraphs(v1, v2) performs an O(T) merge diff (0.70 ms for 50 tables on GCP n2-standard-8), detects table/column renames by column signature matching, and classifies every operation as additive or destructive."
+                ],
+                demo: {
+                    dark: "/assets/diff_dark.svg",
+                    light: "/assets/diff_light.svg",
+                    alt: "up.orm Schema Diff pipeline comparing Live DB Introspection and Model SchemaGraph through AST Diff, Destructive Guard, and Multi-Dialect DDL Compiler",
+                    caption: "Declarative SchemaGraph diffing pipeline: live DB introspection vs model registry, Expand-Contract destructive safety guard, and 10-dialect UP/DOWN DDL."
+                }
+            },
+            {
+                id: "diff-introspect-code",
+                heading: "Diffing, Destructive Guard, Introspection & .up Model Generation",
+                paragraphs: [
+                    "This runnable example diffs two schema versions where one column is added and another is dropped, proves assertSafe(false) blocks the destructive drop, compiles PostgreSQL & SQLite DDL, and reverse-engineers the live database back into .up model classes."
+                ],
+                codeTitle: "diff_and_introspect.up",
+                codeLang: "up",
+                runnable: true,
+                presetId: "schema-diff",
+                code: `import {
+    ColumnMeta,
+    DdlOptions,
+    DialectKind,
+    SchemaGraph,
+    SqlType,
+    TableMeta,
+    compileDiffDdl,
+    dbSqlite,
+    diffSchemaGraphs,
+    generateUpModels,
+    introspectDatabase
+} from up.orm
+
+func main() {
+    v1 = TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("email", "email", SqlType.Str, false).unique())
+        .addColumn(ColumnMeta("legacyCode", "legacy_code", SqlType.Str, true))
+
+    v2 = TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("email", "email", SqlType.Str, false).unique())
+        .addColumn(ColumnMeta("plan", "plan", SqlType.Str, false).withDefault("'free'"))
+
+    g1 = SchemaGraph("1", DialectKind.Sqlite, [v1])
+    g2 = SchemaGraph("2", DialectKind.Sqlite, [v2])
+    diff = diffSchemaGraphs(g1, g2)
+
+    # Destructive DROP COLUMN is blocked unless explicitly allowed
+    blocked = false
+    try { diff.assertSafe(false) } catch _ { blocked = true }
+    print("Destructive guard blocked DROP COLUMN:", blocked)
+
+    pgPlan = compileDiffDdl(diff, DialectKind.Postgres, DdlOptions(true, true))
+    print("Postgres UP statements:", len(pgPlan.upSql), "| DOWN statements:", len(pgPlan.downSql))
+
+    with dbSqlite(":memory:") as db {
+        db.createTable(v2, true)
+        live = introspectDatabase(db)
+        generated = generateUpModels(live)
+        print("Introspected tables:", len(live.tables), "| Contains @table(\"users\"):", generated.contains("@table(\"users\")"))
+    }
+}`
+            },
+            {
+                id: "live-diff",
+                heading: "Interactive Schema Diff DDL Compiler",
+                widget: { kind: "inline-live-orm", presetId: "schema-diff", initialDialect: "postgres", title: "Schema Diff UP DDL & Safety Classification" }
+            },
+            {
+                id: "introspect-output",
+                heading: "Real Introspected .up Model Output & CI Drift Check",
+                widget: {
+                    kind: "sql-output",
+                    stdoutTitle: "Actual Output (uporm-cli schema introspect & schema check --strict)",
+                    stdout: `# Auto-generated up.orm models from schema snapshot (introspected)
+@table("users")
+@index(name = "idx_users_email", columns = "email", unique = true)
+class Users {
+    @id(auto = true)
+    @column("id", type = "INTEGER", nullable = false)
+    id: int
+    @column("email", type = "TEXT", nullable = false)
+    email: str
+    @column("name", type = "TEXT", nullable = false)
+    name: str
+}
+
+$ uporm-cli schema check --strict
+up.orm schema check: OK (0 drift)`
+                },
+                table: {
+                    headers: ["Destructive Operation", "Default Behavior", "Expand-Contract Mitigation"],
+                    rows: [
+                        ["DROP TABLE / DROP COLUMN", "Blocked (exit 1)", "Stop reading column in app release N, drop in release N+1 with allowDestructive=true."],
+                        ["Narrowing type change (Int64 -> Int32)", "Blocked", "Add new column, validate range during backfill, swap reads, then drop old column."],
+                        ["ADD COLUMN NOT NULL without DEFAULT", "Blocked", "Add nullable or provide a constant DEFAULT, backfill existing rows, then enforce NOT NULL."]
+                    ]
+                }
+            },
+            {
+                id: "related",
+                heading: "Related Documentation",
+                widget: { kind: "related-docs", slugs: ["migrations", "erd-generation", "models", "dialects"] }
+            }
+        ]
+    },
+    {
+        slug: "erd-generation",
+        group: "Schema & Migrations",
+        title: "Automatic ERD Generation",
+        subtitle: "Export always-accurate Entity-Relationship Diagrams in Mermaid erDiagram and Graphviz DOT directly from models or live databases.",
+        description: "Generate always-up-to-date Mermaid and Graphviz DOT Entity-Relationship Diagrams from SchemaGraph snapshots or live introspected databases.",
+        related: ["schema-diff-introspect", "migrations", "relations", "models"],
+        sections: [
+            {
+                id: "erd-visual",
+                heading: "Live Entity-Relationship Diagram (Auto-Exported from SchemaGraph)",
+                paragraphs: [
+                    "Hand-drawn architecture diagrams go stale the first week a column or foreign key changes. Because up.orm holds a normalized SchemaGraph of every table, column type, PK/UK/FK constraint, and cardinality, exportErdMermaid(graph) and exportErdDot(graph) regenerate accurate ERDs on every commit or from any live production database via introspectDatabase(db)."
+                ],
+                demo: {
+                    dark: "/assets/erd_dark.svg",
+                    light: "/assets/erd_light.svg",
+                    alt: "Auto-generated up.orm Entity-Relationship Diagram showing tenants, users, orders, products, order_items, and payments with PK, UK, FK badges and 1:N / composite FK connectors",
+                    caption: "Auto-generated up.orm ERD (Light & Dark monochrome themes) derived from SchemaGraph: tenants, users (@softDelete), orders (@version), products (composite PK), order_items (N:M join), and payments (@encrypted)."
+                }
+            },
+            {
+                id: "erd-code",
+                heading: "Exporting Mermaid & Graphviz DOT from Models or Live DB",
+                paragraphs: [
+                    "Run this example to export both Mermaid erDiagram (which GitHub, GitLab, Notion, and Markdown viewers render natively) and Graphviz DOT (for high-resolution SVG/PDF pipeline artifacts)."
+                ],
+                codeTitle: "export_erd.up",
+                codeLang: "up",
+                runnable: true,
+                presetId: "schema-diff",
+                code: `import {
+    ColumnMeta,
+    DialectKind,
+    SchemaGraph,
+    SqlType,
+    TableMeta,
+    exportErdDot,
+    exportErdMermaid
+} from up.orm
+
+func main() {
+    users = TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("email", "email", SqlType.Str, false).unique())
+        .addColumn(ColumnMeta("name", "name", SqlType.Str, false))
+
+    orders = TableMeta("Order", "orders")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64, false).references("users", "id", "CASCADE"))
+        .addColumn(ColumnMeta("total", "total", SqlType.Float64, false))
+
+    graph = SchemaGraph("v1", DialectKind.Postgres, [users, orders])
+    mermaid = exportErdMermaid(graph)
+    dot = exportErdDot(graph)
+    print(mermaid)
+    print("DOT contains digraph:", dot.startsWith("digraph up_orm_erd"))
+}`
+            },
+            {
+                id: "erd-cli-output",
+                heading: "Actual Mermaid & Graphviz DOT Outputs",
+                widget: {
+                    kind: "sql-output",
+                    stdoutTitle: "Actual CLI Output (uporm-cli schema erd --format mermaid & --format dot)",
+                    stdout: `erDiagram
+    orders {
+        int64 id PK
+        int64 user_id FK
+        float64 total
+    }
+    users {
+        int64 id PK
+        str email UK
+        str name
+    }
+    users ||--o{ orders : "user_id"
+
+digraph up_orm_erd {
+    rankdir=LR;
+    node [shape=record, fontname="Helvetica"];
+    "orders" [label="{orders|id : int64 [PK] NOT NULL\\luser_id : int64 [FK] NOT NULL\\ltotal : float64 NOT NULL\\l}"];
+    "users" [label="{users|id : int64 [PK] NOT NULL\\lemail : str NOT NULL\\lname : str NOT NULL\\l}"];
+    "orders" -> "users" [label="user_id -> id"];
+}`
+                },
+                callout: {
+                    tone: "tip",
+                    title: "Keep docs ERDs zero-drift in CI",
+                    body: "Run uporm-cli schema erd --format mermaid > docs/ERD.mmd (or pipe --format dot into dot -Tsvg) in CI and check git diff so schema PRs automatically keep team diagrams up to date."
+                }
+            },
+            {
+                id: "related",
+                heading: "Related Documentation",
+                widget: { kind: "related-docs", slugs: ["schema-diff-introspect", "migrations", "relations", "models"] }
+            }
+        ]
+    }
+]

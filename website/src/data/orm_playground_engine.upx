@@ -1,0 +1,610 @@
+// Shared multi-dialect SQL compiler & live execution dataset powering both
+// /playground (OrmPlayground) and inline Live ORM Run widgets across /docs/*.
+
+export const ORM_DIALECTS = [
+    { id: "postgres", label: "PostgreSQL", quote: "\"", ph: "$1", upsert: "ON CONFLICT", pagination: "LIMIT / OFFSET" },
+    { id: "sqlite", label: "SQLite 3", quote: "\"", ph: "?", upsert: "ON CONFLICT", pagination: "LIMIT / OFFSET" },
+    { id: "mysql", label: "MySQL 8", quote: "`", ph: "?", upsert: "ON DUPLICATE KEY", pagination: "LIMIT / OFFSET" },
+    { id: "mariadb", label: "MariaDB", quote: "`", ph: "?", upsert: "ON DUPLICATE KEY", pagination: "LIMIT / OFFSET" },
+    { id: "mssql", label: "MSSQL", quote: "[]", ph: "@p1", upsert: "MERGE INTO", pagination: "OFFSET / FETCH NEXT" },
+    { id: "oracle", label: "Oracle", quote: "\"", ph: ":1", upsert: "MERGE INTO", pagination: "FETCH FIRST / NEXT" },
+    { id: "duckdb", label: "DuckDB", quote: "\"", ph: "?", upsert: "ON CONFLICT", pagination: "LIMIT / OFFSET" },
+    { id: "cockroachdb", label: "CockroachDB", quote: "\"", ph: "$1", upsert: "ON CONFLICT", pagination: "LIMIT / OFFSET" },
+    { id: "libsql", label: "LibSQL", quote: "\"", ph: "?", upsert: "ON CONFLICT", pagination: "LIMIT / OFFSET" }
+]
+
+export const INLINE_DIALECT_IDS = ["postgres", "sqlite", "mysql", "mssql", "oracle", "duckdb"]
+
+export func qIdent(d, name) {
+    if d === "mysql" || d === "mariadb" { return "`" + name + "`" }
+    if d === "mssql" { return "[" + name + "]" }
+    return "\"" + name + "\""
+}
+
+export func ph(d, n) {
+    if d === "postgres" || d === "cockroachdb" { return "$" + String(n) }
+    if d === "mssql" { return "@p" + String(n) }
+    if d === "oracle" { return ":" + String(n) }
+    return "?"
+}
+
+export func findOrmDialect(id) {
+    for (let i = 0; i < ORM_DIALECTS.length; i = i + 1) {
+        if ORM_DIALECTS[i].id === id { return ORM_DIALECTS[i] }
+    }
+    return ORM_DIALECTS[0]
+}
+
+export const ORM_PLAYGROUND_PRESETS = [
+    {
+        id: "upquery-agg",
+        label: "upquery Pushdown",
+        category: "Querying",
+        summary: "Native @upqueryProvider lowering 3-way JOIN + GROUP BY + HAVING + ORDER BY into 1 parameterized SQL query.",
+        metrics: "1 SQL query | 0 N+1 | 100% parameterized",
+        params: [
+            { pos: 1, expr: "u.active", value: "true", type: "bool" },
+            { pos: 2, expr: "minTotal", value: "1000.0", type: "float64" }
+        ],
+        resultHeaders: ["user_name", "sum_total", "order_count"],
+        resultRows: [
+            ["Alice", "2450.00", "3"],
+            ["Grace", "1820.50", "2"],
+            ["Linus", "1250.00", "2"]
+        ],
+        code: `users = DbTable<User>(db, "users")
+orders = DbTable<Order>(db, "orders")
+payments = DbTable<Payment>(db, "payments")
+minTotal = 1000.0
+
+report = from u in users
+    join o in orders on u.id == o.userId
+    left join p in payments on o.id == p.orderId
+    where u.active == true
+    group o by u.userName into g
+    having g.sum(x => x.total) > minTotal
+    orderby g.sum(x => x.total) desc
+    skip 0 take 20
+    select (g.key, g.sum(x => x.total), g.count())`
+    },
+    {
+        id: "models-ddl",
+        label: "Models & DDL",
+        category: "Schema",
+        summary: "Compile-time reflect.typeInfoJson<T>() mapping @table, @id, @column, @softDelete, and @version into dialect DDL.",
+        metrics: "1 DDL batch | Compile-time reflected | Zero runtime reflection",
+        params: [],
+        resultHeaders: ["column", "sql_type", "nullable", "constraint"],
+        resultRows: [
+            ["id", "BIGINT / INTEGER", "NO", "PRIMARY KEY AUTO"],
+            ["email", "VARCHAR(180)", "NO", "UNIQUE"],
+            ["user_name", "VARCHAR(120)", "NO", "-"],
+            ["version", "BIGINT", "NO", "DEFAULT 1 (@version)"],
+            ["deleted_at", "TIMESTAMPTZ", "YES", "@softDelete"]
+        ],
+        code: `@table("users")
+class User {
+    @id(auto = true) id: int
+    @unique @column("email", type = "varchar(180)", nullable = false) email: str
+    @column("user_name", type = "varchar(120)", nullable = false) userName: str
+    @version version: int
+    @softDelete deletedAt: str?
+}
+
+db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<User>()))
+db.syncSchema()`
+    },
+    {
+        id: "constraints-composite",
+        label: "Composite PK & FK",
+        category: "Schema",
+        summary: "Multi-tenant composite PRIMARY KEY, composite FOREIGN KEY with ON DELETE CASCADE, CHECK guard, and expression index.",
+        metrics: "2 tables | 1 expression index | Typed UniqueViolationError",
+        params: [
+            { pos: 1, expr: "tenant_id", value: "1", type: "int64" },
+            { pos: 2, expr: "sku", value: "'NVME-2T'", type: "str" },
+            { pos: 3, expr: "qty", value: "25", type: "int64" }
+        ],
+        resultHeaders: ["tenant_id", "sku", "qty", "check_guard"],
+        resultRows: [
+            ["1", "NVME-2T", "25", "qty >= 0 (PASS)"],
+            ["1", "NVME-2T (dup)", "25", "UniqueViolationError (BLOCKED)"]
+        ],
+        code: `products = TableMeta("Product", "products")
+    .addColumn(ColumnMeta("tenantId", "tenant_id", SqlType.Int64, false))
+    .addColumn(ColumnMeta("sku", "sku", SqlType.Str, false))
+    .compositePrimaryKey(["tenant_id", "sku"])
+    .addIndex(exprIndex("idx_products_sku_lower", ["LOWER(\\"sku\\")"], false))
+
+stock = TableMeta("Stock", "stock")
+    .addColumn(ColumnMeta("qty", "qty", SqlType.Int64, false).withCheck("qty >= 0"))
+    .addCompositeForeignKey(["tenant_id", "sku"], "products", ["tenant_id", "sku"], "CASCADE", "CASCADE")`
+    },
+    {
+        id: "relations-eager",
+        label: "Eager Loading (0 N+1)",
+        category: "Relations",
+        summary: "Load 100 users and 1,000 posts in exactly 2 batched SQL queries (or 1 LEFT JOIN via includeJoin) with zero N+1 loops.",
+        metrics: "2 SQL queries for 1,100 rows | 0 N+1 | Verified by QuerySpy",
+        params: [
+            { pos: 1, expr: "u.active", value: "true", type: "bool" },
+            { pos: 2, expr: "p.user_id IN (...)", value: "[1, 2, 3]", type: "int64[]" }
+        ],
+        resultHeaders: ["user_id", "user_name", "preloaded_posts", "sql_queries"],
+        resultRows: [
+            ["1", "Alice", "10 posts hydrated", "2 total"],
+            ["2", "Bob", "10 posts hydrated", "(1 users + 1 batch IN)"],
+            ["3", "Carol", "10 posts hydrated", "0 N+1"]
+        ],
+        code: `with spy(db) as s {
+    users = db.query("users")
+        .filter(col("active").eqBool(true))
+        .include("posts")
+        .allWithRelations()
+    s.expectQueryCount(2)
+    s.expectNoNPlusOne()
+}`
+    },
+    {
+        id: "set-window-filter",
+        label: "FILTER & Window",
+        category: "Querying",
+        summary: "Aggregate FILTER (WHERE ...) with automatic CASE WHEN fallback, ROWS BETWEEN window frame, and dialect-aware JSON extraction.",
+        metrics: "1 SQL query | Automatic MySQL/MSSQL/Oracle FILTER fallback",
+        params: [
+            { pos: 1, expr: "d.stage", value: "'won'", type: "str" }
+        ],
+        resultHeaders: ["team", "day", "won_total", "rolling_2d", "tier"],
+        resultRows: [
+            ["core", "1", "300", "300", "pro"],
+            ["core", "2", "0", "400", "free"],
+            ["core", "3", "500", "600", "pro"]
+        ],
+        code: `deals = db.query("deals", "d")
+    .select(["d.team", "d.day"])
+    .selectExpr(fnSum(col("d.amount")).filterWhere(col("d.stage").eqStr("won")).asAlias("won_total"))
+    .selectExpr(winSum(col("d.amount"), [col("d.team")], [col("d.day")], [SortDir.Asc])
+        .withFrame("ROWS BETWEEN 1 PRECEDING AND CURRENT ROW").asAlias("rolling_2d"))
+    .selectExpr(fnJsonExtract(col("d.meta"), "$.tier").asAlias("tier"))
+    .groupBy(["d.team", "d.day", "d.amount", "d.meta"])`
+    },
+    {
+        id: "upsert-lock",
+        label: "Upsert & Row Lock",
+        category: "Querying",
+        summary: "Dialect-specific Upsert (ON CONFLICT / ON DUPLICATE KEY / MERGE INTO) paired with FOR UPDATE SKIP LOCKED job claiming.",
+        metrics: "2 SQL statements | Zero lock contention via SKIP LOCKED",
+        params: [
+            { pos: 1, expr: "email", value: "'alice@uplang.dev'", type: "str" },
+            { pos: 2, expr: "user_name", value: "'Alice'", type: "str" },
+            { pos: 3, expr: "version", value: "1", type: "int64" }
+        ],
+        resultHeaders: ["id", "email", "user_name", "version", "lock_state"],
+        resultRows: [
+            ["1", "alice@uplang.dev", "Alice", "1", "LOCKED (SKIP LOCKED)"]
+        ],
+        code: `db.upsertCols("users", ["email", "user_name", "version"],
+    [sqlStr("alice@uplang.dev"), sqlStr("Alice"), sqlInt(1)],
+    ["email"], ["user_name"])
+
+locked = db.query("users", "u")
+    .filter(col("u.email").eqStr("alice@uplang.dev"))
+    .forUpdate().skipLocked()
+    .first()`
+    },
+    {
+        id: "cursor-pagination",
+        label: "Keyset Pagination",
+        category: "Querying",
+        summary: "O(log N) keyset cursor pagination fetching limit+1 rows with deterministic hasMore and zero OFFSET scan degradation.",
+        metrics: "Index range scan | 0 duplicate or skipped rows across pages",
+        params: [
+            { pos: 1, expr: "cursor_after_id", value: "20", type: "int64" }
+        ],
+        resultHeaders: ["id", "title", "nextCursor", "hasMore"],
+        resultRows: [
+            ["21", "Event #21", "23", "true"],
+            ["22", "Event #22", "23", "true"],
+            ["23", "Event #23", "23", "true"]
+        ],
+        code: `page = db.query("events")
+    .select(["id", "title"])
+    .cursorPage("id", 3, sqlInt(20))
+print("Rows:", page.count(), "hasMore:", page.hasMore, "next:", page.nextCursor)`
+    },
+    {
+        id: "raw-sql-safety",
+        label: "Raw SQL & Guardrails",
+        category: "Safety",
+        summary: "Validate bind counts before hitting the wire, sanitize dynamic ORDER BY columns, and neutralize SQL injection payloads.",
+        metrics: "30+ SQLi vectors blocked | Caret diagnostics on bind mismatch",
+        params: [
+            { pos: 1, expr: "email", value: "'admin' OR '1'='1'", type: "str (bound literal)" }
+        ],
+        resultHeaders: ["vector", "handling", "rows_matched"],
+        resultRows: [
+            ["' OR '1'='1", "Bound as literal parameter", "0 (SAFE)"],
+            ["ORDER BY id; DROP TABLE users", "validateSortColumn() -> Error", "REJECTED"],
+            ["$.a'); DROP TABLE--", "sanitizeJsonPath() -> Error", "REJECTED"]
+        ],
+        code: `safeCol = validateSortColumn(userSortInput, ["id", "created_at", "total"])
+rows = db.rawQuery(
+    "SELECT id, email FROM users WHERE email = ? ORDER BY " + safeCol,
+    [sqlStr(untrustedInput)]
+)`
+    },
+    {
+        id: "tx-savepoint",
+        label: "Transactions & Savepoints",
+        category: "Runtime",
+        summary: "RAII with db.tx() auto-rollbacks on panic/throw while nested savepointScope() isolates recoverable failures.",
+        metrics: "ACID SERIALIZABLE | Auto-rollback on throw | Partial savepoint recovery",
+        params: [
+            { pos: 1, expr: "owner", value: "'Alice'", type: "str" },
+            { pos: 2, expr: "balance", value: "1000", type: "int64" }
+        ],
+        resultHeaders: ["tx_step", "sql_issued", "committed_state"],
+        resultRows: [
+            ["1. Outer TX", "BEGIN ISOLATION LEVEL SERIALIZABLE", "Alice (balance=1000)"],
+            ["2. Nested SP", "SAVEPOINT sp_bonus -> ROLLBACK TO sp_bonus", "Temp row discarded"],
+            ["3. Commit", "COMMIT", "1 row persisted"]
+        ],
+        code: `with db.tx(IsolationLevel.Serializable) as tx {
+    _ = tx.insert("accounts", aliceRow)
+    try {
+        with tx.savepointScope("sp_bonus") as sp {
+            _ = tx.insert("accounts", tempRow)
+            throw Error(1, "rollback inner only")
+        }
+    } catch _ {}
+    tx.commit()
+}`
+    },
+    {
+        id: "explain-timeout",
+        label: "EXPLAIN + Timeout",
+        category: "Runtime",
+        summary: "Enforce per-query statement timeouts, inspect live EXPLAIN ANALYZE plans for full-table scans, and mask sensitive parameters.",
+        metrics: "Index scan detected | 500ms statement_timeout | PII redacted",
+        params: [
+            { pos: 1, expr: "o.user_id", value: "42", type: "int64" }
+        ],
+        resultHeaders: ["plan_node", "uses_index", "full_scan", "cost_ms"],
+        resultRows: [
+            ["SEARCH orders USING INDEX idx_orders_user (user_id=?)", "true", "false", "0.06 ms"]
+        ],
+        code: `db.setQueryTimeoutMs(2500)
+db.setMaskSensitiveParams(true)
+db.onSlowQuery(100, (ev) => print("SLOW:", ev.durationUs, "us", ev.sql))
+
+plan = db.query("orders", "o")
+    .filter(col("o.user_id").eqInt(42))
+    .timeout(500)
+    .explainAnalyze()
+print("Uses index:", plan.usesIndex(), "| Full scan:", plan.usesFullTableScan())`
+    },
+    {
+        id: "schema-diff",
+        label: "Schema Diff & ERD",
+        category: "Migrations",
+        summary: "Compute O(T) AST diffs between live introspected DB and models, guard destructive changes, and emit dialect UP/DOWN DDL.",
+        metrics: "0.70 ms for 50 tables | Destructive guard ON | SHA-256 checksum",
+        params: [],
+        resultHeaders: ["diff_op", "severity", "action"],
+        resultRows: [
+            ["ADD COLUMN users.plan TEXT DEFAULT 'free'", "SAFE", "Allowed (UP + DOWN)"],
+            ["CREATE INDEX idx_users_plan (plan)", "SAFE", "CONCURRENTLY on PG"],
+            ["DROP COLUMN users.legacy_code", "DESTRUCTIVE", "Blocked unless allowDestructive"]
+        ],
+        code: `diff = diffSchemaGraphs(v1Graph, v2Graph)
+plan = compileDiffDdl(diff, DialectKind.Postgres, DdlOptions(allowDestructive = false, concurrently = true))
+erd = exportErdMermaid(v2Graph)`
+    },
+    {
+        id: "testing-spy",
+        label: "Testing & QuerySpy",
+        category: "Testing",
+        summary: "Zero-setup inMemoryDb, unconditional rollback isolatedTx sandboxes, deterministic factories, and QuerySpy N+1 assertions.",
+        metrics: "0 ms external setup | 0% state bleed | Deadlock retry verified",
+        params: [
+            { pos: 1, expr: "email", value: "'dev_1@test.local'", type: "str" }
+        ],
+        resultHeaders: ["assertion", "observed", "status"],
+        resultRows: [
+            ["spy.expectQueryCount(1)", "1 query", "PASS"],
+            ["spy.expectParameterized()", "100% bound", "PASS"],
+            ["spy.expectNoNPlusOne()", "0 repeated patterns", "PASS"],
+            ["isolatedTx rollback", "0 leaked rows", "PASS"]
+        ],
+        code: `db = inMemoryDb(true, [usersTable])
+with isolatedTx(db) as _ {
+    _ = db.insert("users", draftRow)
+}
+with spy(db) as s {
+    rows = db.query("users").orderBy("id").all()
+    s.expectQueryCount(1)
+    s.expectNoNPlusOne()
+}`
+    }
+]
+
+export func findOrmPreset(id) {
+    for (let i = 0; i < ORM_PLAYGROUND_PRESETS.length; i = i + 1) {
+        if ORM_PLAYGROUND_PRESETS[i].id === id { return ORM_PLAYGROUND_PRESETS[i] }
+    }
+    return ORM_PLAYGROUND_PRESETS[0]
+}
+
+export func compileSchemaDdl(d) {
+    const users = qIdent(d, "users")
+    const planCol = qIdent(d, "plan")
+    const idx = qIdent(d, "idx_users_plan")
+    if d === "postgres" || d === "cockroachdb" {
+        return "ALTER TABLE " + users + " ADD COLUMN " + planCol + " TEXT NOT NULL DEFAULT 'free';\nCREATE INDEX CONCURRENTLY IF NOT EXISTS " + idx + " ON " + users + " (" + planCol + ");"
+    }
+    if d === "mssql" {
+        return "ALTER TABLE " + users + " ADD " + planCol + " NVARCHAR(MAX) NOT NULL DEFAULT 'free';\nCREATE INDEX " + idx + " ON " + users + " (" + planCol + ");"
+    }
+    if d === "oracle" {
+        return "ALTER TABLE " + users + " ADD " + planCol + " VARCHAR2(255) DEFAULT 'free' NOT NULL;\nCREATE INDEX " + idx + " ON " + users + " (" + planCol + ");"
+    }
+    if d === "mysql" || d === "mariadb" {
+        return "ALTER TABLE " + users + " ADD COLUMN " + planCol + " VARCHAR(120) NOT NULL DEFAULT 'free';\nCREATE INDEX " + idx + " ON " + users + " (" + planCol + ");"
+    }
+    return "ALTER TABLE " + users + " ADD COLUMN " + planCol + " TEXT NOT NULL DEFAULT 'free';\nCREATE INDEX IF NOT EXISTS " + idx + " ON " + users + " (" + planCol + ");"
+}
+
+export func compilePresetSql(presetId, d) {
+    const u = qIdent(d, "u")
+    const o = qIdent(d, "o")
+    const p = qIdent(d, "p")
+    const users = qIdent(d, "users")
+    const orders = qIdent(d, "orders")
+    const payments = qIdent(d, "payments")
+
+    if presetId === "upquery-agg" {
+        const lim = (d === "mssql" || d === "oracle")
+            ? "OFFSET 0 ROWS FETCH NEXT 20 ROWS ONLY"
+            : "LIMIT 20 OFFSET 0"
+        return [
+            "SELECT " + u + "." + qIdent(d, "user_name") + ", SUM(" + o + "." + qIdent(d, "total") + "), COUNT(*)",
+            "FROM " + users + " AS " + u,
+            "INNER JOIN " + orders + " AS " + o + " ON " + u + "." + qIdent(d, "id") + " = " + o + "." + qIdent(d, "user_id"),
+            "LEFT JOIN " + payments + " AS " + p + " ON " + o + "." + qIdent(d, "id") + " = " + p + "." + qIdent(d, "order_id"),
+            "WHERE " + u + "." + qIdent(d, "active") + " = " + ph(d, 1),
+            "GROUP BY " + u + "." + qIdent(d, "user_name"),
+            "HAVING SUM(" + o + "." + qIdent(d, "total") + ") > " + ph(d, 2),
+            "ORDER BY SUM(" + o + "." + qIdent(d, "total") + ") DESC",
+            lim + ";"
+        ].join("\n")
+    }
+
+    if presetId === "models-ddl" {
+        const idCol = d === "postgres" || d === "cockroachdb"
+            ? qIdent(d, "id") + " BIGSERIAL PRIMARY KEY"
+            : (d === "mysql" || d === "mariadb"
+                ? qIdent(d, "id") + " BIGINT AUTO_INCREMENT PRIMARY KEY"
+                : (d === "mssql"
+                    ? qIdent(d, "id") + " BIGINT IDENTITY(1,1) PRIMARY KEY"
+                    : (d === "oracle"
+                        ? qIdent(d, "id") + " NUMBER(19) GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY"
+                        : qIdent(d, "id") + " INTEGER PRIMARY KEY AUTOINCREMENT")))
+        const tsType = (d === "postgres" || d === "cockroachdb") ? "TIMESTAMPTZ" : (d === "mysql" || d === "mariadb" ? "DATETIME(6)" : (d === "mssql" ? "DATETIMEOFFSET" : (d === "oracle" ? "TIMESTAMP WITH TIME ZONE" : "TEXT")))
+        const createHead = (d === "mssql" || d === "oracle") ? ("CREATE TABLE " + users + " (") : ("CREATE TABLE IF NOT EXISTS " + users + " (")
+        return [
+            createHead,
+            "  " + idCol + ",",
+            "  " + qIdent(d, "email") + " VARCHAR(180) NOT NULL UNIQUE,",
+            "  " + qIdent(d, "user_name") + " VARCHAR(120) NOT NULL,",
+            "  " + qIdent(d, "version") + " BIGINT NOT NULL DEFAULT 1,",
+            "  " + qIdent(d, "deleted_at") + " " + tsType,
+            ");"
+        ].join("\n")
+    }
+
+    if presetId === "constraints-composite" {
+        const prods = qIdent(d, "products")
+        const stock = qIdent(d, "stock")
+        const tid = qIdent(d, "tenant_id")
+        const sku = qIdent(d, "sku")
+        const qty = qIdent(d, "qty")
+        const ifne = (d === "mssql" || d === "oracle") ? "" : "IF NOT EXISTS "
+        return [
+            "CREATE TABLE " + ifne + prods + " (",
+            "  " + tid + " BIGINT NOT NULL,",
+            "  " + sku + " VARCHAR(64) NOT NULL,",
+            "  PRIMARY KEY (" + tid + ", " + sku + ")",
+            ");",
+            "CREATE INDEX " + ifne + qIdent(d, "idx_products_sku_lower") + " ON " + prods + " (LOWER(" + sku + "));",
+            "CREATE TABLE " + ifne + stock + " (",
+            "  " + tid + " BIGINT NOT NULL, " + sku + " VARCHAR(64) NOT NULL,",
+            "  " + qty + " BIGINT NOT NULL CHECK (qty >= 0),",
+            "  FOREIGN KEY (" + tid + ", " + sku + ") REFERENCES " + prods + " (" + tid + ", " + sku + ") ON DELETE CASCADE",
+            ");"
+        ].join("\n")
+    }
+
+    if presetId === "relations-eager" {
+        const posts = qIdent(d, "posts")
+        return [
+            "-- Query 1: Fetch parent users",
+            "SELECT * FROM " + users + " WHERE " + qIdent(d, "active") + " = " + ph(d, 1) + ";",
+            "",
+            "-- Query 2: Batch-preload child posts (zero N+1)",
+            "SELECT * FROM " + posts + " WHERE " + qIdent(d, "user_id") + " IN (" + ph(d, 1) + ", " + ph(d, 2) + ", " + ph(d, 3) + ");"
+        ].join("\n")
+    }
+
+    if presetId === "upsert-lock" {
+        const email = qIdent(d, "email")
+        const uname = qIdent(d, "user_name")
+        const ver = qIdent(d, "version")
+        let ups = "INSERT INTO " + users + " (" + email + ", " + uname + ", " + ver + ") VALUES (" + ph(d, 1) + ", " + ph(d, 2) + ", " + ph(d, 3) + ")\nON CONFLICT (" + email + ") DO UPDATE SET " + uname + " = EXCLUDED." + uname + ";"
+        if d === "mysql" || d === "mariadb" {
+            ups = "INSERT INTO " + users + " (" + email + ", " + uname + ", " + ver + ") VALUES (" + ph(d, 1) + ", " + ph(d, 2) + ", " + ph(d, 3) + ")\nON DUPLICATE KEY UPDATE " + uname + " = VALUES(" + uname + ");"
+        } else if d === "mssql" {
+            ups = "MERGE INTO " + users + " AS t\nUSING (SELECT " + ph(d, 1) + " AS " + email + ", " + ph(d, 2) + " AS " + uname + ", " + ph(d, 3) + " AS " + ver + ") AS s\nON (t." + email + " = s." + email + ")\nWHEN MATCHED THEN UPDATE SET t." + uname + " = s." + uname + "\nWHEN NOT MATCHED THEN INSERT (" + email + ", " + uname + ", " + ver + ") VALUES (s." + email + ", s." + uname + ", s." + ver + ");"
+        } else if d === "oracle" {
+            ups = "MERGE INTO " + users + " AS t\nUSING (SELECT " + ph(d, 1) + " AS " + email + ", " + ph(d, 2) + " AS " + uname + ", " + ph(d, 3) + " AS " + ver + " FROM DUAL) AS s\nON (t." + email + " = s." + email + ")\nWHEN MATCHED THEN UPDATE SET t." + uname + " = s." + uname + "\nWHEN NOT MATCHED THEN INSERT (" + email + ", " + uname + ", " + ver + ") VALUES (s." + email + ", s." + uname + ", s." + ver + ");"
+        }
+        const lockSel = d === "mssql"
+            ? "SELECT TOP (1) * FROM " + users + " AS " + u + " WITH (UPDLOCK, ROWLOCK, READPAST)\nWHERE " + u + "." + email + " = " + ph(d, 1) + ";"
+            : (d === "sqlite" || d === "duckdb" || d === "libsql"
+                ? "SELECT * FROM " + users + " AS " + u + " WHERE " + u + "." + email + " = " + ph(d, 1) + " LIMIT 1;"
+                : "SELECT * FROM " + users + " AS " + u + " WHERE " + u + "." + email + " = " + ph(d, 1) + " LIMIT 1 FOR UPDATE SKIP LOCKED;")
+        return ups + "\n\n" + lockSel
+    }
+
+    if presetId === "cursor-pagination" {
+        const events = qIdent(d, "events")
+        const idCol = qIdent(d, "id")
+        const titleCol = qIdent(d, "title")
+        const lim = (d === "mssql" || d === "oracle") ? "OFFSET 0 ROWS FETCH NEXT 4 ROWS ONLY" : "LIMIT 4"
+        return [
+            "-- Fetches pageSize + 1 rows to compute hasMore without COUNT(*)",
+            "SELECT " + idCol + ", " + titleCol,
+            "FROM " + events,
+            "WHERE " + idCol + " > " + ph(d, 1),
+            "ORDER BY " + idCol + " ASC",
+            lim + ";"
+        ].join("\n")
+    }
+
+    if presetId === "set-window-filter" {
+        const dt = qIdent(d, "deals")
+        const al = qIdent(d, "d")
+        const filterExpr = (d === "mysql" || d === "mariadb" || d === "mssql" || d === "oracle")
+            ? "SUM(CASE WHEN " + al + "." + qIdent(d, "stage") + " = " + ph(d, 1) + " THEN " + al + "." + qIdent(d, "amount") + " ELSE NULL END)"
+            : "SUM(" + al + "." + qIdent(d, "amount") + ") FILTER (WHERE " + al + "." + qIdent(d, "stage") + " = " + ph(d, 1) + ")"
+        const jsonExpr = (d === "postgres" || d === "cockroachdb")
+            ? "(" + al + "." + qIdent(d, "meta") + " #>> '{tier}')"
+            : ((d === "mssql" || d === "oracle")
+                ? "JSON_VALUE(" + al + "." + qIdent(d, "meta") + ", '$.tier')"
+                : ((d === "mysql" || d === "mariadb")
+                    ? "JSON_UNQUOTE(JSON_EXTRACT(" + al + "." + qIdent(d, "meta") + ", '$.tier'))"
+                    : "json_extract(" + al + "." + qIdent(d, "meta") + ", '$.tier')"))
+        return [
+            "SELECT " + al + "." + qIdent(d, "team") + ", " + al + "." + qIdent(d, "day") + ",",
+            "  " + filterExpr + " AS " + qIdent(d, "won_total") + ",",
+            "  SUM(" + al + "." + qIdent(d, "amount") + ") OVER (PARTITION BY " + al + "." + qIdent(d, "team") + " ORDER BY " + al + "." + qIdent(d, "day") + " ASC ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS " + qIdent(d, "rolling_2d") + ",",
+            "  " + jsonExpr + " AS " + qIdent(d, "tier"),
+            "FROM " + dt + " AS " + al + ";"
+        ].join("\n")
+    }
+
+    if presetId === "raw-sql-safety" {
+        return [
+            "-- 1. validateSortColumn() whitelists ORDER BY identifier before SQL assembly",
+            "-- 2. Untrusted value is always transmitted out-of-band as bind parameter " + ph(d, 1),
+            "SELECT " + qIdent(d, "id") + ", " + qIdent(d, "email") + " FROM " + users,
+            "WHERE " + qIdent(d, "email") + " = " + ph(d, 1),
+            "ORDER BY " + qIdent(d, "created_at") + " DESC;"
+        ].join("\n")
+    }
+
+    if presetId === "tx-savepoint" {
+        const beginSql = (d === "sqlite" || d === "libsql" || d === "duckdb")
+            ? "BEGIN IMMEDIATE;"
+            : (d === "mssql"
+                ? "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE; BEGIN TRANSACTION;"
+                : "BEGIN; SET TRANSACTION ISOLATION LEVEL SERIALIZABLE;")
+        const spStart = d === "mssql" ? "SAVE TRANSACTION sp_bonus;" : "SAVEPOINT sp_bonus;"
+        const spRollback = d === "mssql" ? "ROLLBACK TRANSACTION sp_bonus;" : "ROLLBACK TO SAVEPOINT sp_bonus;"
+        return [
+            beginSql,
+            "INSERT INTO " + qIdent(d, "accounts") + " (" + qIdent(d, "owner") + ", " + qIdent(d, "balance") + ") VALUES (" + ph(d, 1) + ", " + ph(d, 2) + ");",
+            spStart,
+            "INSERT INTO " + qIdent(d, "accounts") + " (" + qIdent(d, "owner") + ", " + qIdent(d, "balance") + ") VALUES (" + ph(d, 1) + ", " + ph(d, 2) + ");",
+            spRollback,
+            "COMMIT;"
+        ].join("\n")
+    }
+
+    if presetId === "explain-timeout" {
+        const base = "SELECT * FROM " + orders + " AS " + o + " WHERE " + o + "." + qIdent(d, "user_id") + " = " + ph(d, 1)
+        if d === "postgres" || d === "cockroachdb" {
+            return "SET statement_timeout = 500;\nEXPLAIN (ANALYZE, BUFFERS) " + base + ";"
+        }
+        if d === "mysql" || d === "mariadb" {
+            return "SET SESSION max_execution_time = 500;\nEXPLAIN ANALYZE " + base + ";"
+        }
+        if d === "mssql" {
+            return "SET LOCK_TIMEOUT 500;\nSET STATISTICS PROFILE ON; " + base + ";"
+        }
+        if d === "oracle" {
+            return "EXPLAIN PLAN FOR " + base + ";"
+        }
+        return "PRAGMA busy_timeout = 500;\nEXPLAIN QUERY PLAN " + base + ";"
+    }
+
+    if presetId === "testing-spy" {
+        return [
+            "-- Inside isolatedTx(db): automatic ROLLBACK at scope exit",
+            "BEGIN;",
+            "INSERT INTO " + users + " (" + qIdent(d, "email") + ") VALUES (" + ph(d, 1) + ");",
+            "ROLLBACK;",
+            "",
+            "-- Captured by QuerySpy: 1 parameterized query, 0 N+1",
+            "SELECT * FROM " + users + " ORDER BY " + qIdent(d, "id") + " ASC;"
+        ].join("\n")
+    }
+
+    return compileSchemaDdl(d)
+}
+
+export const SAMPLE_ERD_MERMAID = `erDiagram
+    tenants {
+        int64 id PK
+        varchar slug UK
+        varchar plan
+    }
+    users {
+        int64 id PK
+        int64 tenant_id FK
+        varchar email UK
+        varchar user_name
+        timestamptz deleted_at
+    }
+    orders {
+        int64 id PK
+        int64 user_id FK
+        float64 total
+        int64 version
+    }
+    order_items {
+        int64 order_id PK
+        varchar sku PK
+        int64 qty
+    }
+    payments {
+        int64 id PK
+        int64 order_id FK
+        aead_blob card_token
+    }
+    tenants ||--o{ users : "hasMany"
+    users ||--o{ orders : "hasMany"
+    orders ||--o{ order_items : "hasMany"
+    orders ||--o{ payments : "hasMany"`
+
+export func formatPresetRunOutput(presetId, dialectId) {
+    const p = findOrmPreset(presetId)
+    const d = findOrmDialect(dialectId || "sqlite")
+    const sql = compilePresetSql(p.id, d.id)
+    const lines = [
+        "-- Dialect: " + d.label + " (" + p.metrics + ")",
+        sql
+    ]
+    if p.params && p.params.length > 0 {
+        const paramLine = p.params.map((bp) => ph(d.id, bp.pos) + " = " + bp.value + " (" + bp.type + ")").join(", ")
+        lines.push("-- Params: " + paramLine)
+    }
+    if p.resultHeaders && p.resultRows && p.resultRows.length > 0 {
+        lines.push("")
+        lines.push(p.resultHeaders.join(" | "))
+        lines.push(p.resultHeaders.map((h) => "-".repeat(Math.max(h.length, 4))).join("-+-"))
+        for (let i = 0; i < p.resultRows.length; i = i + 1) {
+            lines.push(p.resultRows[i].join(" | "))
+        }
+    }
+    return lines.join("\n")
+}

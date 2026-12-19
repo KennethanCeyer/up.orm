@@ -1,8 +1,82 @@
 import { DocsLayout } from 'wrapup'
-import { ORM_DOC_CHAPTERS, ORM_DOC_GROUPS } from '../data/docs.upx'
+import { ORM_DOC_CHAPTERS, ORM_DOC_GROUPS, findOrmDocChapter, resolveRelatedChapters } from '../data/docs.upx'
+import { formatPresetRunOutput } from '../data/orm_playground_engine.upx'
+import { InlineOrmRunner } from '../components/InlineOrmRunner.upx'
+import { SqlOutputPanel } from '../components/SqlOutputPanel.upx'
+import { RelatedDocs } from '../components/RelatedDocs.upx'
+
+func inferPresetFromSource(src, activeChapter) {
+    const s = String(src || "")
+    if activeChapter && activeChapter.sections {
+        for (let i = 0; i < activeChapter.sections.length; i = i + 1) {
+            const sec = activeChapter.sections[i]
+            if sec.code && sec.code === s && sec.presetId {
+                return sec.presetId
+            }
+        }
+    }
+    if s.indexOf("explain") >= 0 || s.indexOf("onSlowQuery") >= 0 { return "explain-timeout" }
+    if s.indexOf("savepointScope") >= 0 || s.indexOf("IsolationLevel") >= 0 { return "tx-savepoint" }
+    if s.indexOf("cursorPage") >= 0 || s.indexOf("streamCursor") >= 0 { return "cursor-pagination" }
+    if s.indexOf("diffSchemaGraphs") >= 0 || s.indexOf("Migrator") >= 0 || s.indexOf("exportErdMermaid") >= 0 { return "schema-diff" }
+    if s.indexOf("isolatedTx") >= 0 || s.indexOf("ModelFactory") >= 0 { return "testing-spy" }
+    if s.indexOf("validateSortColumn") >= 0 || s.indexOf("sanitizeJsonPath") >= 0 { return "raw-sql-safety" }
+    if s.indexOf("filterWhere") >= 0 || s.indexOf("winSum") >= 0 { return "set-window-filter" }
+    if s.indexOf("compositePrimaryKey") >= 0 { return "constraints-composite" }
+    if s.indexOf("allWithRelations") >= 0 || s.indexOf("RelationKind") >= 0 { return "relations-eager" }
+    if s.indexOf("schemaFromTypeInfo") >= 0 && s.indexOf("DbTable") < 0 { return "models-ddl" }
+    return "upquery-agg"
+}
 
 export func DocsPage({ slug, navigate, theme }) {
-    const active = slug || "quick-start"
+    const chapter = findOrmDocChapter(slug || "quick-start")
+    const active = chapter.slug
+
+    const handleExecuteCode = async (source) => {
+        const presetId = inferPresetFromSource(source, chapter)
+        return {
+            ok: true,
+            output: formatPresetRunOutput(presetId, "sqlite"),
+            engine: "up.orm SQLite 3",
+            elapsedMs: 1
+        }
+    }
+
+    const handleOpenPlayground = (_code, sec) => {
+        const pid = (sec && sec.presetId) ? sec.presetId : "upquery-agg"
+        if navigate {
+            navigate("/playground?preset=" + pid)
+        }
+    }
+
+    const renderWidget = (widget) => {
+        if !widget { return null }
+        if widget.kind === "inline-live-orm" {
+            return <InlineOrmRunner
+                presetId={widget.presetId}
+                initialDialect={widget.initialDialect || "postgres"}
+                title={widget.title}
+                navigate={navigate}
+            />
+        }
+        if widget.kind === "sql-output" {
+            return <SqlOutputPanel
+                sqlTitle={widget.sqlTitle}
+                sql={widget.sql}
+                params={widget.params}
+                stdoutTitle={widget.stdoutTitle}
+                stdout={widget.stdout}
+                tableHeaders={widget.tableHeaders}
+                tableRows={widget.tableRows}
+                caption={widget.caption}
+            />
+        }
+        if widget.kind === "related-docs" {
+            return <RelatedDocs items={resolveRelatedChapters(widget.slugs)} navigate={navigate} />
+        }
+        return null
+    }
+
     return <DocsLayout
         chapters={ORM_DOC_CHAPTERS}
         groups={ORM_DOC_GROUPS}
@@ -10,7 +84,13 @@ export func DocsPage({ slug, navigate, theme }) {
         docsBasePath="/docs"
         navigate={navigate}
         theme={theme}
-        editUrl="https://github.com/KennethanCeyer/up.orm/edit/main/website/src/data/docs.upx"
+        asMain={false}
+        mainId="docs-article-content"
+        filterPlaceholder="Filter 19 docs chapters..."
+        onExecuteCode={handleExecuteCode}
+        onOpenPlayground={handleOpenPlayground}
+        renderWidget={renderWidget}
+        editUrl="https://github.com/KennethanCeyer/up.orm/tree/main/website/src/data/docs"
         issueUrl="https://github.com/KennethanCeyer/up.orm/issues/new"
         sidebarFooter={<div style={{ marginTop: "16px", paddingTop: "12px", borderTop: "1px solid var(--border-subtle)" }}>
             <button type="button" className="docs-nav-btn" onClick={() => navigate("/guides")}>

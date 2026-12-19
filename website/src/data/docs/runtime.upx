@@ -1,0 +1,333 @@
+// Group 3: Runtime & Reliability (3 single-concept chapters)
+
+export const RUNTIME_CHAPTERS = [
+    {
+        slug: "transactions",
+        group: "Runtime & Reliability",
+        title: "Transactions, Isolation & Savepoints",
+        subtitle: "Guarantee ACID atomicity with RAII transactions, isolation levels, nested SAVEPOINT scopes, optimistic locks, and exponential-backoff retries.",
+        description: "Manage database transactions in up.orm with RAII auto-rollback, READ COMMITTED / REPEATABLE READ / SERIALIZABLE isolation, nested savepoints, and deadlock retries.",
+        related: ["connection-pooling", "observability", "multi-tenant-saas", "testing-toolkit"],
+        sections: [
+            {
+                id: "raii-mechanics",
+                heading: "RAII Transaction Lifecycle on a Pinned Connection",
+                paragraphs: [
+                    "When you enter with db.tx(IsolationLevel.Serializable) as tx, up.orm pins a single underlying connection from the pool, issues BEGIN (with the requested isolation level), and tracks commit state deterministically. If any statement throws or returns early before tx.commit(), Transaction.close() automatically sends ROLLBACK before returning the connection to the pool.",
+                    "Nested units of work inside a transaction use tx.savepointScope(\"name\"). Throwing inside the savepoint rolls back only to SAVEPOINT name and releases the outer transaction to decide whether to recover or abort."
+                ],
+                table: {
+                    headers: ["Isolation Level", "Dirty Read", "Non-Repeatable Read", "Phantom Read", "Use Case"],
+                    rows: [
+                        ["IsolationLevel.ReadCommitted", "Prevented", "Possible", "Possible", "Default for web CRUD APIs with high write concurrency."],
+                        ["IsolationLevel.RepeatableRead", "Prevented", "Prevented", "Prevented (PG/MVCC)", "Multi-query financial reports needing a consistent snapshot."],
+                        ["IsolationLevel.Serializable", "Prevented", "Prevented", "Prevented", "Ledger transfers, inventory reservation, double-spend guards (pair with withRetryBackoff)."]
+                    ]
+                }
+            },
+            {
+                id: "tx-code",
+                heading: "Nested Savepoints & Exponential-Backoff Deadlock Retry",
+                paragraphs: [
+                    "This example commits an outer SERIALIZABLE transaction while isolating an inner savepoint failure, then verifies db.withRetryBackoff() recovering automatically from a transient deadlock."
+                ],
+                codeTitle: "transactions_savepoints.up",
+                codeLang: "up",
+                runnable: true,
+                presetId: "tx-savepoint",
+                code: `import {
+    ColumnMeta,
+    DbErrorKind,
+    IsolationLevel,
+    SqlType,
+    SqlValue,
+    TableMeta,
+    dbSqlite,
+    injectError,
+    sqlInt,
+    sqlStr
+} from up.orm
+
+func main() {
+    accounts = TableMeta("Account", "accounts")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(false))
+        .addColumn(ColumnMeta("owner", "owner", SqlType.Str, false))
+        .addColumn(ColumnMeta("balance", "balance", SqlType.Int64, false))
+
+    with dbSqlite(":memory:") as db {
+        db.createTable(accounts, true)
+
+        with db.tx(IsolationLevel.Serializable) as tx {
+            a1 = Map<str, SqlValue>()
+            a1["id"] = sqlInt(1)
+            a1["owner"] = sqlStr("Alice")
+            a1["balance"] = sqlInt(1000)
+            _ = tx.insert("accounts", a1)
+
+            # Inner savepoint throws and rolls back ONLY its own insert
+            try {
+                with tx.savepointScope("sp_bonus") as sp {
+                    a2 = Map<str, SqlValue>()
+                    a2["id"] = sqlInt(2)
+                    a2["owner"] = sqlStr("Temp")
+                    a2["balance"] = sqlInt(50)
+                    _ = tx.insert("accounts", a2)
+                    throw Error(1, "bonus cap exceeded")
+                }
+            } catch _ {
+            }
+            tx.commit()
+        }
+
+        # Retry serialization / deadlock conflicts automatically with backoff
+        injectError(db, DbErrorKind.Deadlock, 1)
+        attempts = db.withRetryBackoff(3, 5, func() {
+            _ = db.query("accounts").count()
+        })
+        print("Committed rows:", db.query("accounts").count(), "| Deadlock recovered in attempts:", attempts)
+    }
+}`
+            },
+            {
+                id: "live-tx",
+                heading: "Generated Transaction & Savepoint SQL Across Dialects",
+                widget: { kind: "inline-live-orm", presetId: "tx-savepoint", initialDialect: "postgres", title: "ACID Transaction & Savepoint SQL" }
+            },
+            {
+                id: "tx-pitfalls",
+                heading: "Critical Transaction Pitfalls",
+                callout: {
+                    tone: "warning",
+                    title: "Never perform external HTTP calls or slow I/O inside a transaction",
+                    body: "Holding a transaction open while calling Stripe, OpenAI, or SMTP holds row locks and pins a pool connection for seconds, exhausting maxConns under load. Compute or fetch external data first, then open a brief transaction solely for DB reads/writes (or use the transactional outbox pattern)."
+                },
+                bullets: [
+                    "Always make blocks passed to db.withRetryBackoff() idempotent — the entire callback re-executes on SQLSTATE 40001 or deadlock.",
+                    "On CockroachDB and PostgreSQL SERIALIZABLE, serialization failures are normal concurrency signals, not bugs; wrap ledger mutations in withRetryBackoff(4, 15, ...)."
+                ]
+            },
+            {
+                id: "related",
+                heading: "Related Documentation",
+                widget: { kind: "related-docs", slugs: ["connection-pooling", "observability", "multi-tenant-saas", "testing-toolkit"] }
+            }
+        ]
+    },
+    {
+        slug: "connection-pooling",
+        group: "Runtime & Reliability",
+        title: "Connection Pooling & Tuning",
+        subtitle: "Configure ConnectionPool sizing, acquire timeouts, idle eviction, proactive healthCheckAll(), PreparedStmtLru, and read-replica routing.",
+        description: "Size and tune up.orm's ConnectionPool for upflow concurrency, configure acquireTimeoutMs and idleTimeoutMs, run health checks, and route reads across replicas.",
+        related: ["transactions", "observability", "dialects", "comparison"],
+        sections: [
+            {
+                id: "pool-mechanics",
+                heading: "How ConnectionPool Works Under upflow Concurrency",
+                paragraphs: [
+                    "Opening a fresh TCP + TLS + SCRAM-SHA-256 handshake on every request adds 15–60 ms of overhead and quickly hits PostgreSQL's max_connections limit. ConnectionPool maintains a bounded pool of reusable DbDriver connections protected by a mutex-safe lease protocol (PoolLease).",
+                    "Every lease is scoped with RAII (with pool.acquire() as lease): on scope exit, healthy connections return to the idle queue; connections whose ping() fails during healthCheckOnAcquire or healthCheckAll() are closed and replaced transparently up to minConns."
+                ],
+                table: {
+                    headers: ["PoolConfig Field", "Default", "Production Guideline"],
+                    rows: [
+                        ["minConns", "1", "Set to 2–4 warm connections to eliminate first-request latency spikes."],
+                        ["maxConns", "16", "Formula: (DB_CPU_CORES * 2) + effective_spindle_count divided across app replicas."],
+                        ["acquireTimeoutMs", "5000", "Set to 1500–3000 ms so overloaded services fail fast instead of queueing indefinitely."],
+                        ["idleTimeoutMs", "300000", "5 min; call pool.evictIdle() periodically to release idle connections below NAT/LB timeouts."],
+                        ["healthCheckOnAcquire", "true", "Runs ping() on checkout to discard half-closed TCP sockets after DB failover."],
+                        ["stmtCacheCapacity", "128", "LRU size for prepared statement handles per connection; invalidated automatically on DDL."],
+                        ["strictLazyMode", "false", "Enable true in staging/CI to block accidental lazy N+1 queries at runtime."]
+                    ]
+                }
+            },
+            {
+                id: "pool-code",
+                heading: "Pool Health Checks, Idle Eviction & Read-Replica Routing",
+                paragraphs: [
+                    "This runnable example configures a ConnectionPool with explicit bounds, runs healthCheckAll() and evictIdle(), inspects PoolStats telemetry, and routes reads across ReplicaRouter."
+                ],
+                codeTitle: "connection_pooling.up",
+                codeLang: "up",
+                runnable: true,
+                presetId: "tx-savepoint",
+                code: `import {
+    ConnectionPool,
+    DbDriver,
+    MemoryDriver,
+    PoolConfig,
+    ReplicaRouter
+} from up.orm
+
+func main() {
+    cfg = PoolConfig(
+        minConns = 2,
+        maxConns = 8,
+        acquireTimeoutMs = 2000,
+        idleTimeoutMs = 60000,
+        healthCheckOnAcquire = true,
+        stmtCacheCapacity = 256,
+        queryTimeoutMs = 5000
+    )
+
+    pool = ConnectionPool(func() -> DbDriver { return MemoryDriver() }, cfg)
+    with pool.acquire() as lease {
+        _ = lease.driver().ping()
+        st = pool.stats()
+        print("In use:", st.activeCount, "| Idle:", st.idleCount, "| Total:", st.totalCreated)
+    }
+
+    healthy = pool.healthCheckAll()
+    evicted = pool.evictIdle()
+    print("Healthy idle:", healthy, "| Evicted:", evicted)
+
+    # Read/Write splitting with automatic round-robin across replicas
+    router = ReplicaRouter(MemoryDriver(), [MemoryDriver(), MemoryDriver()])
+    _ = router.forWrite().ping()
+    _ = router.forRead().ping()
+    print("Replica router active (primary + 2 replicas)")
+
+    router.closeReplicas()
+    pool.close()
+}`
+            },
+            {
+                id: "pool-output",
+                heading: "Pool Telemetry Output & Sizing Formula",
+                widget: {
+                    kind: "sql-output",
+                    caption: "Observed PoolStats Snapshot During Lease Checkout",
+                    tableHeaders: ["metric", "during_lease", "after_close", "notes"],
+                    tableRows: [
+                        ["stats.activeCount", "1", "0", "Released automatically by RAII PoolLease"],
+                        ["stats.idleCount", "1", "2", "Maintains minConns = 2 warm connections"],
+                        ["healthCheckAll()", "2 healthy", "2 healthy", "Drops broken sockets and refills minConns"]
+                    ],
+                    stdoutTitle: "Actual Stdout",
+                    stdout: `In use: 1 | Idle: 1 | Total: 2
+Healthy idle: 2 | Evicted: 0
+Replica router active (primary + 2 replicas)`
+                }
+            },
+            {
+                id: "pool-pitfalls",
+                heading: "Common Pool Misconfigurations",
+                callout: {
+                    tone: "warning",
+                    title: "Bigger maxConns is often slower on PostgreSQL",
+                    body: "Setting maxConns = 200 across 10 app pods opens 2,000 PostgreSQL backends, causing severe context-switching and lock thrashing. Keep per-pod maxConns modest (8–20) and place PgBouncer in transaction-pooling mode in front of very large fleets."
+                },
+                bullets: [
+                    "For SQLite file databases, SQLite allows 1 concurrent writer in WAL mode — keep write pool size to 1–4 and enable PRAGMA busy_timeout via setQueryTimeoutMs().",
+                    "Use router.forRead(forcePrimary = true) immediately after a write when read-your-own-writes consistency is required before replica replication catches up."
+                ]
+            },
+            {
+                id: "related",
+                heading: "Related Documentation",
+                widget: { kind: "related-docs", slugs: ["transactions", "observability", "dialects", "comparison"] }
+            }
+        ]
+    },
+    {
+        slug: "observability",
+        group: "Runtime & Reliability",
+        title: "Query Observability, Tracing & Slow Query Logs",
+        subtitle: "Inspect EXPLAIN / EXPLAIN ANALYZE plans, enforce per-query timeouts, hook slow queries in microseconds, and redact PII from SQL logs.",
+        description: "Profile database queries in production with query.explain(), query.explainAnalyze(), db.setQueryTimeoutMs(), db.onSlowQuery(), and automatic sensitive parameter masking.",
+        related: ["connection-pooling", "constraints-indexes", "raw-sql-safety", "testing-toolkit"],
+        sections: [
+            {
+                id: "observability-mechanics",
+                heading: "Zero-Overhead Production Telemetry & Plan Inspection",
+                paragraphs: [
+                    "When logging and slow-query hooks are disabled, up.orm skips clock reads (time.nowNs()) entirely so hot loops pay zero telemetry tax. When enabled, QueryLogger captures exact SQL, microsecond duration, affected row count, and redacted parameter values.",
+                    "query.explain() and query.explainAnalyze() compile dialect-native plan commands (EXPLAIN QUERY PLAN on SQLite, EXPLAIN (ANALYZE, BUFFERS) on PostgreSQL, EXPLAIN ANALYZE on MySQL 8, SET SHOWPLAN_TEXT ON on MSSQL) and parse them into a typed ExplainPlan with usesIndex() and usesFullTableScan() helpers."
+                ]
+            },
+            {
+                id: "observability-code",
+                heading: "EXPLAIN Plans, Timeouts, Slow Query Hooks & PII Masking",
+                paragraphs: [
+                    "This runnable example sets a query timeout, enables automatic sensitive-field redaction (masking password, secret, token, api_key, credit_card, plus custom fields), registers a slow-query hook, and verifies that an indexed filter avoids a full table scan."
+                ],
+                codeTitle: "observability_explain.up",
+                codeLang: "up",
+                runnable: true,
+                presetId: "explain-timeout",
+                code: `import {
+    ColumnMeta,
+    IndexMeta,
+    SlowQueryEvent,
+    SqlType,
+    SqlValue,
+    TableMeta,
+    col,
+    dbSqlite,
+    sqlInt,
+    sqlStr
+} from up.orm
+
+func main() {
+    orders = TableMeta("Order", "orders")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64, false))
+        .addColumn(ColumnMeta("apiToken", "api_token", SqlType.Str, false))
+        .addColumn(ColumnMeta("total", "total", SqlType.Int64, false))
+        .addIndex(IndexMeta("idx_orders_user", ["user_id"], false))
+
+    with dbSqlite(":memory:") as db {
+        db.registerTable(orders)
+        db.syncSchema()
+        db.setQueryTimeoutMs(2500)
+        db.setMaskSensitiveParams(true)
+        db.addSensitiveField("api_token")
+
+        slowHits = 0
+        db.onSlowQuery(0, func(ev: SlowQueryEvent) {
+            slowHits = slowHits + 1
+        })
+
+        row = Map<str, SqlValue>()
+        row["user_id"] = sqlInt(42)
+        row["api_token"] = sqlStr("tok_live_secret_999")
+        row["total"] = sqlInt(500)
+        _ = db.insert("orders", row)
+
+        plan = db.query("orders")
+            .filter(col("user_id").eqInt(42))
+            .timeout(500)
+            .explain()
+
+        print("Uses index:", plan.usesIndex(), "| Full scan:", plan.usesFullTableScan())
+        print("Plan:", plan.summary())
+        print("Slow-query hook invocations:", slowHits)
+    }
+}`
+            },
+            {
+                id: "live-explain",
+                heading: "Dialect-Specific EXPLAIN & Statement Timeout SQL",
+                widget: { kind: "inline-live-orm", presetId: "explain-timeout", initialDialect: "postgres", title: "EXPLAIN ANALYZE + Per-Query Timeout" }
+            },
+            {
+                id: "observability-pitfalls",
+                heading: "Production Logging & Security Guidelines",
+                callout: {
+                    tone: "warning",
+                    title: "Always mask sensitive parameters in shared log pipelines",
+                    body: "Call db.setMaskSensitiveParams(true) in production (or db.setMaskParams(true) in strict PCI/HIPAA environments) so passwords, bearer tokens, SSNs, and card numbers are logged as [REDACTED] before reaching Datadog, CloudWatch, or stdout."
+                },
+                bullets: [
+                    "Remember that EXPLAIN ANALYZE actually executes the query! Never run explainAnalyze() on mutating statements unless wrapped inside a rolled-back transaction.",
+                    "Assert !plan.usesFullTableScan() in integration tests for latency-critical queries so dropped indexes are caught before release."
+                ]
+            },
+            {
+                id: "related",
+                heading: "Related Documentation",
+                widget: { kind: "related-docs", slugs: ["connection-pooling", "constraints-indexes", "raw-sql-safety", "testing-toolkit"] }
+            }
+        ]
+    }
+]

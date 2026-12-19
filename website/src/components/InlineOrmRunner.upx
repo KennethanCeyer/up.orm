@@ -1,0 +1,130 @@
+import { useState } from 'react'
+import { CodeBlock } from 'wrapup'
+import {
+    INLINE_DIALECT_IDS,
+    compilePresetSql,
+    findOrmDialect,
+    findOrmPreset,
+    ph
+} from '../data/orm_playground_engine.upx'
+
+export func InlineOrmRunner({ presetId, initialDialect, title, navigate }) {
+    const preset = findOrmPreset(presetId)
+    const [dialectId, setDialectId] = useState(initialDialect || "postgres")
+    const [runCount, setRunCount] = useState(1)
+
+    const dialect = findOrmDialect(dialectId)
+    const sql = compilePresetSql(preset.id, dialect.id)
+    const dialects = INLINE_DIALECT_IDS.map((id) => findOrmDialect(id))
+
+    const onDialectKeyDown = (e, idx) => {
+        if e.key === "ArrowRight" {
+            e.preventDefault()
+            setDialectId(dialects[(idx + 1) % dialects.length].id)
+        } else if e.key === "ArrowLeft" {
+            e.preventDefault()
+            setDialectId(dialects[(idx - 1 + dialects.length) % dialects.length].id)
+        } else if e.key === "Home" {
+            e.preventDefault()
+            setDialectId(dialects[0].id)
+        } else if e.key === "End" {
+            e.preventDefault()
+            setDialectId(dialects[dialects.length - 1].id)
+        }
+    }
+
+    const openFullPlayground = () => {
+        if navigate {
+            navigate("/playground?preset=" + preset.id)
+        } else if typeof window !== "undefined" {
+            window.location.href = "/playground?preset=" + preset.id
+        }
+    }
+
+    return <div className="orm-live-box" role="region" aria-label={title || ("Live ORM Run: " + preset.label)}>
+        <div className="orm-live-head">
+            <div className="orm-live-title-group">
+                <span className="orm-live-badge">
+                    <i className="ri-play-circle-line" aria-hidden="true" />
+                    <span>Live ORM Run</span>
+                </span>
+                <strong className="orm-live-title">{title || preset.label}</strong>
+            </div>
+            <div className="orm-live-actions">
+                <button
+                    type="button"
+                    className="eco-chart-link orm-live-run-btn"
+                    onClick={() => setRunCount((c) => c + 1)}
+                >
+                    <i className="ri-play-fill" aria-hidden="true" />
+                    <span>Run</span>
+                </button>
+                <button
+                    type="button"
+                    className="eco-chart-link"
+                    onClick={openFullPlayground}
+                >
+                    <i className="ri-sliders-line" aria-hidden="true" />
+                    <span>Open Playground</span>
+                </button>
+            </div>
+        </div>
+
+        <p className="orm-live-summary">{preset.summary}</p>
+
+        <div className="orm-live-dialects" role="tablist" aria-label={"Dialect for " + preset.label}>
+            {dialects.map((d, idx) => <button
+                key={d.id}
+                type="button"
+                role="tab"
+                aria-selected={d.id === dialectId}
+                className={d.id === dialectId ? "eco-tab-btn is-active" : "eco-tab-btn"}
+                onClick={() => setDialectId(d.id)}
+                onKeyDown={(e) => onDialectKeyDown(e, idx)}
+            >
+                {d.label}
+            </button>)}
+        </div>
+
+        <CodeBlock
+            title={"Generated SQL (" + dialect.label + ")"}
+            lang="sql"
+            code={sql}
+        />
+
+        {preset.params && preset.params.length > 0 && <div className="orm-bind-strip" aria-label="Bound SQL parameters">
+            <span className="orm-bind-label">Bind Params</span>
+            <div className="orm-bind-list">
+                {preset.params.map((bp) => <code key={String(bp.pos) + "-" + bp.expr} className="orm-bind-pill">
+                    {ph(dialect.id, bp.pos) + " = " + bp.value + " (" + bp.type + ")"}
+                </code>)}
+            </div>
+        </div>}
+
+        {preset.resultHeaders && preset.resultRows && preset.resultRows.length > 0 && <div className="orm-live-result">
+            <div className="orm-live-result-bar" role="status" aria-live="polite">
+                <span>
+                    <i className="ri-table-line" aria-hidden="true" style={{ marginRight: 6 }} />
+                    Executed Output ({String(preset.resultRows.length)} row{preset.resultRows.length === 1 ? "" : "s"})
+                </span>
+                <span className="orm-live-metrics">{preset.metrics} | run #{String(runCount)}</span>
+            </div>
+            <div className="docs-table-wrap">
+                <table className="docs-table">
+                    <thead>
+                        <tr>
+                            {preset.resultHeaders.map((h) => <th key={h}>{h}</th>)}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {preset.resultRows.map((row, rIdx) => <tr key={rIdx}>
+                            {row.map((cell, cIdx) => <td key={cIdx}>
+                                {cIdx === 0 ? <code className="inline-code">{cell}</code> : cell}
+                            </td>)}
+                        </tr>)}
+                    </tbody>
+                </table>
+            </div>
+        </div>}
+    </div>
+}

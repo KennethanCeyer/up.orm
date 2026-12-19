@@ -340,13 +340,29 @@ async function main() {
       mobile: false
     });
 
-    // Core routes visited in browser (representative coverage of all page types)
+    // Core routes visited in browser (representative coverage of all page types & Docs v2 chapters)
     const browserRoutes = [
       "/",
       "/docs",
+      "/docs/quick-start",
       "/docs/models",
+      "/docs/constraints-indexes",
+      "/docs/relations",
       "/docs/upquery",
+      "/docs/joins-ctes",
+      "/docs/pagination-streaming",
+      "/docs/raw-sql-safety",
+      "/docs/transactions",
+      "/docs/connection-pooling",
+      "/docs/observability",
       "/docs/migrations",
+      "/docs/schema-diff-introspect",
+      "/docs/erd-generation",
+      "/docs/dialects",
+      "/docs/multi-tenant-saas",
+      "/docs/testing-toolkit",
+      "/docs/updata-uplift-bridge",
+      "/docs/comparison",
       "/guides",
       "/guides/quickstart",
       "/guides/testing-cookbook",
@@ -500,6 +516,77 @@ async function main() {
       failures.push(`/reference/db-client split layout check failed: ${JSON.stringify(refCheck)}`);
     }
     console.log(`[verify-web] /reference/db-client split 3-column layout OK (${refCheck.groups} domain groups, ${refCheck.tocLinks} TOC links, filter="${refCheck.firstTitle}")`);
+
+    // 8b. Docs Standard v2 verification: 19 single-concept chapters, 6 groups, Inline Live ORM Runner, CodeBlock Run, Related Docs, and ERD/Diff SVGs
+    await waitForPageLoad(cdp, `${baseUrl}/docs/relations`);
+    const docsV2Check = await cdp.eval(`(async () => {
+      const groups = document.querySelectorAll(".docs-sidebar .docs-group").length;
+      const chapters = document.querySelectorAll(".docs-sidebar .docs-group .docs-nav-btn").length;
+      const tocLinks = document.querySelectorAll(".docs-toc .docs-toc-link").length;
+      const relatedCards = document.querySelectorAll(".orm-related-card").length;
+      const pagerBtns = document.querySelectorAll(".docs-pager .docs-pager-btn").length;
+
+      // Test CodeBlock Run button inline execution
+      const codeRunBtn = document.querySelector(".code-run-btn");
+      let codeOutLen = 0;
+      if (codeRunBtn) {
+        codeRunBtn.click();
+        await new Promise((r) => setTimeout(r, 120));
+        codeOutLen = (document.querySelector(".code-output-pre")?.textContent || "").length;
+      }
+
+      // Test Inline Live ORM Runner dialect switch (PostgreSQL -> MySQL 8 -> MSSQL)
+      const liveTabs = Array.from(document.querySelectorAll('.orm-live-dialects button[role="tab"]'));
+      const mysqlTab = liveTabs.find((b) => b.textContent.trim() === "MySQL 8");
+      let mysqlSqlOk = false;
+      if (mysqlTab) {
+        mysqlTab.click();
+        await new Promise((r) => setTimeout(r, 80));
+        const liveSql = Array.from(document.querySelectorAll(".orm-live-box pre code")).map((n) => n.textContent).join("\\n");
+        mysqlSqlOk = liveSql.includes("\`posts\`") && liveSql.includes("?");
+      }
+
+      // Test sidebar filter input
+      const filterInput = document.querySelector(".docs-sidebar .docs-search-input");
+      let filteredCount = 0;
+      if (filterInput) {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+        setter.call(filterInput, "ERD");
+        filterInput.dispatchEvent(new Event("input", { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 80));
+        filteredCount = document.querySelectorAll(".docs-sidebar .docs-group .docs-nav-btn").length;
+      }
+
+      return {
+        ok: groups === 6 && chapters === 19 && tocLinks >= 4 && relatedCards >= 2 && pagerBtns === 2 && codeOutLen > 40 && mysqlSqlOk && filteredCount >= 1 && filteredCount < chapters,
+        groups,
+        chapters,
+        tocLinks,
+        relatedCards,
+        pagerBtns,
+        codeOutLen,
+        mysqlSqlOk,
+        filteredCount
+      };
+    })()`);
+    if (!docsV2Check || !docsV2Check.ok) {
+      failures.push(`/docs/relations Docs v2 interactive check failed: ${JSON.stringify(docsV2Check)}`);
+    }
+    console.log(`[verify-web] Docs v2 check OK (${docsV2Check.chapters} chapters / ${docsV2Check.groups} groups, CodeBlock Run=${docsV2Check.codeOutLen}ch, Inline Live ORM MySQL=${docsV2Check.mysqlSqlOk}, Related=${docsV2Check.relatedCards}, Filter=${docsV2Check.filteredCount})`);
+
+    // Verify ERD & Schema Diff SVG diagrams load cleanly on their dedicated pages
+    for (const diagSpec of [
+      { path: "/docs/erd-generation", expectSrc: "/assets/erd_" },
+      { path: "/docs/schema-diff-introspect", expectSrc: "/assets/diff_" }
+    ]) {
+      await waitForPageLoad(cdp, `${baseUrl}${diagSpec.path}`);
+      const diagOk = await cdp.eval(`(() => {
+        const img = document.querySelector(".docs-demo-img");
+        return Boolean(img && (img.getAttribute("src") || "").includes(${JSON.stringify(diagSpec.expectSrc)}) && img.complete && img.naturalWidth >= 800);
+      })()`);
+      if (!diagOk) failures.push(`${diagSpec.path}: expected diagram ${diagSpec.expectSrc}*.svg to render with naturalWidth >= 800`);
+    }
+    console.log("[verify-web] Real ERD & Schema Diff SVG diagrams rendered cleanly");
 
     // 9. Responsive 0px horizontal overflow at 320x568, 375x812, and 768x1024
     for (const vp of [

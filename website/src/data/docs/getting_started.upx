@@ -1,0 +1,583 @@
+// Group 1: Getting Started (4 single-concept chapters)
+
+export const GETTING_STARTED_CHAPTERS = [
+    {
+        slug: "quick-start",
+        group: "Getting Started",
+        title: "Installation & Quick Start",
+        subtitle: "Install up.orm, register compile-time models, run native upquery SQL pushdown, and inspect the generated SQL and result table.",
+        description: "Install up.orm on up v0.4.2+, map @table models to SQLite or PostgreSQL, execute parameterized queries via native upquery, and verify zero-N+1 hydration.",
+        related: ["models", "upquery", "transactions", "testing-toolkit"],
+        sections: [
+            {
+                id: "how-it-maps",
+                heading: "How up.orm Maps to SQL and Connections",
+                paragraphs: [
+                    "up.orm compiles directly to native machine code via LLVM 18 with zero garbage collection and zero runtime reflection. Model classes decorated with @table and @column emit static JSON metadata at compile time through reflect.typeInfoJson<T>(). When your application starts, db.registerTable(...) parses that schema graph once in microseconds and caches prepared statement handles per connection.",
+                    "Every read or write lowers through an explicit QuerySpec IR into dialect-specific SQL (? for SQLite/MySQL, $1..$n for PostgreSQL/CockroachDB, @p1..@pn for MSSQL, :1..:n for Oracle) and transmits values out-of-band as typed bind parameters. No user value is ever interpolated into SQL text."
+                ],
+                steps: [
+                    { title: "Install from upkg", text: "Add up.orm to upkg.toml with up v0.4.2 or later for first-class @upqueryProvider SQL pushdown." },
+                    { title: "Open a typed Database handle", text: "Choose dbSqlite, dbPostgres, dbMysql, or dbMemory; connections share one Database API and pool lifecycle." },
+                    { title: "Register models and sync or migrate", text: "Use db.syncSchema() in local tests and Migrator in production so every DDL change is checksummed." },
+                    { title: "Query with DbTable<T> or db.query()", text: "Use native upquery comprehensions or fluent SQL builders; inspect exact SQL anytime with .toSql() or .explain()." }
+                ]
+            },
+            {
+                id: "install",
+                heading: "Install up.orm",
+                paragraphs: [
+                    "Install the package with the official up package manager. SQLite 3 links lazily against the system library (libsqlite3.so.0 / libsqlite3.dylib / winsqlite3.dll), while PostgreSQL and MySQL use pure-up TCP wire drivers with zero C client dependency."
+                ],
+                codeTitle: "Terminal",
+                codeLang: "bash",
+                code: `up pkg add up.orm`
+            },
+            {
+                id: "first-program",
+                heading: "First Complete Program",
+                paragraphs: [
+                    "This self-contained program defines User and Order models, wraps writes in an RAII with db.tx() transaction, aggregates spending with native upquery SQL pushdown, and preloads orders in two queries total."
+                ],
+                codeTitle: "quickstart.up",
+                codeLang: "up",
+                runnable: true,
+                presetId: "upquery-agg",
+                code: `import reflect
+import {
+    DbTable,
+    SqlValue,
+    dbSqlite,
+    schemaFromTypeInfo,
+    sqlBool,
+    sqlFloat,
+    sqlInt,
+    sqlStr
+} from up.orm
+
+@table("users")
+class User {
+    @id(auto = true)
+    id: int
+
+    @column("user_name", type = "varchar(120)", nullable = false)
+    userName: str
+
+    active: bool
+
+    @softDelete
+    deletedAt: str?
+
+    @relation(kind = "hasMany", target = "Order", table = "orders", foreignKey = "user_id")
+    orders: str
+
+    func init() {
+        this.id = 0
+        this.userName = ""
+        this.active = true
+        this.orders = ""
+    }
+}
+
+@table("orders")
+class Order {
+    @id(auto = true)
+    id: int
+
+    @foreignKey(ref = "users.id", onDelete = "CASCADE")
+    userId: int
+
+    total: float
+
+    func init() {
+        this.id = 0
+        this.userId = 0
+        this.total = 0.0
+    }
+}
+
+func main() {
+    db = dbSqlite(":memory:")
+    db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<User>()))
+    db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<Order>()))
+    db.syncSchema()
+
+    with db.tx() as tx {
+        u = Map<str, SqlValue>()
+        u["userName"] = sqlStr("Alice")
+        u["active"] = sqlBool(true)
+        aliceId = tx.insert("users", u).lastInsertId
+
+        for amt in [800.0, 450.0] {
+            o = Map<str, SqlValue>()
+            o["userId"] = sqlInt(aliceId)
+            o["total"] = sqlFloat(amt)
+            _ = tx.insert("orders", o)
+        }
+        tx.commit()
+    }
+
+    users = DbTable<User>(db, "users")
+    orders = DbTable<Order>(db, "orders")
+    minSpend = 500.0
+
+    report = from u in users
+        join o in orders on u.id == o.userId
+        where u.active == true
+        group o by u.userName into g
+        having g.sum(x => x.total) > minSpend
+        orderby g.sum(x => x.total) desc
+        take 10
+        select (g.key, g.sum(x => x.total), g.count())
+
+    top = report.all().one()
+    print("Top:", top.at(0).asStr(), "Spend:", top.at(1).asFloat(), "Orders:", top.at(2).asInt())
+
+    hydrated = db.query("users").include("orders").allWithRelations()
+    print("Preloaded orders:", len(hydrated[0].relation("orders")))
+    db.close()
+}`
+            },
+            {
+                id: "sql-and-output",
+                heading: "Generated SQL & Live Result",
+                paragraphs: [
+                    "Notice two automatic guarantees in the compiled SQL below: (1) camelCase fields (userName, userId) map to snake_case SQL columns via SchemaRegistry, and (2) @softDelete injects u.deleted_at IS NULL automatically unless .withTrashed() is requested."
+                ],
+                widget: {
+                    kind: "sql-output",
+                    sqlTitle: "Generated SQL (SQLite 3)",
+                    sql: `SELECT "u"."user_name", SUM("o"."total"), COUNT(*)
+FROM "users" AS "u"
+INNER JOIN "orders" AS "o" ON "u"."id" = "o"."user_id"
+WHERE "u"."active" = ? AND "u"."deleted_at" IS NULL
+GROUP BY "u"."user_name"
+HAVING SUM("o"."total") > ?
+ORDER BY SUM("o"."total") DESC
+LIMIT 10;`,
+                    params: ["?1 = true (bool)", "?2 = 500.0 (float64)"],
+                    caption: "Executed Result Table (SQLite 3 :memory:)",
+                    tableHeaders: ["user_name", "SUM(o.total)", "COUNT(*)"],
+                    tableRows: [["Alice", "1250.0", "2"]],
+                    stdoutTitle: "Actual Stdout (up run -O3 examples/quickstart.up)",
+                    stdout: `Top: Alice Spend: 1250 Orders: 2
+Preloaded orders: 2`
+                }
+            },
+            {
+                id: "live-try",
+                heading: "Interactive Dialect Preview",
+                paragraphs: [
+                    "Switch dialects below to see how the exact same upquery expression lowers to PostgreSQL ($1), MySQL backticks, MSSQL (@p1 + FETCH NEXT), or Oracle (:1)."
+                ],
+                widget: { kind: "inline-live-orm", presetId: "upquery-agg", initialDialect: "postgres", title: "upquery 3-Way JOIN + GROUP BY Pushdown" }
+            },
+            {
+                id: "pitfalls",
+                heading: "Common First-Day Mistakes",
+                callout: {
+                    tone: "warning",
+                    title: "Do not use db.syncSchema() in production",
+                    body: "db.syncSchema() runs CREATE TABLE IF NOT EXISTS for rapid local development and tests. For production databases, always use Migrator so every schema change is versioned, locked across replicas, and verified by SHA-256 checksum."
+                },
+                bullets: [
+                    "Always call tx.commit() inside with db.tx() as tx — omitting commit triggers an intentional RAII rollback on scope exit.",
+                    "Always call db.close() or wrap in with dbSqlite(...) as db so prepared statement handles and TCP sockets close deterministically with 0 leaked bytes.",
+                    "Use db.query(\"users\").include(\"orders\") instead of querying orders inside a loop to eliminate N+1 queries."
+                ]
+            },
+            {
+                id: "related",
+                heading: "Related Documentation",
+                widget: { kind: "related-docs", slugs: ["models", "upquery", "transactions", "testing-toolkit"] }
+            }
+        ]
+    },
+    {
+        slug: "models",
+        group: "Getting Started",
+        title: "Defining Models & Column Types",
+        subtitle: "Map compile-time @table classes and TableMeta builders to exact SQL column types across all 10 dialects.",
+        description: "Declare models using @table, @id, @column, @createdAt, @updatedAt, @softDelete, @version, @encrypted, and @json, and understand how up types map to SQL types.",
+        related: ["constraints-indexes", "relations", "migrations", "multi-tenant-saas"],
+        sections: [
+            {
+                id: "reflection-architecture",
+                heading: "Compile-Time Schema Reflection vs Runtime Tags",
+                paragraphs: [
+                    "Traditional ORMs inspect struct tags or class decorators via runtime reflection on every query, burning CPU and heap allocations. up.orm evaluates reflect.typeInfoJson<T>() at compile time and registers an immutable TableMeta descriptor once inside SchemaRegistry.",
+                    "During registration, SchemaRegistry.register validates primary keys, identifier character safety, integer typing on @version columns, nullable typing on @softDelete columns, and foreign-key column counts before any SQL hits the wire."
+                ]
+            },
+            {
+                id: "type-mapping",
+                heading: "up Type to SQL Type Mapping Matrix",
+                paragraphs: [
+                    "Each SqlType compiles to the idiomatic native column type of the active dialect. Override lengths or precision anytime with @column(\"col\", type = \"varchar(180)\")."
+                ],
+                table: {
+                    headers: ["up / SqlType", "SQLite 3", "PostgreSQL", "MySQL 8", "MSSQL"],
+                    rows: [
+                        ["int / SqlType.Int64", "INTEGER", "BIGINT", "BIGINT", "BIGINT"],
+                        ["float / SqlType.Float64", "REAL", "DOUBLE PRECISION", "DOUBLE", "FLOAT"],
+                        ["bool / SqlType.Bool", "INTEGER", "BOOLEAN", "TINYINT(1)", "BIT"],
+                        ["str / SqlType.Str", "TEXT", "TEXT / VARCHAR(n)", "VARCHAR(255)", "NVARCHAR(MAX)"],
+                        ["SqlType.Decimal", "TEXT (exact)", "NUMERIC(38,10)", "DECIMAL(38,10)", "DECIMAL(38,10)"],
+                        ["SqlType.Json", "TEXT (JSON1)", "JSONB", "JSON", "NVARCHAR(MAX)"],
+                        ["SqlType.Uuid", "TEXT", "UUID", "CHAR(36)", "UNIQUEIDENTIFIER"],
+                        ["SqlType.Timestamp", "TEXT (ISO-8601)", "TIMESTAMPTZ", "DATETIME(6)", "DATETIMEOFFSET"],
+                        ["Bytes / SqlType.Blob", "BLOB", "BYTEA", "LONGBLOB", "VARBINARY(MAX)"]
+                    ]
+                }
+            },
+            {
+                id: "model-example",
+                heading: "Model Declaration & Lifecycle Annotations",
+                paragraphs: [
+                    "Annotations control automatic behaviors on insert, update, delete, and select: @createdAt/@updatedAt populate ISO timestamps, @version increments and checks optimistic lock versions, @softDelete converts delete() into UPDATE ... SET deleted_at = ?, and @encrypted seals columns with ChaCha20-Poly1305 AEAD."
+                ],
+                codeTitle: "models_example.up",
+                codeLang: "up",
+                runnable: true,
+                presetId: "models-ddl",
+                code: `import reflect
+import {
+    SqlValue,
+    col,
+    dbSqlite,
+    schemaFromTypeInfo,
+    sqlStr
+} from up.orm
+
+@table("accounts")
+class Account {
+    @id(auto = true)
+    id: int
+
+    @unique
+    @column("email", type = "varchar(180)", nullable = false)
+    email: str
+
+    @column("display_name", type = "varchar(120)", nullable = false)
+    displayName: str
+
+    @version
+    version: int
+
+    @createdAt
+    createdAt: str
+
+    @updatedAt
+    updatedAt: str
+
+    @softDelete
+    deletedAt: str?
+
+    func init() {
+        this.id = 0
+        this.email = ""
+        this.displayName = ""
+        this.version = 1
+        this.createdAt = ""
+        this.updatedAt = ""
+    }
+}
+
+func main() {
+    meta = schemaFromTypeInfo(reflect.typeInfoJson<Account>())
+    with dbSqlite(":memory:") as db {
+        db.registerTable(meta)
+        db.syncSchema()
+        print("DDL:", db.dialect().compileCreateTable(meta, true))
+
+        row = Map<str, SqlValue>()
+        row["email"] = sqlStr("ada@uplang.dev")
+        row["displayName"] = sqlStr("Ada Lovelace")
+        id = db.insert("accounts", row).lastInsertId
+
+        saved = db.query("accounts").filter(col("id").eqInt(id)).one()
+        print("Saved:", saved.getInt("id"), saved.getStr("email"), "v" + str(saved.getInt("version")))
+    }
+}`
+            },
+            {
+                id: "model-output",
+                heading: "Generated DDL & Inserted Row",
+                widget: {
+                    kind: "sql-output",
+                    sqlTitle: "Compiled CREATE TABLE (SQLite 3)",
+                    sql: `CREATE TABLE IF NOT EXISTS "accounts" (
+  "id" INTEGER PRIMARY KEY AUTOINCREMENT,
+  "email" varchar(180) NOT NULL UNIQUE,
+  "display_name" varchar(120) NOT NULL,
+  "version" INTEGER NOT NULL DEFAULT 1,
+  "created_at" TEXT NOT NULL,
+  "updated_at" TEXT NOT NULL,
+  "deleted_at" TEXT
+);`,
+                    caption: "Persisted Row After db.insert(\"accounts\", row)",
+                    tableHeaders: ["id", "email", "display_name", "version", "deleted_at"],
+                    tableRows: [["1", "ada@uplang.dev", "Ada Lovelace", "1", "NULL"]],
+                    stdoutTitle: "Actual Stdout",
+                    stdout: `Saved: 1 ada@uplang.dev v1`
+                }
+            },
+            {
+                id: "live-models",
+                heading: "Compare Model DDL Across Dialects",
+                widget: { kind: "inline-live-orm", presetId: "models-ddl", initialDialect: "postgres", title: "Model CREATE TABLE DDL Across Dialects" }
+            },
+            {
+                id: "model-pitfalls",
+                heading: "Modeling Guidelines & Pitfalls",
+                callout: {
+                    tone: "tip",
+                    title: "Programmatic TableMeta vs @table Classes",
+                    body: "Use @table classes when you want compile-time field type checking with DbTable<T> and native upquery. Use programmatic TableMeta when generating dynamic schemas, composite foreign keys, or expression indexes at runtime."
+                },
+                bullets: [
+                    "Declare @softDelete fields as optional (str?) so active rows store SQL NULL rather than an empty string.",
+                    "Never store floating-point currency in SqlType.Float64; store integer minor units (cents: int) or SqlType.Decimal.",
+                    "Keep column names lowercase snake_case so unquoted ad-hoc SQL queries in psql or MySQL CLI match without friction."
+                ]
+            },
+            {
+                id: "related",
+                heading: "Related Documentation",
+                widget: { kind: "related-docs", slugs: ["constraints-indexes", "relations", "migrations", "multi-tenant-saas"] }
+            }
+        ]
+    },
+    {
+        slug: "constraints-indexes",
+        group: "Getting Started",
+        title: "Constraints, Indexes & Unique Keys",
+        subtitle: "Enforce data integrity in the database with composite PK/FK, UNIQUE, CHECK, partial/expression indexes, and typed constraint errors.",
+        description: "Configure composite primary keys, composite foreign keys with ON DELETE/ON UPDATE actions, unique keys, CHECK constraints, expression indexes, and typed violation errors.",
+        related: ["models", "relations", "migrations", "observability"],
+        sections: [
+            {
+                id: "why-db-constraints",
+                heading: "Enforce Invariants in the Database, Not Only in App Code",
+                paragraphs: [
+                    "Application-level validation checks suffer from race conditions under concurrent requests: two workers can both read 'email not found' and insert duplicates simultaneously. Database constraints (PRIMARY KEY, UNIQUE, FOREIGN KEY, CHECK, NOT NULL) are enforced atomically inside the storage engine.",
+                    "When a database rejects a write, up.orm parses SQLSTATE codes (PostgreSQL 23505/23503/23502/23514, MySQL 1062/1452, SQLite extended error messages) and maps them into typed error categories: UniqueViolationError, ForeignKeyViolationError, NotNullViolationError, and CheckViolationError."
+                ]
+            },
+            {
+                id: "composite-example",
+                heading: "Composite PK, Composite FK, CHECK & Expression Index",
+                paragraphs: [
+                    "This example models a multi-tenant inventory catalog where products are keyed by (tenant_id, sku), stock references that composite key with ON DELETE CASCADE, negative quantities are rejected by CHECK (qty >= 0), and case-insensitive SKU lookups use an expression index."
+                ],
+                codeTitle: "constraints_and_indexes.up",
+                codeLang: "up",
+                runnable: true,
+                presetId: "constraints-composite",
+                code: `import {
+    ColumnMeta,
+    SqlType,
+    SqlValue,
+    TableMeta,
+    dbSqlite,
+    exprIndex,
+    sqlInt,
+    sqlStr
+} from up.orm
+
+func main() {
+    products = TableMeta("Product", "products")
+        .addColumn(ColumnMeta("tenantId", "tenant_id", SqlType.Int64, false))
+        .addColumn(ColumnMeta("sku", "sku", SqlType.Str, false))
+        .addColumn(ColumnMeta("title", "title", SqlType.Str, false))
+        .compositePrimaryKey(["tenant_id", "sku"])
+        .addIndex(exprIndex("idx_products_sku_lower", ["LOWER(\"sku\")"], false))
+
+    stock = TableMeta("Stock", "stock")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("tenantId", "tenant_id", SqlType.Int64, false))
+        .addColumn(ColumnMeta("sku", "sku", SqlType.Str, false))
+        .addColumn(ColumnMeta("qty", "qty", SqlType.Int64, false).withCheck("qty >= 0"))
+        .addCompositeForeignKey(["tenant_id", "sku"], "products", ["tenant_id", "sku"], "CASCADE", "CASCADE")
+
+    with dbSqlite(":memory:") as db {
+        db.registerTable(products)
+        db.registerTable(stock)
+        db.syncSchema()
+
+        p = Map<str, SqlValue>()
+        p["tenant_id"] = sqlInt(1)
+        p["sku"] = sqlStr("NVME-2T")
+        p["title"] = sqlStr("NVMe 2TB SSD")
+        _ = db.insert("products", p)
+
+        s = Map<str, SqlValue>()
+        s["tenant_id"] = sqlInt(1)
+        s["sku"] = sqlStr("NVME-2T")
+        s["qty"] = sqlInt(25)
+        _ = db.insert("stock", s)
+
+        dupErr = ""
+        try { _ = db.insert("products", p) } catch e { dupErr = e.message() }
+
+        chkErr = ""
+        bad = Map<str, SqlValue>()
+        bad["tenant_id"] = sqlInt(1)
+        bad["sku"] = sqlStr("NVME-2T")
+        bad["qty"] = sqlInt(-5)
+        try { _ = db.insert("stock", bad) } catch e { chkErr = e.message() }
+
+        print("Unique blocked:", dupErr.contains("UniqueViolationError"))
+        print("Check blocked:", chkErr.contains("CheckViolationError"))
+    }
+}`
+            },
+            {
+                id: "live-constraints",
+                heading: "Generated Constraints DDL & Error Classification",
+                widget: { kind: "inline-live-orm", presetId: "constraints-composite", initialDialect: "postgres", title: "Composite PK, FK & Expression Index DDL" }
+            },
+            {
+                id: "index-selection",
+                heading: "Practical Index Selection Criteria",
+                table: {
+                    headers: ["Pattern", "Recommended Index", "Why"],
+                    rows: [
+                        ["Foreign key join column", "IndexMeta(\"idx_orders_user\", [\"user_id\"], false)", "Prevents full table scans on parent delete cascades and batch IN preloads."],
+                        ["Case-insensitive login/SKU", "exprIndex(\"idx_email_lower\", [\"LOWER(\\\"email\\\")\"], true)", "Allows indexed lookup on LOWER(email) while guaranteeing uniqueness."],
+                        ["Active-only unique email with @softDelete", "Partial unique index WHERE deleted_at IS NULL", "Lets a soft-deleted user re-register without violating uniqueness."],
+                        ["Multi-tenant queries", "Composite index (tenant_id, created_at DESC)", "Leading tenant_id narrows B-tree range to a single tenant before sorting."]
+                    ]
+                },
+                callout: {
+                    tone: "warning",
+                    title: "SQLite foreign keys and PostgreSQL concurrent indexes",
+                    body: "up.orm automatically runs PRAGMA foreign_keys = ON on every SQLite connection so FK violations are never silently ignored. On PostgreSQL production migrations, pass DdlOptions(concurrently = true) to emit CREATE INDEX CONCURRENTLY and avoid blocking writes."
+                }
+            },
+            {
+                id: "related",
+                heading: "Related Documentation",
+                widget: { kind: "related-docs", slugs: ["models", "relations", "migrations", "observability"] }
+            }
+        ]
+    },
+    {
+        slug: "relations",
+        group: "Getting Started",
+        title: "Relations (1:1, 1:N, N:M & Eager Loading)",
+        subtitle: "Declare hasOne, belongsTo, hasMany, and manyToMany relations, prevent N+1 queries with batch IN or JOIN loading, and run atomic nested writes.",
+        description: "Model 1:1, 1:N, and N:M associations with zero-N+1 batch IN preloading, single-SQL includeJoin, multi-level dot-path preloads, and atomic nested writes.",
+        related: ["constraints-indexes", "upquery", "testing-toolkit", "transactions"],
+        sections: [
+            {
+                id: "n-plus-one-mechanics",
+                heading: "How Eager Loading Eliminates N+1 Queries",
+                paragraphs: [
+                    "The N+1 query problem happens when loading 100 users issues 1 query for users and then 100 separate SELECT * FROM posts WHERE user_id = ? queries in a loop — 101 network round-trips. With PoolConfig(strictLazyMode = true), up.orm can even raise an error if code attempts accidental lazy loading.",
+                    "up.orm supports two explicit eager loading strategies so you can choose the best execution plan for your cardinality:"
+                ],
+                table: {
+                    headers: ["Strategy", "API", "SQL Issued", "Best For"],
+                    rows: [
+                        ["Batch IN Preload (default)", ".include(\"posts\") / .preload(\"posts\")", "2 queries (1 parent + 1 WHERE fk IN (...))", "1:N and N:M collections — avoids Cartesian row duplication over the wire."],
+                        ["Single-SQL LEFT JOIN", ".includeJoin(\"profile\")", "1 query (LEFT JOIN)", "1:1 hasOne and belongsTo where each parent matches at most 1 child row."],
+                        ["Multi-level Dot Path", ".include(\"orders.items\")", "1 query per hop (3 queries total)", "Deep object graphs (users -> orders -> items) with zero N+1."],
+                        ["Atomic Nested Write", "db.createWithRelations(...)", "1 transaction (parent + children / M:N)", "Creating an order and its line items atomically; child errors roll back parent."]
+                    ]
+                }
+            },
+            {
+                id: "relations-code",
+                heading: "Zero-N+1 Eager Loading Verified with QuerySpy",
+                paragraphs: [
+                    "This runnable example registers a 1:N User -> Post relationship, inserts 3 users with 2 posts each, and proves with QuerySpy that loading all users and their posts executes in exactly 2 SQL queries (not 4)."
+                ],
+                codeTitle: "eager_loading.up",
+                codeLang: "up",
+                runnable: true,
+                presetId: "relations-eager",
+                code: `import {
+    ColumnMeta,
+    RelationKind,
+    RelationMeta,
+    SqlType,
+    SqlValue,
+    TableMeta,
+    col,
+    dbSqlite,
+    spy,
+    sqlBool,
+    sqlInt,
+    sqlStr
+} from up.orm
+
+func main() {
+    users = TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("name", "name", SqlType.Str, false))
+        .addColumn(ColumnMeta("active", "active", SqlType.Bool, false))
+        .addRelation(RelationMeta("posts", RelationKind.HasMany, "Post", "posts", "id", "user_id"))
+
+    posts = TableMeta("Post", "posts")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64, false).references("users", "id", "CASCADE"))
+        .addColumn(ColumnMeta("title", "title", SqlType.Str, false))
+
+    with dbSqlite(":memory:") as db {
+        db.registerTable(users)
+        db.registerTable(posts)
+        db.syncSchema()
+
+        for uname in ["Alice", "Bob", "Carol"] {
+            u = Map<str, SqlValue>()
+            u["name"] = sqlStr(uname)
+            u["active"] = sqlBool(true)
+            uid = db.insert("users", u).lastInsertId
+            for n in [1, 2] {
+                p = Map<str, SqlValue>()
+                p["user_id"] = sqlInt(uid)
+                p["title"] = sqlStr(uname + " Post #" + str(n))
+                _ = db.insert("posts", p)
+            }
+        }
+
+        with spy(db) as s {
+            hydrated = db.query("users")
+                .filter(col("active").eqBool(true))
+                .orderBy("id")
+                .include("posts")
+                .allWithRelations()
+            s.expectQueryCount(2)
+            s.expectNoNPlusOne()
+            print("Users:", len(hydrated), "| Alice posts:", len(hydrated[0].relation("posts")), "| Queries:", s.count())
+        }
+    }
+}`
+            },
+            {
+                id: "live-relations",
+                heading: "Generated 2-Query SQL & Hydrated Result",
+                widget: { kind: "inline-live-orm", presetId: "relations-eager", initialDialect: "postgres", title: "Batch IN Eager Loading (2 SQL Queries, 0 N+1)" }
+            },
+            {
+                id: "relations-pitfalls",
+                heading: "Common Relation Pitfalls",
+                callout: {
+                    tone: "warning",
+                    title: "Avoid includeJoin() on two sibling hasMany relations simultaneously",
+                    body: "Joining users to 50 orders AND 50 audit_logs in a single SQL query creates a 2,500-row Cartesian product per user. Use default batch .include(\"orders\").include(\"auditLogs\") for 1:N/N:M collections and reserve .includeJoin() for 1:1 or belongsTo."
+                },
+                bullets: [
+                    "Index every foreign key column (posts.user_id, order_items.order_id); batch WHERE user_id IN (...) relies on that index to stay O(log N).",
+                    "Add spy.expectNoNPlusOne() inside integration tests for every list endpoint so future refactors can never reintroduce N+1 loops."
+                ]
+            },
+            {
+                id: "related",
+                heading: "Related Documentation",
+                widget: { kind: "related-docs", slugs: ["constraints-indexes", "upquery", "testing-toolkit", "transactions"] }
+            }
+        ]
+    }
+]

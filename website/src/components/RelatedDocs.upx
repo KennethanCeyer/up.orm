@@ -1,0 +1,25 @@
+export func RelatedDocs({ items, navigate }) {
+    if !items || items.length === 0 { return null }
+    const go = (slug) => (e) => {
+        if navigate {
+            e.preventDefault()
+            navigate("/docs/" + slug)
+        }
+    }
+    return <div className="orm-related-grid" role="navigation" aria-label="Related documentation">
+        {items.map((ch) => <a
+            key={ch.slug}
+            href={"/docs/" + ch.slug}
+            onClick={go(ch.slug)}
+            className="orm-related-card"
+        >
+            <span className="orm-related-group">{ch.group}</span>
+            <strong className="orm-related-title">{ch.title}</strong>
+            <span className="orm-related-sub">{ch.subtitle}</span>
+            <span className="orm-related-cta">
+                <span>Read chapter</span>
+                <i className="ri-arrow-right-line" aria-hidden="true" />
+            </span>
+        </a>)}
+    </div>
+}

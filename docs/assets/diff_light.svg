@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 360" width="920" height="360" role="img" aria-label="up.orm Schema Diff and Safety Guard pipeline from Live DB introspection and Model SchemaGraph to dialect DDL">
+  <rect x="0" y="0" width="920" height="360" fill="#ffffff"/>
+
+  <text x="32" y="34" font-family="'Roboto Mono', ui-monospace, monospace" font-size="11.5" font-weight="700" letter-spacing="0.06em" fill="#525252">UP.ORM / DECLARATIVE SCHEMA DIFF &amp; EXPAND-CONTRACT SAFETY PIPELINE</text>
+  <text x="888" y="34" text-anchor="end" font-family="'Roboto Mono', ui-monospace, monospace" font-size="11" fill="#737373">O(T) AST Diff · SHA-256 Tamper Check</text>
+
+  <!-- Step 1: Inputs -->
+  <g transform="translate(32, 62)">
+    <rect x="0" y="0" width="210" height="114" rx="8" fill="#fafafa" stroke="#e5e5e5" stroke-width="1"/>
+    <text x="14" y="24" font-family="'Roboto Mono', ui-monospace, monospace" font-size="12" font-weight="700" fill="#111111">1A. Live DB Snapshot</text>
+    <text x="14" y="44" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10.5" fill="#737373">introspectDatabase(db)</text>
+    <line x1="14" y1="56" x2="196" y2="56" stroke="#e5e5e5" stroke-width="1"/>
+    <text x="14" y="74" font-family="'Roboto Mono', ui-monospace, monospace" font-size="11" fill="#525252">users(id, email)</text>
+    <text x="14" y="94" font-family="'Roboto Mono', ui-monospace, monospace" font-size="11" fill="#525252">orders(id, user_id, total)</text>
+  </g>
+
+  <g transform="translate(32, 198)">
+    <rect x="0" y="0" width="210" height="122" rx="8" fill="#fafafa" stroke="#e5e5e5" stroke-width="1"/>
+    <text x="14" y="24" font-family="'Roboto Mono', ui-monospace, monospace" font-size="12" font-weight="700" fill="#111111">1B. Model SchemaGraph</text>
+    <text x="14" y="44" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10.5" fill="#737373">schemaGraphFromRegistry()</text>
+    <line x1="14" y1="56" x2="196" y2="56" stroke="#e5e5e5" stroke-width="1"/>
+    <text x="14" y="74" font-family="'Roboto Mono', ui-monospace, monospace" font-size="11" fill="#111111">users(id, email, +plan)</text>
+    <text x="14" y="94" font-family="'Roboto Mono', ui-monospace, monospace" font-size="11" fill="#111111">+ idx_users_plan</text>
+    <text x="14" y="112" font-family="'Roboto Mono', ui-monospace, monospace" font-size="11" fill="#525252">orders(id, user_id, total)</text>
+  </g>
+
+  <!-- Arrows 1 -> 2 -->
+  <g fill="none" stroke="#8c8c8c" stroke-width="1.4">
+    <path d="M 242 119 C 272 119, 268 174, 298 174"/>
+    <path d="M 242 259 C 272 259, 268 206, 298 206"/>
+    <path d="M 290 169 L 298 174 L 290 179"/>
+    <path d="M 290 201 L 298 206 L 290 211"/>
+  </g>
+
+  <!-- Step 2: AST Diff & Guard -->
+  <g transform="translate(298, 92)">
+    <rect x="0" y="0" width="268" height="200" rx="8" fill="#fafafa" stroke="#a3a3a3" stroke-width="1.2"/>
+    <text x="16" y="26" font-family="'Roboto Mono', ui-monospace, monospace" font-size="12" font-weight="700" fill="#111111">2. diffSchemaGraphs(v1, v2)</text>
+    <text x="16" y="44" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10.5" fill="#737373">Sorted merge · Rename detection</text>
+    <line x1="16" y1="56" x2="252" y2="56" stroke="#e5e5e5" stroke-width="1"/>
+
+    <rect x="16" y="68" width="236" height="48" rx="6" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1"/>
+    <text x="26" y="88" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#166534">SAFE ADDITIVE OPS</text>
+    <text x="26" y="106" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10.5" fill="#111111">+ ADD COLUMN plan DEFAULT 'free'</text>
+
+    <rect x="16" y="128" width="236" height="56" rx="6" fill="#fffbeb" stroke="#fde68a" stroke-width="1"/>
+    <text x="26" y="148" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#92400e">DESTRUCTIVE GUARD</text>
+    <text x="26" y="165" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" fill="#525252">Blocks DROP / narrowing / NOT NULL</text>
+    <text x="26" y="179" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" fill="#525252">unless allowDestructive = true</text>
+  </g>
+
+  <!-- Arrow 2 -> 3 -->
+  <g fill="none" stroke="#222222" stroke-width="1.5">
+    <path d="M 566 192 L 618 192"/>
+    <path d="M 610 187 L 618 192 L 610 197"/>
+  </g>
+
+  <!-- Step 3: Dialect DDL + Runner -->
+  <g transform="translate(618, 62)">
+    <rect x="0" y="0" width="270" height="258" rx="8" fill="#fafafa" stroke="#e5e5e5" stroke-width="1"/>
+    <text x="16" y="26" font-family="'Roboto Mono', ui-monospace, monospace" font-size="12" font-weight="700" fill="#111111">3. compileDiffDdl &amp; Migrator</text>
+    <text x="16" y="44" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10.5" fill="#737373">10 Dialects · UP &amp; DOWN SQL</text>
+    <line x1="16" y1="56" x2="254" y2="56" stroke="#e5e5e5" stroke-width="1"/>
+
+    <text x="16" y="78" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#525252">PostgreSQL</text>
+    <text x="16" y="95" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" fill="#111111">ALTER TABLE "users" ADD COLUMN ...</text>
+    <text x="16" y="111" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" fill="#111111">CREATE INDEX CONCURRENTLY ...</text>
+
+    <line x1="16" y1="126" x2="254" y2="126" stroke="#e5e5e5" stroke-width="1"/>
+    <text x="16" y="146" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#525252">SQLite 3</text>
+    <text x="16" y="163" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" fill="#111111">12-step table recreation on</text>
+    <text x="16" y="179" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" fill="#111111">type / constraint changes</text>
+
+    <line x1="16" y1="194" x2="254" y2="194" stroke="#e5e5e5" stroke-width="1"/>
+    <text x="16" y="214" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#525252">Migrator Guarantees</text>
+    <text x="16" y="232" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" fill="#525252">· Distributed lock + stale lease</text>
+    <text x="16" y="248" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" fill="#525252">· SHA-256 verify() + --dry-run</text>
+  </g>
+</svg>
