@@ -1,161 +1,1206 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 786 364" width="786" height="364" role="img" aria-label="up.orm — native upquery &amp; migrations">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 701 447" width="701" height="447" role="img" aria-label="up.orm">
 <style>
 text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; white-space: pre; }
 .b { font-weight: 600; } .d { opacity: 0.58; } .i { font-style: italic; } .u { text-decoration: underline; }
 .fr { opacity: 0; }
-@keyframes k0 { 0%, 2.702% { opacity: 1; } 2.703%, 100% { opacity: 0; } }
-#f0 { animation: k0 7.400s linear infinite; }
-@keyframes k1 { 0%, 2.702% { opacity: 0; } 2.703%, 8.107% { opacity: 1; } 8.108%, 100% { opacity: 0; } }
-#f1 { animation: k1 7.400s linear infinite; }
-@keyframes k2 { 0%, 8.107% { opacity: 0; } 8.108%, 10.810% { opacity: 1; } 10.811%, 100% { opacity: 0; } }
-#f2 { animation: k2 7.400s linear infinite; }
-@keyframes k3 { 0%, 10.810% { opacity: 0; } 10.811%, 13.513% { opacity: 1; } 13.514%, 100% { opacity: 0; } }
-#f3 { animation: k3 7.400s linear infinite; }
-@keyframes k4 { 0%, 13.513% { opacity: 0; } 13.514%, 24.999% { opacity: 1; } 25.000%, 100% { opacity: 0; } }
-#f4 { animation: k4 7.400s linear infinite; }
-@keyframes k5 { 0%, 24.999% { opacity: 0; } 25.000%, 28.377% { opacity: 1; } 28.378%, 100% { opacity: 0; } }
-#f5 { animation: k5 7.400s linear infinite; }
-@keyframes k6 { 0%, 28.377% { opacity: 0; } 28.378%, 33.783% { opacity: 1; } 33.784%, 100% { opacity: 0; } }
-#f6 { animation: k6 7.400s linear infinite; }
-@keyframes k7 { 0%, 33.783% { opacity: 0; } 33.784%, 45.269% { opacity: 1; } 45.270%, 100% { opacity: 0; } }
-#f7 { animation: k7 7.400s linear infinite; }
-@keyframes k8 { 0%, 45.269% { opacity: 0; } 45.270%, 48.648% { opacity: 1; } 48.649%, 100% { opacity: 0; } }
-#f8 { animation: k8 7.400s linear infinite; }
-@keyframes k9 { 0%, 48.648% { opacity: 0; } 48.649%, 54.053% { opacity: 1; } 54.054%, 100% { opacity: 0; } }
-#f9 { animation: k9 7.400s linear infinite; }
-@keyframes k10 { 0%, 54.053% { opacity: 0; } 54.054%, 65.540% { opacity: 1; } 65.541%, 100% { opacity: 0; } }
-#f10 { animation: k10 7.400s linear infinite; }
-@keyframes k11 { 0%, 65.540% { opacity: 0; } 65.541%, 68.918% { opacity: 1; } 68.919%, 100% { opacity: 0; } }
-#f11 { animation: k11 7.400s linear infinite; }
-@keyframes k12 { 0%, 68.918% { opacity: 0; } 68.919%, 75.675% { opacity: 1; } 75.676%, 100% { opacity: 0; } }
-#f12 { animation: k12 7.400s linear infinite; }
-@keyframes k13 { 0%, 75.675% { opacity: 0; } 75.676%, 100% { opacity: 1; } }
-#f13 { animation: k13 7.400s linear infinite; }
+@keyframes k0 { 0%, 0.666% { opacity: 1; } 0.667%, 100% { opacity: 0; } }
+#f0 { animation: k0 9.596s linear infinite; }
+@keyframes k1 { 0%, 0.666% { opacity: 0; } 0.667%, 1.333% { opacity: 1; } 1.334%, 100% { opacity: 0; } }
+#f1 { animation: k1 9.596s linear infinite; }
+@keyframes k2 { 0%, 1.333% { opacity: 0; } 1.334%, 2.000% { opacity: 1; } 2.001%, 100% { opacity: 0; } }
+#f2 { animation: k2 9.596s linear infinite; }
+@keyframes k3 { 0%, 2.000% { opacity: 0; } 2.001%, 2.667% { opacity: 1; } 2.668%, 100% { opacity: 0; } }
+#f3 { animation: k3 9.596s linear infinite; }
+@keyframes k4 { 0%, 2.667% { opacity: 0; } 2.668%, 3.334% { opacity: 1; } 3.335%, 100% { opacity: 0; } }
+#f4 { animation: k4 9.596s linear infinite; }
+@keyframes k5 { 0%, 3.334% { opacity: 0; } 3.335%, 4.001% { opacity: 1; } 4.002%, 100% { opacity: 0; } }
+#f5 { animation: k5 9.596s linear infinite; }
+@keyframes k6 { 0%, 4.001% { opacity: 0; } 4.002%, 4.668% { opacity: 1; } 4.669%, 100% { opacity: 0; } }
+#f6 { animation: k6 9.596s linear infinite; }
+@keyframes k7 { 0%, 4.668% { opacity: 0; } 4.669%, 5.335% { opacity: 1; } 5.336%, 100% { opacity: 0; } }
+#f7 { animation: k7 9.596s linear infinite; }
+@keyframes k8 { 0%, 5.335% { opacity: 0; } 5.336%, 6.293% { opacity: 1; } 6.294%, 100% { opacity: 0; } }
+#f8 { animation: k8 9.596s linear infinite; }
+@keyframes k9 { 0%, 6.293% { opacity: 0; } 6.294%, 8.586% { opacity: 1; } 8.587%, 100% { opacity: 0; } }
+#f9 { animation: k9 9.596s linear infinite; }
+@keyframes k10 { 0%, 8.586% { opacity: 0; } 8.587%, 10.253% { opacity: 1; } 10.254%, 100% { opacity: 0; } }
+#f10 { animation: k10 9.596s linear infinite; }
+@keyframes k11 { 0%, 10.253% { opacity: 0; } 10.254%, 15.151% { opacity: 1; } 15.152%, 100% { opacity: 0; } }
+#f11 { animation: k11 9.596s linear infinite; }
+@keyframes k12 { 0%, 15.151% { opacity: 0; } 15.152%, 15.818% { opacity: 1; } 15.819%, 100% { opacity: 0; } }
+#f12 { animation: k12 9.596s linear infinite; }
+@keyframes k13 { 0%, 15.818% { opacity: 0; } 15.819%, 16.485% { opacity: 1; } 16.486%, 100% { opacity: 0; } }
+#f13 { animation: k13 9.596s linear infinite; }
+@keyframes k14 { 0%, 16.485% { opacity: 0; } 16.486%, 17.152% { opacity: 1; } 17.153%, 100% { opacity: 0; } }
+#f14 { animation: k14 9.596s linear infinite; }
+@keyframes k15 { 0%, 17.152% { opacity: 0; } 17.153%, 17.819% { opacity: 1; } 17.820%, 100% { opacity: 0; } }
+#f15 { animation: k15 9.596s linear infinite; }
+@keyframes k16 { 0%, 17.819% { opacity: 0; } 17.820%, 18.486% { opacity: 1; } 18.487%, 100% { opacity: 0; } }
+#f16 { animation: k16 9.596s linear infinite; }
+@keyframes k17 { 0%, 18.486% { opacity: 0; } 18.487%, 19.153% { opacity: 1; } 19.154%, 100% { opacity: 0; } }
+#f17 { animation: k17 9.596s linear infinite; }
+@keyframes k18 { 0%, 19.153% { opacity: 0; } 19.154%, 19.820% { opacity: 1; } 19.821%, 100% { opacity: 0; } }
+#f18 { animation: k18 9.596s linear infinite; }
+@keyframes k19 { 0%, 19.820% { opacity: 0; } 19.821%, 20.487% { opacity: 1; } 20.488%, 100% { opacity: 0; } }
+#f19 { animation: k19 9.596s linear infinite; }
+@keyframes k20 { 0%, 20.487% { opacity: 0; } 20.488%, 21.154% { opacity: 1; } 21.155%, 100% { opacity: 0; } }
+#f20 { animation: k20 9.596s linear infinite; }
+@keyframes k21 { 0%, 21.154% { opacity: 0; } 21.155%, 21.821% { opacity: 1; } 21.822%, 100% { opacity: 0; } }
+#f21 { animation: k21 9.596s linear infinite; }
+@keyframes k22 { 0%, 21.821% { opacity: 0; } 21.822%, 22.488% { opacity: 1; } 22.489%, 100% { opacity: 0; } }
+#f22 { animation: k22 9.596s linear infinite; }
+@keyframes k23 { 0%, 22.488% { opacity: 0; } 22.489%, 23.154% { opacity: 1; } 23.155%, 100% { opacity: 0; } }
+#f23 { animation: k23 9.596s linear infinite; }
+@keyframes k24 { 0%, 23.154% { opacity: 0; } 23.155%, 23.821% { opacity: 1; } 23.822%, 100% { opacity: 0; } }
+#f24 { animation: k24 9.596s linear infinite; }
+@keyframes k25 { 0%, 23.821% { opacity: 0; } 23.822%, 24.488% { opacity: 1; } 24.489%, 100% { opacity: 0; } }
+#f25 { animation: k25 9.596s linear infinite; }
+@keyframes k26 { 0%, 24.488% { opacity: 0; } 24.489%, 25.155% { opacity: 1; } 25.156%, 100% { opacity: 0; } }
+#f26 { animation: k26 9.596s linear infinite; }
+@keyframes k27 { 0%, 25.155% { opacity: 0; } 25.156%, 25.822% { opacity: 1; } 25.823%, 100% { opacity: 0; } }
+#f27 { animation: k27 9.596s linear infinite; }
+@keyframes k28 { 0%, 25.822% { opacity: 0; } 25.823%, 26.781% { opacity: 1; } 26.782%, 100% { opacity: 0; } }
+#f28 { animation: k28 9.596s linear infinite; }
+@keyframes k29 { 0%, 26.781% { opacity: 0; } 26.782%, 29.282% { opacity: 1; } 29.283%, 100% { opacity: 0; } }
+#f29 { animation: k29 9.596s linear infinite; }
+@keyframes k30 { 0%, 29.282% { opacity: 0; } 29.283%, 30.741% { opacity: 1; } 30.742%, 100% { opacity: 0; } }
+#f30 { animation: k30 9.596s linear infinite; }
+@keyframes k31 { 0%, 30.741% { opacity: 0; } 30.742%, 31.575% { opacity: 1; } 31.576%, 100% { opacity: 0; } }
+#f31 { animation: k31 9.596s linear infinite; }
+@keyframes k32 { 0%, 31.575% { opacity: 0; } 31.576%, 32.408% { opacity: 1; } 32.409%, 100% { opacity: 0; } }
+#f32 { animation: k32 9.596s linear infinite; }
+@keyframes k33 { 0%, 32.408% { opacity: 0; } 32.409%, 33.242% { opacity: 1; } 33.243%, 100% { opacity: 0; } }
+#f33 { animation: k33 9.596s linear infinite; }
+@keyframes k34 { 0%, 33.242% { opacity: 0; } 33.243%, 34.909% { opacity: 1; } 34.910%, 100% { opacity: 0; } }
+#f34 { animation: k34 9.596s linear infinite; }
+@keyframes k35 { 0%, 34.909% { opacity: 0; } 34.910%, 39.807% { opacity: 1; } 39.808%, 100% { opacity: 0; } }
+#f35 { animation: k35 9.596s linear infinite; }
+@keyframes k36 { 0%, 39.807% { opacity: 0; } 39.808%, 40.474% { opacity: 1; } 40.475%, 100% { opacity: 0; } }
+#f36 { animation: k36 9.596s linear infinite; }
+@keyframes k37 { 0%, 40.474% { opacity: 0; } 40.475%, 41.141% { opacity: 1; } 41.142%, 100% { opacity: 0; } }
+#f37 { animation: k37 9.596s linear infinite; }
+@keyframes k38 { 0%, 41.141% { opacity: 0; } 41.142%, 41.808% { opacity: 1; } 41.809%, 100% { opacity: 0; } }
+#f38 { animation: k38 9.596s linear infinite; }
+@keyframes k39 { 0%, 41.808% { opacity: 0; } 41.809%, 42.475% { opacity: 1; } 42.476%, 100% { opacity: 0; } }
+#f39 { animation: k39 9.596s linear infinite; }
+@keyframes k40 { 0%, 42.475% { opacity: 0; } 42.476%, 43.142% { opacity: 1; } 43.143%, 100% { opacity: 0; } }
+#f40 { animation: k40 9.596s linear infinite; }
+@keyframes k41 { 0%, 43.142% { opacity: 0; } 43.143%, 43.809% { opacity: 1; } 43.810%, 100% { opacity: 0; } }
+#f41 { animation: k41 9.596s linear infinite; }
+@keyframes k42 { 0%, 43.809% { opacity: 0; } 43.810%, 44.476% { opacity: 1; } 44.477%, 100% { opacity: 0; } }
+#f42 { animation: k42 9.596s linear infinite; }
+@keyframes k43 { 0%, 44.476% { opacity: 0; } 44.477%, 45.143% { opacity: 1; } 45.144%, 100% { opacity: 0; } }
+#f43 { animation: k43 9.596s linear infinite; }
+@keyframes k44 { 0%, 45.143% { opacity: 0; } 45.144%, 45.810% { opacity: 1; } 45.811%, 100% { opacity: 0; } }
+#f44 { animation: k44 9.596s linear infinite; }
+@keyframes k45 { 0%, 45.810% { opacity: 0; } 45.811%, 46.477% { opacity: 1; } 46.478%, 100% { opacity: 0; } }
+#f45 { animation: k45 9.596s linear infinite; }
+@keyframes k46 { 0%, 46.477% { opacity: 0; } 46.478%, 47.144% { opacity: 1; } 47.145%, 100% { opacity: 0; } }
+#f46 { animation: k46 9.596s linear infinite; }
+@keyframes k47 { 0%, 47.144% { opacity: 0; } 47.145%, 47.811% { opacity: 1; } 47.812%, 100% { opacity: 0; } }
+#f47 { animation: k47 9.596s linear infinite; }
+@keyframes k48 { 0%, 47.811% { opacity: 0; } 47.812%, 48.478% { opacity: 1; } 48.479%, 100% { opacity: 0; } }
+#f48 { animation: k48 9.596s linear infinite; }
+@keyframes k49 { 0%, 48.478% { opacity: 0; } 48.479%, 49.144% { opacity: 1; } 49.145%, 100% { opacity: 0; } }
+#f49 { animation: k49 9.596s linear infinite; }
+@keyframes k50 { 0%, 49.144% { opacity: 0; } 49.145%, 49.811% { opacity: 1; } 49.812%, 100% { opacity: 0; } }
+#f50 { animation: k50 9.596s linear infinite; }
+@keyframes k51 { 0%, 49.811% { opacity: 0; } 49.812%, 50.478% { opacity: 1; } 50.479%, 100% { opacity: 0; } }
+#f51 { animation: k51 9.596s linear infinite; }
+@keyframes k52 { 0%, 50.478% { opacity: 0; } 50.479%, 51.145% { opacity: 1; } 51.146%, 100% { opacity: 0; } }
+#f52 { animation: k52 9.596s linear infinite; }
+@keyframes k53 { 0%, 51.145% { opacity: 0; } 51.146%, 51.812% { opacity: 1; } 51.813%, 100% { opacity: 0; } }
+#f53 { animation: k53 9.596s linear infinite; }
+@keyframes k54 { 0%, 51.812% { opacity: 0; } 51.813%, 52.479% { opacity: 1; } 52.480%, 100% { opacity: 0; } }
+#f54 { animation: k54 9.596s linear infinite; }
+@keyframes k55 { 0%, 52.479% { opacity: 0; } 52.480%, 53.146% { opacity: 1; } 53.147%, 100% { opacity: 0; } }
+#f55 { animation: k55 9.596s linear infinite; }
+@keyframes k56 { 0%, 53.146% { opacity: 0; } 53.147%, 53.813% { opacity: 1; } 53.814%, 100% { opacity: 0; } }
+#f56 { animation: k56 9.596s linear infinite; }
+@keyframes k57 { 0%, 53.813% { opacity: 0; } 53.814%, 54.480% { opacity: 1; } 54.481%, 100% { opacity: 0; } }
+#f57 { animation: k57 9.596s linear infinite; }
+@keyframes k58 { 0%, 54.480% { opacity: 0; } 54.481%, 55.147% { opacity: 1; } 55.148%, 100% { opacity: 0; } }
+#f58 { animation: k58 9.596s linear infinite; }
+@keyframes k59 { 0%, 55.147% { opacity: 0; } 55.148%, 55.814% { opacity: 1; } 55.815%, 100% { opacity: 0; } }
+#f59 { animation: k59 9.596s linear infinite; }
+@keyframes k60 { 0%, 55.814% { opacity: 0; } 55.815%, 56.481% { opacity: 1; } 56.482%, 100% { opacity: 0; } }
+#f60 { animation: k60 9.596s linear infinite; }
+@keyframes k61 { 0%, 56.481% { opacity: 0; } 56.482%, 57.148% { opacity: 1; } 57.149%, 100% { opacity: 0; } }
+#f61 { animation: k61 9.596s linear infinite; }
+@keyframes k62 { 0%, 57.148% { opacity: 0; } 57.149%, 57.773% { opacity: 1; } 57.774%, 100% { opacity: 0; } }
+#f62 { animation: k62 9.596s linear infinite; }
+@keyframes k63 { 0%, 57.773% { opacity: 0; } 57.774%, 60.066% { opacity: 1; } 60.067%, 100% { opacity: 0; } }
+#f63 { animation: k63 9.596s linear infinite; }
+@keyframes k64 { 0%, 60.066% { opacity: 0; } 60.067%, 64.443% { opacity: 1; } 64.444%, 100% { opacity: 0; } }
+#f64 { animation: k64 9.596s linear infinite; }
+@keyframes k65 { 0%, 64.443% { opacity: 0; } 64.444%, 65.109% { opacity: 1; } 65.110%, 100% { opacity: 0; } }
+#f65 { animation: k65 9.596s linear infinite; }
+@keyframes k66 { 0%, 65.109% { opacity: 0; } 65.110%, 65.776% { opacity: 1; } 65.777%, 100% { opacity: 0; } }
+#f66 { animation: k66 9.596s linear infinite; }
+@keyframes k67 { 0%, 65.776% { opacity: 0; } 65.777%, 66.443% { opacity: 1; } 66.444%, 100% { opacity: 0; } }
+#f67 { animation: k67 9.596s linear infinite; }
+@keyframes k68 { 0%, 66.443% { opacity: 0; } 66.444%, 67.110% { opacity: 1; } 67.111%, 100% { opacity: 0; } }
+#f68 { animation: k68 9.596s linear infinite; }
+@keyframes k69 { 0%, 67.110% { opacity: 0; } 67.111%, 67.777% { opacity: 1; } 67.778%, 100% { opacity: 0; } }
+#f69 { animation: k69 9.596s linear infinite; }
+@keyframes k70 { 0%, 67.777% { opacity: 0; } 67.778%, 68.444% { opacity: 1; } 68.445%, 100% { opacity: 0; } }
+#f70 { animation: k70 9.596s linear infinite; }
+@keyframes k71 { 0%, 68.444% { opacity: 0; } 68.445%, 69.111% { opacity: 1; } 69.112%, 100% { opacity: 0; } }
+#f71 { animation: k71 9.596s linear infinite; }
+@keyframes k72 { 0%, 69.111% { opacity: 0; } 69.112%, 69.778% { opacity: 1; } 69.779%, 100% { opacity: 0; } }
+#f72 { animation: k72 9.596s linear infinite; }
+@keyframes k73 { 0%, 69.778% { opacity: 0; } 69.779%, 70.445% { opacity: 1; } 70.446%, 100% { opacity: 0; } }
+#f73 { animation: k73 9.596s linear infinite; }
+@keyframes k74 { 0%, 70.445% { opacity: 0; } 70.446%, 71.112% { opacity: 1; } 71.113%, 100% { opacity: 0; } }
+#f74 { animation: k74 9.596s linear infinite; }
+@keyframes k75 { 0%, 71.112% { opacity: 0; } 71.113%, 71.779% { opacity: 1; } 71.780%, 100% { opacity: 0; } }
+#f75 { animation: k75 9.596s linear infinite; }
+@keyframes k76 { 0%, 71.779% { opacity: 0; } 71.780%, 72.446% { opacity: 1; } 72.447%, 100% { opacity: 0; } }
+#f76 { animation: k76 9.596s linear infinite; }
+@keyframes k77 { 0%, 72.446% { opacity: 0; } 72.447%, 73.113% { opacity: 1; } 73.114%, 100% { opacity: 0; } }
+#f77 { animation: k77 9.596s linear infinite; }
+@keyframes k78 { 0%, 73.113% { opacity: 0; } 73.114%, 73.780% { opacity: 1; } 73.781%, 100% { opacity: 0; } }
+#f78 { animation: k78 9.596s linear infinite; }
+@keyframes k79 { 0%, 73.780% { opacity: 0; } 73.781%, 74.447% { opacity: 1; } 74.448%, 100% { opacity: 0; } }
+#f79 { animation: k79 9.596s linear infinite; }
+@keyframes k80 { 0%, 74.447% { opacity: 0; } 74.448%, 75.114% { opacity: 1; } 75.115%, 100% { opacity: 0; } }
+#f80 { animation: k80 9.596s linear infinite; }
+@keyframes k81 { 0%, 75.114% { opacity: 0; } 75.115%, 75.781% { opacity: 1; } 75.782%, 100% { opacity: 0; } }
+#f81 { animation: k81 9.596s linear infinite; }
+@keyframes k82 { 0%, 75.781% { opacity: 0; } 75.782%, 76.448% { opacity: 1; } 76.449%, 100% { opacity: 0; } }
+#f82 { animation: k82 9.596s linear infinite; }
+@keyframes k83 { 0%, 76.448% { opacity: 0; } 76.449%, 77.114% { opacity: 1; } 77.115%, 100% { opacity: 0; } }
+#f83 { animation: k83 9.596s linear infinite; }
+@keyframes k84 { 0%, 77.114% { opacity: 0; } 77.115%, 77.781% { opacity: 1; } 77.782%, 100% { opacity: 0; } }
+#f84 { animation: k84 9.596s linear infinite; }
+@keyframes k85 { 0%, 77.781% { opacity: 0; } 77.782%, 78.740% { opacity: 1; } 78.741%, 100% { opacity: 0; } }
+#f85 { animation: k85 9.596s linear infinite; }
+@keyframes k86 { 0%, 78.740% { opacity: 0; } 78.741%, 81.241% { opacity: 1; } 81.242%, 100% { opacity: 0; } }
+#f86 { animation: k86 9.596s linear infinite; }
+@keyframes k87 { 0%, 81.241% { opacity: 0; } 81.242%, 100% { opacity: 1; } }
+#f87 { animation: k87 9.596s linear infinite; }
 </style>
-<rect x="0.5" y="0.5" width="785" height="363" rx="10" fill="#0A0C10" stroke="#1C2028" stroke-width="1"/>
-<path d="M 1 10.5 Q 1 1 10.5 1 L 775 1 Q 785 1 785 10.5 L 785 38 L 1 38 Z" fill="#101217"/>
-<line x1="1" y1="38" x2="785" y2="38" stroke="#1C2028" stroke-width="1"/>
+<rect x="0.5" y="0.5" width="700" height="446" rx="10" fill="#0A0C10" stroke="#1C2028" stroke-width="1"/>
+<path d="M 1 10.5 Q 1 1 10.5 1 L 690 1 Q 700 1 700 10.5 L 700 38 L 1 38 Z" fill="#101217"/>
+<line x1="1" y1="38" x2="700" y2="38" stroke="#1C2028" stroke-width="1"/>
 <circle cx="20" cy="19" r="4.5" fill="#F2F5FA" opacity="0.22"/>
 <circle cx="35" cy="19" r="4.5" fill="#F2F5FA" opacity="0.22"/>
 <circle cx="50" cy="19" r="4.5" fill="#F2F5FA" opacity="0.22"/>
-<text x="393" y="23" text-anchor="middle" fill="#F2F5FA" opacity="0.62" font-size="12">up.orm — native upquery &amp; migrations</text>
+<text x="350" y="23" text-anchor="middle" fill="#F2F5FA" opacity="0.62" font-size="12">up.orm</text>
 <g id="f0" class="fr">
-<text x="22.0" y="70.0" fill="#7FE5F2">$</text>
-<rect x="38.9" y="58.0" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> u</text>
+<rect x="47.3" y="58.0" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f1" class="fr">
-<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
-<rect x="22.0" y="78.7" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up</text>
+<rect x="64.1" y="58.0" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f2" class="fr">
-<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
-<text x="22.0" y="90.7" fill="#A6E89F">Driver:</text><text x="81.0" y="90.7" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="90.7" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="90.7" fill="#F2F5FA"> Alice | </text><text x="359.1" y="90.7" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="90.7" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="90.7" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="90.7" fill="#F2F5FA"> 2</text>
-<rect x="22.0" y="99.4" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pk</text>
+<rect x="81.0" y="58.0" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f3" class="fr">
-<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
-<text x="22.0" y="90.7" fill="#A6E89F">Driver:</text><text x="81.0" y="90.7" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="90.7" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="90.7" fill="#F2F5FA"> Alice | </text><text x="359.1" y="90.7" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="90.7" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="90.7" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="90.7" fill="#F2F5FA"> 2</text>
-<text x="22.0" y="111.4" fill="#A6E89F">Native upquery SQL:</text><text x="182.1" y="111.4" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;) FROM &quot;users&quot; AS &quot;u&quot; ...</text>
-<rect x="22.0" y="120.2" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg</text>
+<rect x="97.9" y="58.0" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f4" class="fr">
-<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
-<text x="22.0" y="90.7" fill="#A6E89F">Driver:</text><text x="81.0" y="90.7" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="90.7" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="90.7" fill="#F2F5FA"> Alice | </text><text x="359.1" y="90.7" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="90.7" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="90.7" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="90.7" fill="#F2F5FA"> 2</text>
-<text x="22.0" y="111.4" fill="#A6E89F">Native upquery SQL:</text><text x="182.1" y="111.4" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;) FROM &quot;users&quot; AS &quot;u&quot; ...</text>
-<text x="22.0" y="132.2" fill="#A6E89F">Preloaded orders</text><text x="156.8" y="132.2" fill="#F2F5FA"> for Alice = 2  </text><text x="291.7" y="132.2" fill="#768092">(0 N+1 queries)</text>
-<rect x="22.0" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg ad</text>
+<rect x="114.7" y="58.0" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f5" class="fr">
-<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
-<text x="22.0" y="90.7" fill="#A6E89F">Driver:</text><text x="81.0" y="90.7" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="90.7" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="90.7" fill="#F2F5FA"> Alice | </text><text x="359.1" y="90.7" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="90.7" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="90.7" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="90.7" fill="#F2F5FA"> 2</text>
-<text x="22.0" y="111.4" fill="#A6E89F">Native upquery SQL:</text><text x="182.1" y="111.4" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;) FROM &quot;users&quot; AS &quot;u&quot; ...</text>
-<text x="22.0" y="132.2" fill="#A6E89F">Preloaded orders</text><text x="156.8" y="132.2" fill="#F2F5FA"> for Alice = 2  </text><text x="291.7" y="132.2" fill="#768092">(0 N+1 queries)</text>
-<text x="22.0" y="152.9" fill="#7FE5F2">$</text>
-<rect x="38.9" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add</text>
+<rect x="131.6" y="58.0" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f6" class="fr">
-<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
-<text x="22.0" y="90.7" fill="#A6E89F">Driver:</text><text x="81.0" y="90.7" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="90.7" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="90.7" fill="#F2F5FA"> Alice | </text><text x="359.1" y="90.7" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="90.7" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="90.7" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="90.7" fill="#F2F5FA"> 2</text>
-<text x="22.0" y="111.4" fill="#A6E89F">Native upquery SQL:</text><text x="182.1" y="111.4" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;) FROM &quot;users&quot; AS &quot;u&quot; ...</text>
-<text x="22.0" y="132.2" fill="#A6E89F">Preloaded orders</text><text x="156.8" y="132.2" fill="#F2F5FA"> for Alice = 2  </text><text x="291.7" y="132.2" fill="#768092">(0 N+1 queries)</text>
-<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
-<rect x="22.0" y="161.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up</text>
+<rect x="148.4" y="58.0" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f7" class="fr">
-<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
-<text x="22.0" y="90.7" fill="#A6E89F">Driver:</text><text x="81.0" y="90.7" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="90.7" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="90.7" fill="#F2F5FA"> Alice | </text><text x="359.1" y="90.7" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="90.7" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="90.7" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="90.7" fill="#F2F5FA"> 2</text>
-<text x="22.0" y="111.4" fill="#A6E89F">Native upquery SQL:</text><text x="182.1" y="111.4" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;) FROM &quot;users&quot; AS &quot;u&quot; ...</text>
-<text x="22.0" y="132.2" fill="#A6E89F">Preloaded orders</text><text x="156.8" y="132.2" fill="#F2F5FA"> for Alice = 2  </text><text x="291.7" y="132.2" fill="#768092">(0 N+1 queries)</text>
-<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
-<text x="22.0" y="173.6" fill="#A6E89F">up.orm schema check:</text><text x="190.6" y="173.6" fill="#F2F5FA"> OK (0 drift, 0 destructive changes)</text>
-<rect x="22.0" y="182.3" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.o</text>
+<rect x="165.3" y="58.0" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f8" class="fr">
-<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
-<text x="22.0" y="90.7" fill="#A6E89F">Driver:</text><text x="81.0" y="90.7" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="90.7" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="90.7" fill="#F2F5FA"> Alice | </text><text x="359.1" y="90.7" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="90.7" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="90.7" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="90.7" fill="#F2F5FA"> 2</text>
-<text x="22.0" y="111.4" fill="#A6E89F">Native upquery SQL:</text><text x="182.1" y="111.4" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;) FROM &quot;users&quot; AS &quot;u&quot; ...</text>
-<text x="22.0" y="132.2" fill="#A6E89F">Preloaded orders</text><text x="156.8" y="132.2" fill="#F2F5FA"> for Alice = 2  </text><text x="291.7" y="132.2" fill="#768092">(0 N+1 queries)</text>
-<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
-<text x="22.0" y="173.6" fill="#A6E89F">up.orm schema check:</text><text x="190.6" y="173.6" fill="#F2F5FA"> OK (0 drift, 0 destructive changes)</text>
-<text x="22.0" y="194.3" fill="#7FE5F2">$</text>
-<rect x="38.9" y="182.3" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<rect x="182.1" y="58.0" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f9" class="fr">
-<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
-<text x="22.0" y="90.7" fill="#A6E89F">Driver:</text><text x="81.0" y="90.7" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="90.7" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="90.7" fill="#F2F5FA"> Alice | </text><text x="359.1" y="90.7" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="90.7" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="90.7" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="90.7" fill="#F2F5FA"> 2</text>
-<text x="22.0" y="111.4" fill="#A6E89F">Native upquery SQL:</text><text x="182.1" y="111.4" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;) FROM &quot;users&quot; AS &quot;u&quot; ...</text>
-<text x="22.0" y="132.2" fill="#A6E89F">Preloaded orders</text><text x="156.8" y="132.2" fill="#F2F5FA"> for Alice = 2  </text><text x="291.7" y="132.2" fill="#768092">(0 N+1 queries)</text>
-<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
-<text x="22.0" y="173.6" fill="#A6E89F">up.orm schema check:</text><text x="190.6" y="173.6" fill="#F2F5FA"> OK (0 drift, 0 destructive changes)</text>
-<text x="22.0" y="194.3" fill="#7FE5F2">$</text><text x="30.4" y="194.3" fill="#F2F5FA"> up run scripts/uporm-cli.up -- migrate status</text>
-<rect x="22.0" y="203.0" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<rect x="22.0" y="78.7" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f10" class="fr">
-<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
-<text x="22.0" y="90.7" fill="#A6E89F">Driver:</text><text x="81.0" y="90.7" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="90.7" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="90.7" fill="#F2F5FA"> Alice | </text><text x="359.1" y="90.7" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="90.7" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="90.7" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="90.7" fill="#F2F5FA"> 2</text>
-<text x="22.0" y="111.4" fill="#A6E89F">Native upquery SQL:</text><text x="182.1" y="111.4" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;) FROM &quot;users&quot; AS &quot;u&quot; ...</text>
-<text x="22.0" y="132.2" fill="#A6E89F">Preloaded orders</text><text x="156.8" y="132.2" fill="#F2F5FA"> for Alice = 2  </text><text x="291.7" y="132.2" fill="#768092">(0 N+1 queries)</text>
-<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
-<text x="22.0" y="173.6" fill="#A6E89F">up.orm schema check:</text><text x="190.6" y="173.6" fill="#F2F5FA"> OK (0 drift, 0 destructive changes)</text>
-<text x="22.0" y="194.3" fill="#7FE5F2">$</text><text x="30.4" y="194.3" fill="#F2F5FA"> up run scripts/uporm-cli.up -- migrate status</text>
-<text x="22.0" y="215.0" fill="#7FE5F2">Applied:</text><text x="89.4" y="215.0" fill="#F2F5FA"> 1 | </text><text x="131.6" y="215.0" fill="#7FE5F2">Pending:</text><text x="199.0" y="215.0" fill="#F2F5FA"> 0 | </text><text x="241.1" y="215.0" fill="#A6E89F">Checksums:</text><text x="325.4" y="215.0" fill="#F2F5FA"> SHA-256 verified</text>
-<rect x="22.0" y="223.8" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<rect x="22.0" y="99.4" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f11" class="fr">
-<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
-<text x="22.0" y="90.7" fill="#A6E89F">Driver:</text><text x="81.0" y="90.7" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="90.7" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="90.7" fill="#F2F5FA"> Alice | </text><text x="359.1" y="90.7" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="90.7" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="90.7" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="90.7" fill="#F2F5FA"> 2</text>
-<text x="22.0" y="111.4" fill="#A6E89F">Native upquery SQL:</text><text x="182.1" y="111.4" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;) FROM &quot;users&quot; AS &quot;u&quot; ...</text>
-<text x="22.0" y="132.2" fill="#A6E89F">Preloaded orders</text><text x="156.8" y="132.2" fill="#F2F5FA"> for Alice = 2  </text><text x="291.7" y="132.2" fill="#768092">(0 N+1 queries)</text>
-<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
-<text x="22.0" y="173.6" fill="#A6E89F">up.orm schema check:</text><text x="190.6" y="173.6" fill="#F2F5FA"> OK (0 drift, 0 destructive changes)</text>
-<text x="22.0" y="194.3" fill="#7FE5F2">$</text><text x="30.4" y="194.3" fill="#F2F5FA"> up run scripts/uporm-cli.up -- migrate status</text>
-<text x="22.0" y="215.0" fill="#7FE5F2">Applied:</text><text x="89.4" y="215.0" fill="#F2F5FA"> 1 | </text><text x="131.6" y="215.0" fill="#7FE5F2">Pending:</text><text x="199.0" y="215.0" fill="#F2F5FA"> 0 | </text><text x="241.1" y="215.0" fill="#A6E89F">Checksums:</text><text x="325.4" y="215.0" fill="#F2F5FA"> SHA-256 verified</text>
-<text x="22.0" y="235.8" fill="#7FE5F2">$</text>
-<rect x="38.9" y="223.8" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<rect x="22.0" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f12" class="fr">
-<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
-<text x="22.0" y="90.7" fill="#A6E89F">Driver:</text><text x="81.0" y="90.7" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="90.7" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="90.7" fill="#F2F5FA"> Alice | </text><text x="359.1" y="90.7" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="90.7" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="90.7" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="90.7" fill="#F2F5FA"> 2</text>
-<text x="22.0" y="111.4" fill="#A6E89F">Native upquery SQL:</text><text x="182.1" y="111.4" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;) FROM &quot;users&quot; AS &quot;u&quot; ...</text>
-<text x="22.0" y="132.2" fill="#A6E89F">Preloaded orders</text><text x="156.8" y="132.2" fill="#F2F5FA"> for Alice = 2  </text><text x="291.7" y="132.2" fill="#768092">(0 N+1 queries)</text>
-<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
-<text x="22.0" y="173.6" fill="#A6E89F">up.orm schema check:</text><text x="190.6" y="173.6" fill="#F2F5FA"> OK (0 drift, 0 destructive changes)</text>
-<text x="22.0" y="194.3" fill="#7FE5F2">$</text><text x="30.4" y="194.3" fill="#F2F5FA"> up run scripts/uporm-cli.up -- migrate status</text>
-<text x="22.0" y="215.0" fill="#7FE5F2">Applied:</text><text x="89.4" y="215.0" fill="#F2F5FA"> 1 | </text><text x="131.6" y="215.0" fill="#7FE5F2">Pending:</text><text x="199.0" y="215.0" fill="#F2F5FA"> 0 | </text><text x="241.1" y="215.0" fill="#A6E89F">Checksums:</text><text x="325.4" y="215.0" fill="#F2F5FA"> SHA-256 verified</text>
-<text x="22.0" y="235.8" fill="#7FE5F2">$</text><text x="30.4" y="235.8" fill="#F2F5FA"> up test --coverage --min-coverage 95 tests/</text>
-<rect x="22.0" y="244.5" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> u</text>
+<rect x="47.3" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f13" class="fr">
-<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
-<text x="22.0" y="90.7" fill="#A6E89F">Driver:</text><text x="81.0" y="90.7" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="90.7" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="90.7" fill="#F2F5FA"> Alice | </text><text x="359.1" y="90.7" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="90.7" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="90.7" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="90.7" fill="#F2F5FA"> 2</text>
-<text x="22.0" y="111.4" fill="#A6E89F">Native upquery SQL:</text><text x="182.1" y="111.4" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;) FROM &quot;users&quot; AS &quot;u&quot; ...</text>
-<text x="22.0" y="132.2" fill="#A6E89F">Preloaded orders</text><text x="156.8" y="132.2" fill="#F2F5FA"> for Alice = 2  </text><text x="291.7" y="132.2" fill="#768092">(0 N+1 queries)</text>
-<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
-<text x="22.0" y="173.6" fill="#A6E89F">up.orm schema check:</text><text x="190.6" y="173.6" fill="#F2F5FA"> OK (0 drift, 0 destructive changes)</text>
-<text x="22.0" y="194.3" fill="#7FE5F2">$</text><text x="30.4" y="194.3" fill="#F2F5FA"> up run scripts/uporm-cli.up -- migrate status</text>
-<text x="22.0" y="215.0" fill="#7FE5F2">Applied:</text><text x="89.4" y="215.0" fill="#F2F5FA"> 1 | </text><text x="131.6" y="215.0" fill="#7FE5F2">Pending:</text><text x="199.0" y="215.0" fill="#F2F5FA"> 0 | </text><text x="241.1" y="215.0" fill="#A6E89F">Checksums:</text><text x="325.4" y="215.0" fill="#F2F5FA"> SHA-256 verified</text>
-<text x="22.0" y="235.8" fill="#7FE5F2">$</text><text x="30.4" y="235.8" fill="#F2F5FA"> up test --coverage --min-coverage 95 tests/</text>
-<text x="22.0" y="256.5" fill="#A6E89F">PASS</text><text x="55.7" y="256.5" fill="#F2F5FA"> 37/37 tests | </text><text x="182.1" y="256.5" fill="#F2F5FA" class="b">LLVM coverage:</text><text x="300.1" y="256.5" fill="#F2F5FA"> 95.5% | </text><text x="376.0" y="256.5" fill="#F2F5FA" class="b">Memory leaks:</text><text x="485.5" y="256.5" fill="#F2F5FA"> 0 B</text>
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up</text>
+<rect x="64.1" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f14" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up ru</text>
+<rect x="81.0" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f15" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run</text>
+<rect x="97.9" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f16" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O</text>
+<rect x="114.7" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f17" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3</text>
+<rect x="131.6" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f18" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 ex</text>
+<rect x="148.4" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f19" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 exam</text>
+<rect x="165.3" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f20" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 exampl</text>
+<rect x="182.1" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f21" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples</text>
+<rect x="199.0" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f22" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/q</text>
+<rect x="215.8" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f23" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/qui</text>
+<rect x="232.7" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f24" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quick</text>
+<rect x="249.6" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f25" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickst</text>
+<rect x="266.4" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f26" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstar</text>
+<rect x="283.3" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f27" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.</text>
+<rect x="300.1" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f28" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<rect x="317.0" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f29" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<rect x="22.0" y="161.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f30" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<rect x="22.0" y="182.3" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f31" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<rect x="22.0" y="203.0" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f32" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<rect x="22.0" y="223.8" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f33" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<rect x="22.0" y="244.5" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f34" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
 <rect x="22.0" y="265.2" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f35" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<rect x="22.0" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f36" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> u</text>
+<rect x="47.3" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f37" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up</text>
+<rect x="64.1" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f38" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up ru</text>
+<rect x="81.0" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f39" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run</text>
+<rect x="97.9" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f40" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run sc</text>
+<rect x="114.7" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f41" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scri</text>
+<rect x="131.6" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f42" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run script</text>
+<rect x="148.4" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f43" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/</text>
+<rect x="165.3" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f44" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/up</text>
+<rect x="182.1" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f45" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/upor</text>
+<rect x="199.0" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f46" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-</text>
+<rect x="215.8" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f47" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cl</text>
+<rect x="232.7" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f48" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.</text>
+<rect x="249.6" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f49" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up</text>
+<rect x="266.4" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f50" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -</text>
+<rect x="283.3" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f51" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up --</text>
+<rect x="300.1" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f52" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- sc</text>
+<rect x="317.0" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f53" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- sche</text>
+<rect x="333.8" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f54" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema</text>
+<rect x="350.7" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f55" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema c</text>
+<rect x="367.5" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f56" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema che</text>
+<rect x="384.4" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f57" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check</text>
+<rect x="401.3" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f58" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check -</text>
+<rect x="418.1" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f59" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --s</text>
+<rect x="435.0" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f60" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --str</text>
+<rect x="451.8" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f61" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --stric</text>
+<rect x="468.7" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f62" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<rect x="477.1" y="306.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f63" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<rect x="22.0" y="327.4" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f64" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="339.4" fill="#A6E89F">PASS</text><text x="55.7" y="339.4" fill="#F2F5FA"> schema drift check: 0 pending ops, SHA-256 checksums verified</text>
+<rect x="22.0" y="368.8" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f65" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="339.4" fill="#A6E89F">PASS</text><text x="55.7" y="339.4" fill="#F2F5FA"> schema drift check: 0 pending ops, SHA-256 checksums verified</text>
+<text x="22.0" y="380.8" fill="#7FE5F2">$</text><text x="30.4" y="380.8" fill="#F2F5FA"> u</text>
+<rect x="47.3" y="368.8" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f66" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="339.4" fill="#A6E89F">PASS</text><text x="55.7" y="339.4" fill="#F2F5FA"> schema drift check: 0 pending ops, SHA-256 checksums verified</text>
+<text x="22.0" y="380.8" fill="#7FE5F2">$</text><text x="30.4" y="380.8" fill="#F2F5FA"> up</text>
+<rect x="64.1" y="368.8" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f67" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="339.4" fill="#A6E89F">PASS</text><text x="55.7" y="339.4" fill="#F2F5FA"> schema drift check: 0 pending ops, SHA-256 checksums verified</text>
+<text x="22.0" y="380.8" fill="#7FE5F2">$</text><text x="30.4" y="380.8" fill="#F2F5FA"> up te</text>
+<rect x="81.0" y="368.8" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f68" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="339.4" fill="#A6E89F">PASS</text><text x="55.7" y="339.4" fill="#F2F5FA"> schema drift check: 0 pending ops, SHA-256 checksums verified</text>
+<text x="22.0" y="380.8" fill="#7FE5F2">$</text><text x="30.4" y="380.8" fill="#F2F5FA"> up test</text>
+<rect x="97.9" y="368.8" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f69" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="339.4" fill="#A6E89F">PASS</text><text x="55.7" y="339.4" fill="#F2F5FA"> schema drift check: 0 pending ops, SHA-256 checksums verified</text>
+<text x="22.0" y="380.8" fill="#7FE5F2">$</text><text x="30.4" y="380.8" fill="#F2F5FA"> up test t</text>
+<rect x="114.7" y="368.8" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f70" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="339.4" fill="#A6E89F">PASS</text><text x="55.7" y="339.4" fill="#F2F5FA"> schema drift check: 0 pending ops, SHA-256 checksums verified</text>
+<text x="22.0" y="380.8" fill="#7FE5F2">$</text><text x="30.4" y="380.8" fill="#F2F5FA"> up test tes</text>
+<rect x="131.6" y="368.8" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f71" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="339.4" fill="#A6E89F">PASS</text><text x="55.7" y="339.4" fill="#F2F5FA"> schema drift check: 0 pending ops, SHA-256 checksums verified</text>
+<text x="22.0" y="380.8" fill="#7FE5F2">$</text><text x="30.4" y="380.8" fill="#F2F5FA"> up test tests</text>
+<rect x="148.4" y="368.8" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f72" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="339.4" fill="#A6E89F">PASS</text><text x="55.7" y="339.4" fill="#F2F5FA"> schema drift check: 0 pending ops, SHA-256 checksums verified</text>
+<text x="22.0" y="380.8" fill="#7FE5F2">$</text><text x="30.4" y="380.8" fill="#F2F5FA"> up test tests/r</text>
+<rect x="165.3" y="368.8" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f73" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="339.4" fill="#A6E89F">PASS</text><text x="55.7" y="339.4" fill="#F2F5FA"> schema drift check: 0 pending ops, SHA-256 checksums verified</text>
+<text x="22.0" y="380.8" fill="#7FE5F2">$</text><text x="30.4" y="380.8" fill="#F2F5FA"> up test tests/rel</text>
+<rect x="182.1" y="368.8" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f74" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="339.4" fill="#A6E89F">PASS</text><text x="55.7" y="339.4" fill="#F2F5FA"> schema drift check: 0 pending ops, SHA-256 checksums verified</text>
+<text x="22.0" y="380.8" fill="#7FE5F2">$</text><text x="30.4" y="380.8" fill="#F2F5FA"> up test tests/relat</text>
+<rect x="199.0" y="368.8" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f75" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="339.4" fill="#A6E89F">PASS</text><text x="55.7" y="339.4" fill="#F2F5FA"> schema drift check: 0 pending ops, SHA-256 checksums verified</text>
+<text x="22.0" y="380.8" fill="#7FE5F2">$</text><text x="30.4" y="380.8" fill="#F2F5FA"> up test tests/relatio</text>
+<rect x="215.8" y="368.8" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f76" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="339.4" fill="#A6E89F">PASS</text><text x="55.7" y="339.4" fill="#F2F5FA"> schema drift check: 0 pending ops, SHA-256 checksums verified</text>
+<text x="22.0" y="380.8" fill="#7FE5F2">$</text><text x="30.4" y="380.8" fill="#F2F5FA"> up test tests/relations</text>
+<rect x="232.7" y="368.8" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f77" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="339.4" fill="#A6E89F">PASS</text><text x="55.7" y="339.4" fill="#F2F5FA"> schema drift check: 0 pending ops, SHA-256 checksums verified</text>
+<text x="22.0" y="380.8" fill="#7FE5F2">$</text><text x="30.4" y="380.8" fill="#F2F5FA"> up test tests/relations_i</text>
+<rect x="249.6" y="368.8" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f78" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="339.4" fill="#A6E89F">PASS</text><text x="55.7" y="339.4" fill="#F2F5FA"> schema drift check: 0 pending ops, SHA-256 checksums verified</text>
+<text x="22.0" y="380.8" fill="#7FE5F2">$</text><text x="30.4" y="380.8" fill="#F2F5FA"> up test tests/relations_int</text>
+<rect x="266.4" y="368.8" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f79" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="339.4" fill="#A6E89F">PASS</text><text x="55.7" y="339.4" fill="#F2F5FA"> schema drift check: 0 pending ops, SHA-256 checksums verified</text>
+<text x="22.0" y="380.8" fill="#7FE5F2">$</text><text x="30.4" y="380.8" fill="#F2F5FA"> up test tests/relations_integ</text>
+<rect x="283.3" y="368.8" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f80" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="339.4" fill="#A6E89F">PASS</text><text x="55.7" y="339.4" fill="#F2F5FA"> schema drift check: 0 pending ops, SHA-256 checksums verified</text>
+<text x="22.0" y="380.8" fill="#7FE5F2">$</text><text x="30.4" y="380.8" fill="#F2F5FA"> up test tests/relations_integri</text>
+<rect x="300.1" y="368.8" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f81" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="339.4" fill="#A6E89F">PASS</text><text x="55.7" y="339.4" fill="#F2F5FA"> schema drift check: 0 pending ops, SHA-256 checksums verified</text>
+<text x="22.0" y="380.8" fill="#7FE5F2">$</text><text x="30.4" y="380.8" fill="#F2F5FA"> up test tests/relations_integrity</text>
+<rect x="317.0" y="368.8" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f82" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="339.4" fill="#A6E89F">PASS</text><text x="55.7" y="339.4" fill="#F2F5FA"> schema drift check: 0 pending ops, SHA-256 checksums verified</text>
+<text x="22.0" y="380.8" fill="#7FE5F2">$</text><text x="30.4" y="380.8" fill="#F2F5FA"> up test tests/relations_integrity_t</text>
+<rect x="333.8" y="368.8" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f83" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="339.4" fill="#A6E89F">PASS</text><text x="55.7" y="339.4" fill="#F2F5FA"> schema drift check: 0 pending ops, SHA-256 checksums verified</text>
+<text x="22.0" y="380.8" fill="#7FE5F2">$</text><text x="30.4" y="380.8" fill="#F2F5FA"> up test tests/relations_integrity_tes</text>
+<rect x="350.7" y="368.8" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f84" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="339.4" fill="#A6E89F">PASS</text><text x="55.7" y="339.4" fill="#F2F5FA"> schema drift check: 0 pending ops, SHA-256 checksums verified</text>
+<text x="22.0" y="380.8" fill="#7FE5F2">$</text><text x="30.4" y="380.8" fill="#F2F5FA"> up test tests/relations_integrity_test.</text>
+<rect x="367.5" y="368.8" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f85" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="339.4" fill="#A6E89F">PASS</text><text x="55.7" y="339.4" fill="#F2F5FA"> schema drift check: 0 pending ops, SHA-256 checksums verified</text>
+<text x="22.0" y="380.8" fill="#7FE5F2">$</text><text x="30.4" y="380.8" fill="#F2F5FA"> up test tests/relations_integrity_test.up</text>
+<rect x="384.4" y="368.8" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f86" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="339.4" fill="#A6E89F">PASS</text><text x="55.7" y="339.4" fill="#F2F5FA"> schema drift check: 0 pending ops, SHA-256 checksums verified</text>
+<text x="22.0" y="380.8" fill="#7FE5F2">$</text><text x="30.4" y="380.8" fill="#F2F5FA"> up test tests/relations_integrity_test.up</text>
+<rect x="22.0" y="389.5" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
+</g>
+<g id="f87" class="fr">
+<text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
+<text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
+<text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
+<text x="22.0" y="194.3" fill="#768092">SQL:</text><text x="55.7" y="194.3" fill="#F2F5FA"> SELECT &quot;u&quot;.&quot;user_name&quot;, SUM(&quot;o&quot;.&quot;total&quot;), COUNT(*) FROM &quot;users&quot; AS &quot;u&quot;</text>
+<text x="22.0" y="215.0" fill="#F2F5FA">     INNER JOIN &quot;orders&quot; AS &quot;o&quot; ON &quot;u&quot;.&quot;id&quot; = &quot;o&quot;.&quot;user_id&quot;</text>
+<text x="22.0" y="235.8" fill="#F2F5FA">     WHERE &quot;u&quot;.&quot;active&quot; = ? AND &quot;u&quot;.&quot;deleted_at&quot; IS NULL</text>
+<text x="22.0" y="256.5" fill="#F2F5FA">     GROUP BY &quot;u&quot;.&quot;user_name&quot; HAVING SUM(&quot;o&quot;.&quot;total&quot;) &gt; ? LIMIT 10</text>
+<text x="22.0" y="277.2" fill="#A6E89F">ok</text><text x="38.9" y="277.2" fill="#F2F5FA"> Preloaded orders for Alice = 2 (0 N+1 queries)</text>
+<text x="22.0" y="318.6" fill="#7FE5F2">$</text><text x="30.4" y="318.6" fill="#F2F5FA"> up run scripts/uporm-cli.up -- schema check --strict</text>
+<text x="22.0" y="339.4" fill="#A6E89F">PASS</text><text x="55.7" y="339.4" fill="#F2F5FA"> schema drift check: 0 pending ops, SHA-256 checksums verified</text>
+<text x="22.0" y="380.8" fill="#7FE5F2">$</text><text x="30.4" y="380.8" fill="#F2F5FA"> up test tests/relations_integrity_test.up</text>
+<text x="22.0" y="401.5" fill="#A6E89F">PASS</text><text x="55.7" y="401.5" fill="#F2F5FA"> composite PK/FK, 3-level nested preload &amp; QuerySpy (0 N+1, 0B leaks)</text>
+<rect x="22.0" y="410.2" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 </svg>

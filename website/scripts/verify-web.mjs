@@ -417,23 +417,30 @@ async function main() {
       if (resp.status !== 200) failures.push(`Broken internal link: ${link} (HTTP ${resp.status})`);
     }
 
-    // 3. Home checks: TermrecPlayer mounted, NO giant static demo_dark.svg, BenchmarkChart present, Skip-link, theme toggle
+    // 3. Home checks: TermrecPlayer mounted, NO giant static demo_dark.svg, BenchmarkChart present, Skip-link, theme toggle + UpLight sync
     await waitForPageLoad(cdp, `${baseUrl}/`);
     const homeCheck = await cdp.eval(`(() => {
       const hasStaticDemoImg = Array.from(document.querySelectorAll("img")).some((i) => (i.getAttribute("src") || "").includes("demo_"));
-      const hasTermrec = Boolean(document.querySelector(".eco-hero-media"));
+      const trpMount = document.querySelector(".eco-hero-media .termrec-player-mount");
+      const trpViewport = document.querySelector(".eco-hero-media .trp-viewport");
+      const hasTermrec = Boolean(trpMount && trpViewport);
       const hasAsciiCanvas = Boolean(document.querySelector("canvas.eco-hero-canvas"));
       const hasBenchChart = Boolean(document.querySelector(".eco-chart-panel"));
       const hasSkip = Boolean(document.querySelector("a.skip-to-content"));
       const hasMain = Boolean(document.getElementById("main-content"));
-      return { hasStaticDemoImg, hasTermrec, hasAsciiCanvas, hasBenchChart, hasSkip, hasMain };
+      const bg = trpViewport ? getComputedStyle(trpViewport).backgroundColor : "";
+      return { hasStaticDemoImg, hasTermrec, hasAsciiCanvas, hasBenchChart, hasSkip, hasMain, bg };
     })()`);
     if (homeCheck.hasStaticDemoImg) failures.push("/: static demo_*.svg image should be replaced by TermrecPlayer");
     if (!homeCheck.hasTermrec || !homeCheck.hasAsciiCanvas || !homeCheck.hasBenchChart || !homeCheck.hasSkip || !homeCheck.hasMain) {
       failures.push(`/: missing required wrapup v0.2.14 components: ${JSON.stringify(homeCheck)}`);
     }
 
+    const expectedTrpBg = (mode) => (mode === "dark" ? "rgb(10, 12, 16)" : "rgb(255, 255, 255)");
     const beforeTheme = await cdp.eval(`document.documentElement.getAttribute("data-theme")`);
+    if (homeCheck.bg !== expectedTrpBg(beforeTheme)) {
+      failures.push(`TermrecPlayer initial UpLight bg mismatch for data-theme="${beforeTheme}": got "${homeCheck.bg}", expected "${expectedTrpBg(beforeTheme)}"`);
+    }
     const toggled = await cdp.eval(`(() => {
       const btn = document.querySelector('button[aria-label*="theme" i], button[title*="theme" i], button[aria-label*="Switch to" i]');
       if (!btn) return false;
@@ -441,9 +448,17 @@ async function main() {
       return true;
     })()`);
     await new Promise((r) => setTimeout(r, 250));
-    const afterTheme = await cdp.eval(`document.documentElement.getAttribute("data-theme")`);
+    const afterState = await cdp.eval(`(() => {
+      const theme = document.documentElement.getAttribute("data-theme");
+      const vp = document.querySelector(".eco-hero-media .trp-viewport");
+      return { theme, bg: vp ? getComputedStyle(vp).backgroundColor : "" };
+    })()`);
+    const afterTheme = afterState.theme;
     if (!toggled || beforeTheme === afterTheme) failures.push(`Theme toggle failed (${beforeTheme} -> ${afterTheme})`);
-    console.log(`[verify-web] Home TermrecPlayer + AsciiHeroCanvas + BenchmarkChart + Theme toggle (${beforeTheme} -> ${afterTheme}) OK`);
+    if (afterState.bg !== expectedTrpBg(afterTheme)) {
+      failures.push(`TermrecPlayer UpLight bg did not auto-sync after theme toggle to "${afterTheme}": got "${afterState.bg}", expected "${expectedTrpBg(afterTheme)}"`);
+    }
+    console.log(`[verify-web] Home TermrecPlayer UpLight sync (${beforeTheme} ${homeCheck.bg} -> ${afterTheme} ${afterState.bg}) + AsciiHeroCanvas + BenchmarkChart OK`);
 
     // 6. /playground 5-dialect live switch + Compare mode
     await waitForPageLoad(cdp, `${baseUrl}/playground`);

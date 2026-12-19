@@ -13,6 +13,8 @@ const webCastPath = path.join(repoRoot, "website", "public", "demo.cast");
 const upxCastPath = path.join(repoRoot, "website", "src", "data", "demo_cast.upx");
 const darkSvgPath = path.join(repoRoot, "docs", "assets", "demo_dark.svg");
 const lightSvgPath = path.join(repoRoot, "docs", "assets", "demo_light.svg");
+const webDarkSvgPath = path.join(repoRoot, "website", "public", "assets", "demo_dark.svg");
+const webLightSvgPath = path.join(repoRoot, "website", "public", "assets", "demo_light.svg");
 
 const events = [];
 let t = 0.25;
@@ -81,4 +83,7 @@ execFileSync("termrec", ["render", castPath, darkSvgPath, "--theme", "uplight-da
 execFileSync("termrec", ["render", castPath, lightSvgPath, "--theme", "uplight-light", "--title", "up.orm"], {
   stdio: "inherit"
 });
-console.log("[gen-demo-cast] Generated demo.cast, demo_cast.upx, and UpLight dark/light SVGs.");
+fs.mkdirSync(path.dirname(webDarkSvgPath), { recursive: true });
+fs.copyFileSync(darkSvgPath, webDarkSvgPath);
+fs.copyFileSync(lightSvgPath, webLightSvgPath);
+console.log("[gen-demo-cast] Generated demo.cast, demo_cast.upx, and UpLight dark/light SVGs (docs + website/public).");
