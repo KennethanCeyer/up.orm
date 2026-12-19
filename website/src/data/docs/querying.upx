@@ -292,7 +292,7 @@ func main() {
     with dbSqlite(":memory:") as db {
         db.createTable(deals, true)
         _ = db.rawExec(
-            "INSERT INTO deals VALUES (1,'core',1,'won',300,'{\"tier\":\"pro\"}'), (2,'core',2,'lost',100,'{\"tier\":\"free\"}'), (3,'core',3,'won',500,'{\"tier\":\"pro\"}')",
+            "INSERT INTO deals VALUES (1,'core',1,'won',300,'{\\"tier\\":\\"pro\\"}'), (2,'core',2,'lost',100,'{\\"tier\\":\\"free\\"}'), (3,'core',3,'won',500,'{\\"tier\\":\\"pro\\"}')",
             List<SqlValue>()
         )
 

@@ -1,56 +1,76 @@
+import { useMemo } from 'react'
 import { DocsLayout } from 'wrapup'
 import { ORM_DOC_CHAPTERS, ORM_DOC_GROUPS, findOrmDocChapter, resolveRelatedChapters } from '../data/docs.upx'
-import { formatPresetRunOutput } from '../data/orm_playground_engine.upx'
+import { CodeBlock } from '../components/CodeBlock.upx'
 import { InlineOrmRunner } from '../components/InlineOrmRunner.upx'
 import { SqlOutputPanel } from '../components/SqlOutputPanel.upx'
 import { RelatedDocs } from '../components/RelatedDocs.upx'
 
-func inferPresetFromSource(src, activeChapter) {
-    const s = String(src || "")
-    if activeChapter && activeChapter.sections {
-        for (let i = 0; i < activeChapter.sections.length; i = i + 1) {
-            const sec = activeChapter.sections[i]
-            if sec.code && sec.code === s && sec.presetId {
-                return sec.presetId
+func wrapChaptersWithRunnableCode(chapters) {
+    return chapters.map((ch) => ({
+        slug: ch.slug,
+        group: ch.group,
+        title: ch.title,
+        subtitle: ch.subtitle,
+        description: ch.description,
+        related: ch.related,
+        editUrl: ch.editUrl,
+        issueUrl: ch.issueUrl,
+        sections: (ch.sections || []).map((sec) => {
+            if !sec.code { return sec }
+            return {
+                id: sec.id,
+                heading: sec.heading,
+                callout: sec.callout,
+                body: sec.body,
+                paragraphs: sec.paragraphs,
+                steps: sec.steps,
+                bullets: sec.bullets,
+                demo: sec.demo,
+                note: sec.note,
+                table: sec.table,
+                widget: {
+                    kind: "code-with-output",
+                    codeTitle: sec.codeTitle,
+                    codeLang: sec.codeLang || "up",
+                    code: sec.code,
+                    runnable: sec.runnable !== undefined ? sec.runnable : ((sec.codeLang || "up") === "up"),
+                    presetId: sec.presetId,
+                    actionLabel: sec.actionLabel,
+                    innerWidget: sec.widget || null
+                }
             }
-        }
-    }
-    if s.indexOf("explain") >= 0 || s.indexOf("onSlowQuery") >= 0 { return "explain-timeout" }
-    if s.indexOf("savepointScope") >= 0 || s.indexOf("IsolationLevel") >= 0 { return "tx-savepoint" }
-    if s.indexOf("cursorPage") >= 0 || s.indexOf("streamCursor") >= 0 { return "cursor-pagination" }
-    if s.indexOf("diffSchemaGraphs") >= 0 || s.indexOf("Migrator") >= 0 || s.indexOf("exportErdMermaid") >= 0 { return "schema-diff" }
-    if s.indexOf("isolatedTx") >= 0 || s.indexOf("ModelFactory") >= 0 { return "testing-spy" }
-    if s.indexOf("validateSortColumn") >= 0 || s.indexOf("sanitizeJsonPath") >= 0 { return "raw-sql-safety" }
-    if s.indexOf("filterWhere") >= 0 || s.indexOf("winSum") >= 0 { return "set-window-filter" }
-    if s.indexOf("compositePrimaryKey") >= 0 { return "constraints-composite" }
-    if s.indexOf("allWithRelations") >= 0 || s.indexOf("RelationKind") >= 0 { return "relations-eager" }
-    if s.indexOf("schemaFromTypeInfo") >= 0 && s.indexOf("DbTable") < 0 { return "models-ddl" }
-    return "upquery-agg"
+        })
+    }))
 }
 
 export func DocsPage({ slug, navigate, theme }) {
     const chapter = findOrmDocChapter(slug || "quick-start")
     const active = chapter.slug
+    const layoutChapters = useMemo(() => wrapChaptersWithRunnableCode(ORM_DOC_CHAPTERS), [])
 
-    const handleExecuteCode = async (source) => {
-        const presetId = inferPresetFromSource(source, chapter)
-        return {
-            ok: true,
-            output: formatPresetRunOutput(presetId, "sqlite"),
-            engine: "up.orm SQLite 3",
-            elapsedMs: 1
-        }
-    }
-
-    const handleOpenPlayground = (_code, sec) => {
-        const pid = (sec && sec.presetId) ? sec.presetId : "upquery-agg"
+    const openPlayground = (_code, pid) => {
         if navigate {
-            navigate("/playground?preset=" + pid)
+            navigate("/playground?preset=" + (pid || "upquery-agg"))
         }
     }
 
     const renderWidget = (widget) => {
         if !widget { return null }
+        if widget.kind === "code-with-output" {
+            return <div>
+                {widget.innerWidget && renderWidget(widget.innerWidget)}
+                <CodeBlock
+                    title={widget.codeTitle}
+                    lang={widget.codeLang}
+                    code={widget.code}
+                    runnable={widget.runnable}
+                    presetId={widget.presetId}
+                    actionLabel={widget.actionLabel || "Playground"}
+                    onRun={widget.runnable ? openPlayground : undefined}
+                />
+            </div>
+        }
         if widget.kind === "inline-live-orm" {
             return <InlineOrmRunner
                 presetId={widget.presetId}
@@ -78,7 +98,7 @@ export func DocsPage({ slug, navigate, theme }) {
     }
 
     return <DocsLayout
-        chapters={ORM_DOC_CHAPTERS}
+        chapters={layoutChapters}
         groups={ORM_DOC_GROUPS}
         activeSlug={active}
         docsBasePath="/docs"
@@ -87,8 +107,6 @@ export func DocsPage({ slug, navigate, theme }) {
         asMain={false}
         mainId="docs-article-content"
         filterPlaceholder="Filter 19 docs chapters..."
-        onExecuteCode={handleExecuteCode}
-        onOpenPlayground={handleOpenPlayground}
         renderWidget={renderWidget}
         editUrl="https://github.com/KennethanCeyer/up.orm/tree/main/website/src/data/docs"
         issueUrl="https://github.com/KennethanCeyer/up.orm/issues/new"

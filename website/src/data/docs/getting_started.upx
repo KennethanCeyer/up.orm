@@ -391,7 +391,7 @@ func main() {
         .addColumn(ColumnMeta("sku", "sku", SqlType.Str, false))
         .addColumn(ColumnMeta("title", "title", SqlType.Str, false))
         .compositePrimaryKey(["tenant_id", "sku"])
-        .addIndex(exprIndex("idx_products_sku_lower", ["LOWER(\"sku\")"], false))
+        .addIndex(exprIndex("idx_products_sku_lower", ["LOWER(\\"sku\\")"], false))
 
     stock = TableMeta("Stock", "stock")
         .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))

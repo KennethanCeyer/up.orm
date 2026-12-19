@@ -17,47 +17,47 @@ const checkMode = process.argv.includes("--check");
 const THEMES = {
   dark: {
     bg: "#000000",
-    surface: "#0d0d0d",
-    surfaceAlt: "#141414",
-    border: "#2a2a2a",
-    borderStrong: "#525252",
+    surface: "#111111",
+    surfaceAlt: "#1a1a1a",
+    border: "#262626",
+    borderStrong: "#3f3f46",
     text: "#ffffff",
-    textMuted: "#a3a3a3",
-    textSubtle: "#737373",
+    textMuted: "#a1a1aa",
+    textSubtle: "#71717a",
     badgeBg: "#1a1a1a",
-    badgeBorder: "#3a3a3a",
+    badgeBorder: "#3f3f46",
     badgePkBg: "#ffffff",
     badgePkText: "#000000",
-    line: "#666666",
-    lineAccent: "#e5e5e5",
-    addBg: "#0f1c14",
-    addBorder: "#2b5239",
-    addText: "#86efac",
-    warnBg: "#1f180c",
-    warnBorder: "#664d1f",
-    warnText: "#fcd34d"
+    line: "#71717a",
+    lineAccent: "#ffffff",
+    addBg: "#1a1a1a",
+    addBorder: "#52525b",
+    addText: "#ffffff",
+    warnBg: "#000000",
+    warnBorder: "#a1a1aa",
+    warnText: "#ffffff"
   },
   light: {
     bg: "#ffffff",
     surface: "#fafafa",
-    surfaceAlt: "#f3f4f6",
-    border: "#e5e5e5",
-    borderStrong: "#a3a3a3",
-    text: "#111111",
-    textMuted: "#525252",
-    textSubtle: "#737373",
-    badgeBg: "#f0f0f0",
-    badgeBorder: "#d4d4d4",
-    badgePkBg: "#111111",
+    surfaceAlt: "#f4f4f5",
+    border: "#eaeaea",
+    borderStrong: "#d4d4d8",
+    text: "#101216",
+    textMuted: "#52525b",
+    textSubtle: "#71717a",
+    badgeBg: "#f4f4f5",
+    badgeBorder: "#d4d4d8",
+    badgePkBg: "#101216",
     badgePkText: "#ffffff",
-    line: "#8c8c8c",
-    lineAccent: "#222222",
-    addBg: "#f0fdf4",
-    addBorder: "#bbf7d0",
-    addText: "#166534",
-    warnBg: "#fffbeb",
-    warnBorder: "#fde68a",
-    warnText: "#92400e"
+    line: "#a1a1aa",
+    lineAccent: "#101216",
+    addBg: "#f4f4f5",
+    addBorder: "#d4d4d8",
+    addText: "#101216",
+    warnBg: "#ffffff",
+    warnBorder: "#52525b",
+    warnText: "#101216"
   }
 };
 
@@ -275,7 +275,7 @@ function renderDiffSvg(mode) {
     <text x="26" y="88" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10.5" font-weight="700" fill="${t.addText}">SAFE ADDITIVE OPS</text>
     <text x="26" y="106" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10.5" fill="${t.text}">+ ADD COLUMN plan DEFAULT 'free'</text>
 
-    <rect x="16" y="128" width="236" height="56" rx="6" fill="${t.warnBg}" stroke="${t.warnBorder}" stroke-width="1"/>
+    <rect x="16" y="128" width="236" height="56" rx="6" fill="${t.warnBg}" stroke="${t.warnBorder}" stroke-width="1" stroke-dasharray="4 3"/>
     <text x="26" y="148" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10.5" font-weight="700" fill="${t.warnText}">DESTRUCTIVE GUARD</text>
     <text x="26" y="165" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" fill="${t.textMuted}">Blocks DROP / narrowing / NOT NULL</text>
     <text x="26" y="179" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" fill="${t.textMuted}">unless allowDestructive = true</text>

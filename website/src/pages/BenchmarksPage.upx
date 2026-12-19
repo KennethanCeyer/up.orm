@@ -1,5 +1,6 @@
-import { Callout, CodeBlock } from 'wrapup'
+import { Callout } from 'wrapup'
 import { BenchmarkChart } from '../components/BenchmarkChart.upx'
+import { CodeBlock } from '../components/CodeBlock.upx'
 import { BENCH_ENV, BENCH_META, BENCH_SUITES, BENCH_VERSIONS } from '../data/benchmarks.upx'
 
 func fmtVal(v, unit) {

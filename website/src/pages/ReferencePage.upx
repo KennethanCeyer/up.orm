@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Callout, CodeBlock, CopyButton, HeadingAnchor, SegmentedControl, highlightCode, scrollToCurrentHash, scrollToElementById } from 'wrapup'
+import { Callout, CopyButton, HeadingAnchor, SegmentedControl, highlightCode, scrollToCurrentHash, scrollToElementById } from 'wrapup'
+import { CodeBlock } from '../components/CodeBlock.upx'
 import {
     REFERENCE_GROUPS,
     REFERENCE_MODULES,
@@ -193,7 +194,15 @@ export func ReferencePage({ slug, navigate }) {
 
                 {sym.returns && <p className="orm-ref-summary"><strong>Returns:</strong> {sym.returns}</p>}
 
-                {sym.example && <CodeBlock title="Example" lang="up" code={sym.example} />}
+                {sym.example && <CodeBlock
+                    title="Example"
+                    lang="up"
+                    code={sym.example}
+                    runnable={true}
+                    onRun={(_code, pid) => {
+                        if navigate { navigate("/playground?preset=" + (pid || "upquery-agg")) }
+                    }}
+                />}
             </section>)}
         </article>
 

@@ -1,15 +1,71 @@
+import { useMemo } from 'react'
 import { DocsLayout } from 'wrapup'
 import { ORM_GUIDE_CHAPTERS, ORM_GUIDE_GROUPS } from '../data/guides.upx'
+import { CodeBlock } from '../components/CodeBlock.upx'
+
+func wrapGuidesWithRunnableCode(chapters) {
+    return chapters.map((ch) => ({
+        slug: ch.slug,
+        group: ch.group,
+        title: ch.title,
+        subtitle: ch.subtitle,
+        description: ch.description,
+        sections: (ch.sections || []).map((sec) => {
+            if !sec.code { return sec }
+            const lang = sec.codeLang || "up"
+            return {
+                id: sec.id,
+                heading: sec.heading,
+                callout: sec.callout,
+                body: sec.body,
+                paragraphs: sec.paragraphs,
+                steps: sec.steps,
+                bullets: sec.bullets,
+                note: sec.note,
+                table: sec.table,
+                widget: {
+                    kind: "code-with-output",
+                    codeTitle: sec.codeTitle,
+                    codeLang: lang,
+                    code: sec.code,
+                    runnable: lang === "up"
+                }
+            }
+        })
+    }))
+}
 
 export func GuidesPage({ slug, navigate, theme }) {
     const active = slug || "quickstart"
+    const layoutChapters = useMemo(() => wrapGuidesWithRunnableCode(ORM_GUIDE_CHAPTERS), [])
+
+    const openPlayground = (_code, pid) => {
+        if navigate {
+            navigate("/playground?preset=" + (pid || "upquery-agg"))
+        }
+    }
+
+    const renderWidget = (widget) => {
+        if !widget || widget.kind !== "code-with-output" { return null }
+        return <CodeBlock
+            title={widget.codeTitle}
+            lang={widget.codeLang}
+            code={widget.code}
+            runnable={widget.runnable}
+            onRun={widget.runnable ? openPlayground : undefined}
+        />
+    }
+
     return <DocsLayout
-        chapters={ORM_GUIDE_CHAPTERS}
+        chapters={layoutChapters}
         groups={ORM_GUIDE_GROUPS}
         activeSlug={active}
         docsBasePath="/guides"
         navigate={navigate}
         theme={theme}
+        asMain={false}
+        mainId="guides-article-content"
+        renderWidget={renderWidget}
         editUrl="https://github.com/KennethanCeyer/up.orm/edit/main/website/src/data/guides.upx"
         issueUrl="https://github.com/KennethanCeyer/up.orm/issues/new"
         sidebarFooter={<div style={{ marginTop: "16px", paddingTop: "12px", borderTop: "1px solid var(--border-subtle)" }}>

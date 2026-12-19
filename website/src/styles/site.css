@@ -26,6 +26,35 @@
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
+/* Canonical bar chart tokens matching repos/up/website/src/styles/global.css */
+:root {
+  --bar-primary: #101216;
+  --bar-secondary: #a1a1aa;
+  --bar-track: #f0f0f2;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bar-primary: #ffffff;
+    --bar-secondary: #52525b;
+    --bar-track: #18181b;
+  }
+}
+
+html[data-theme="light"],
+[data-theme="light"] {
+  --bar-primary: #101216;
+  --bar-secondary: #a1a1aa;
+  --bar-track: #f0f0f2;
+}
+
+html[data-theme="dark"],
+[data-theme="dark"] {
+  --bar-primary: #ffffff;
+  --bar-secondary: #52525b;
+  --bar-track: #18181b;
+}
+
 /* Skip-to-Content accessible link */
 .skip-to-content {
   position: fixed;

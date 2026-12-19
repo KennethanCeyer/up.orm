@@ -52,20 +52,73 @@ export const ORM_PLAYGROUND_PRESETS = [
             ["Grace", "1820.50", "2"],
             ["Linus", "1250.00", "2"]
         ],
-        code: `users = DbTable<User>(db, "users")
-orders = DbTable<Order>(db, "orders")
-payments = DbTable<Payment>(db, "payments")
-minTotal = 1000.0
+        code: `import reflect
+import { DbTable, SqlValue, dbSqlite, schemaFromTypeInfo, sqlBool, sqlFloat, sqlInt, sqlStr } from up.orm
 
-report = from u in users
-    join o in orders on u.id == o.userId
-    left join p in payments on o.id == p.orderId
-    where u.active == true
-    group o by u.userName into g
-    having g.sum(x => x.total) > minTotal
-    orderby g.sum(x => x.total) desc
-    skip 0 take 20
-    select (g.key, g.sum(x => x.total), g.count())`
+@table("users")
+class User {
+    @id(auto = true) id: int
+    @column("user_name", type = "varchar(120)", nullable = false) userName: str
+    active: bool
+    func init() { this.id = 0; this.userName = ""; this.active = true }
+}
+
+@table("orders")
+class Order {
+    @id(auto = true) id: int
+    @foreignKey(ref = "users.id", onDelete = "CASCADE") userId: int
+    total: float
+    func init() { this.id = 0; this.userId = 0; this.total = 0.0 }
+}
+
+@table("payments")
+class Payment {
+    @id(auto = true) id: int
+    @foreignKey(ref = "orders.id", onDelete = "CASCADE") orderId: int
+    settled: bool
+    func init() { this.id = 0; this.orderId = 0; this.settled = true }
+}
+
+func main() {
+    db = dbSqlite(":memory:")
+    db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<User>()))
+    db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<Order>()))
+    db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<Payment>()))
+    db.syncSchema()
+
+    for pair in [("Alice", [900.0, 850.0, 700.0]), ("Grace", [1020.5, 800.0]), ("Linus", [750.0, 500.0])] {
+        u = Map<str, SqlValue>(); u["userName"] = sqlStr(pair.0); u["active"] = sqlBool(true)
+        uid = db.insert("users", u).lastInsertId
+        for amt in pair.1 {
+            o = Map<str, SqlValue>(); o["userId"] = sqlInt(uid); o["total"] = sqlFloat(amt)
+            oid = db.insert("orders", o).lastInsertId
+            p = Map<str, SqlValue>(); p["orderId"] = sqlInt(oid); p["settled"] = sqlBool(true)
+            _ = db.insert("payments", p)
+        }
+    }
+
+    users = DbTable<User>(db, "users")
+    orders = DbTable<Order>(db, "orders")
+    payments = DbTable<Payment>(db, "payments")
+    minTotal = 1000.0
+
+    report = from u in users
+        join o in orders on u.id == o.userId
+        left join p in payments on o.id == p.orderId
+        where u.active == true
+        group o by u.userName into g
+        having g.sum(x => x.total) > minTotal
+        orderby g.sum(x => x.total) desc
+        skip 0 take 20
+        select (g.key, g.sum(x => x.total), g.count())
+
+    rs = report.all()
+    for i in range(rs.rowCount()) {
+        r = rs.rows[i]
+        print(r.at(0).asStr(), "| spend:", r.at(1).asFloat(), "| orders:", r.at(2).asInt())
+    }
+    db.close()
+}`
     },
     {
         id: "models-ddl",
@@ -82,17 +135,30 @@ report = from u in users
             ["version", "BIGINT", "NO", "DEFAULT 1 (@version)"],
             ["deleted_at", "TIMESTAMPTZ", "YES", "@softDelete"]
         ],
-        code: `@table("users")
+        code: `import reflect
+import { SqlValue, col, dbSqlite, schemaFromTypeInfo, sqlStr } from up.orm
+
+@table("users")
 class User {
     @id(auto = true) id: int
     @unique @column("email", type = "varchar(180)", nullable = false) email: str
     @column("user_name", type = "varchar(120)", nullable = false) userName: str
     @version version: int
     @softDelete deletedAt: str?
+    func init() { this.id = 0; this.email = ""; this.userName = ""; this.version = 1 }
 }
 
-db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<User>()))
-db.syncSchema()`
+func main() {
+    meta = schemaFromTypeInfo(reflect.typeInfoJson<User>())
+    with dbSqlite(":memory:") as db {
+        db.registerTable(meta)
+        db.syncSchema()
+        u = Map<str, SqlValue>(); u["email"] = sqlStr("ada@uplang.dev"); u["userName"] = sqlStr("Ada")
+        id = db.insert("users", u).lastInsertId
+        saved = db.query("users").filter(col("id").eqInt(id)).one()
+        print("User:", saved.getStr("email"), "| version:", saved.getInt("version"))
+    }
+}`
     },
     {
         id: "constraints-composite",
@@ -110,21 +176,41 @@ db.syncSchema()`
             ["1", "NVME-2T", "25", "qty >= 0 (PASS)"],
             ["1", "NVME-2T (dup)", "25", "UniqueViolationError (BLOCKED)"]
         ],
-        code: `products = TableMeta("Product", "products")
-    .addColumn(ColumnMeta("tenantId", "tenant_id", SqlType.Int64, false))
-    .addColumn(ColumnMeta("sku", "sku", SqlType.Str, false))
-    .compositePrimaryKey(["tenant_id", "sku"])
-    .addIndex(exprIndex("idx_products_sku_lower", ["LOWER(\\"sku\\")"], false))
+        code: `import { ColumnMeta, SqlType, SqlValue, TableMeta, dbSqlite, exprIndex, sqlInt, sqlStr } from up.orm
 
-stock = TableMeta("Stock", "stock")
-    .addColumn(ColumnMeta("qty", "qty", SqlType.Int64, false).withCheck("qty >= 0"))
-    .addCompositeForeignKey(["tenant_id", "sku"], "products", ["tenant_id", "sku"], "CASCADE", "CASCADE")`
+func main() {
+    products = TableMeta("Product", "products")
+        .addColumn(ColumnMeta("tenantId", "tenant_id", SqlType.Int64, false))
+        .addColumn(ColumnMeta("sku", "sku", SqlType.Str, false))
+        .compositePrimaryKey(["tenant_id", "sku"])
+        .addIndex(exprIndex("idx_products_sku_lower", ["LOWER(\\"sku\\")"], false))
+
+    stock = TableMeta("Stock", "stock")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("tenantId", "tenant_id", SqlType.Int64, false))
+        .addColumn(ColumnMeta("sku", "sku", SqlType.Str, false))
+        .addColumn(ColumnMeta("qty", "qty", SqlType.Int64, false).withCheck("qty >= 0"))
+        .addCompositeForeignKey(["tenant_id", "sku"], "products", ["tenant_id", "sku"], "CASCADE", "CASCADE")
+
+    with dbSqlite(":memory:") as db {
+        db.registerTable(products)
+        db.registerTable(stock)
+        db.syncSchema()
+        p = Map<str, SqlValue>(); p["tenant_id"] = sqlInt(1); p["sku"] = sqlStr("NVME-2T")
+        _ = db.insert("products", p)
+        s = Map<str, SqlValue>(); s["tenant_id"] = sqlInt(1); s["sku"] = sqlStr("NVME-2T"); s["qty"] = sqlInt(25)
+        _ = db.insert("stock", s)
+        dupBlocked = false
+        try { _ = db.insert("products", p) } catch _ { dupBlocked = true }
+        print("Inserted stock qty=25 | Duplicate PK blocked:", dupBlocked)
+    }
+}`
     },
     {
         id: "relations-eager",
         label: "Eager Loading (0 N+1)",
         category: "Relations",
-        summary: "Load 100 users and 1,000 posts in exactly 2 batched SQL queries (or 1 LEFT JOIN via includeJoin) with zero N+1 loops.",
+        summary: "Load users and posts in exactly 2 batched SQL queries (or 1 LEFT JOIN via includeJoin) with zero N+1 loops.",
         metrics: "2 SQL queries for 1,100 rows | 0 N+1 | Verified by QuerySpy",
         params: [
             { pos: 1, expr: "u.active", value: "true", type: "bool" },
@@ -136,13 +222,37 @@ stock = TableMeta("Stock", "stock")
             ["2", "Bob", "10 posts hydrated", "(1 users + 1 batch IN)"],
             ["3", "Carol", "10 posts hydrated", "0 N+1"]
         ],
-        code: `with spy(db) as s {
-    users = db.query("users")
-        .filter(col("active").eqBool(true))
-        .include("posts")
-        .allWithRelations()
-    s.expectQueryCount(2)
-    s.expectNoNPlusOne()
+        code: `import { ColumnMeta, RelationKind, RelationMeta, SqlType, SqlValue, TableMeta, col, dbSqlite, spy, sqlBool, sqlInt, sqlStr } from up.orm
+
+func main() {
+    users = TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("name", "name", SqlType.Str, false))
+        .addColumn(ColumnMeta("active", "active", SqlType.Bool, false))
+        .addRelation(RelationMeta("posts", RelationKind.HasMany, "Post", "posts", "id", "user_id"))
+
+    posts = TableMeta("Post", "posts")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64, false).references("users", "id", "CASCADE"))
+        .addColumn(ColumnMeta("title", "title", SqlType.Str, false))
+
+    with dbSqlite(":memory:") as db {
+        db.registerTable(users); db.registerTable(posts); db.syncSchema()
+        for uname in ["Alice", "Bob", "Carol"] {
+            u = Map<str, SqlValue>(); u["name"] = sqlStr(uname); u["active"] = sqlBool(true)
+            uid = db.insert("users", u).lastInsertId
+            for n in [1, 2] {
+                p = Map<str, SqlValue>(); p["user_id"] = sqlInt(uid); p["title"] = sqlStr(uname + " #" + str(n))
+                _ = db.insert("posts", p)
+            }
+        }
+        with spy(db) as s {
+            rows = db.query("users").filter(col("active").eqBool(true)).include("posts").allWithRelations()
+            s.expectQueryCount(2)
+            s.expectNoNPlusOne()
+            print("Users:", len(rows), "| Alice posts:", len(rows[0].relation("posts")), "| Queries:", s.count())
+        }
+    }
 }`
     },
     {
@@ -160,13 +270,37 @@ stock = TableMeta("Stock", "stock")
             ["core", "2", "0", "400", "free"],
             ["core", "3", "500", "600", "pro"]
         ],
-        code: `deals = db.query("deals", "d")
-    .select(["d.team", "d.day"])
-    .selectExpr(fnSum(col("d.amount")).filterWhere(col("d.stage").eqStr("won")).alias("won_total"))
-    .selectExpr(winSum(col("d.amount"), [col("d.team")], [col("d.day")], [SortDir.Asc])
-        .withFrame("ROWS BETWEEN 1 PRECEDING AND CURRENT ROW").alias("rolling_2d"))
-    .selectExpr(fnJsonExtract(col("d.meta"), "$.tier").alias("tier"))
-    .groupBy(["d.team", "d.day", "d.amount", "d.meta"])`
+        code: `import { ColumnMeta, SortDir, SqlType, SqlValue, TableMeta, col, dbSqlite, fnJsonExtract, fnSum, sqlInt, sqlStr, winSum } from up.orm
+
+func main() {
+    deals = TableMeta("Deal", "deals")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("team", "team", SqlType.Str, false))
+        .addColumn(ColumnMeta("day", "day", SqlType.Int64, false))
+        .addColumn(ColumnMeta("stage", "stage", SqlType.Str, false))
+        .addColumn(ColumnMeta("amount", "amount", SqlType.Int64, false))
+        .addColumn(ColumnMeta("meta", "meta", SqlType.Json, false))
+
+    with dbSqlite(":memory:") as db {
+        db.createTable(deals, true)
+        for item in [(1, "won", 300, "{\\"tier\\":\\"pro\\"}"), (2, "open", 100, "{\\"tier\\":\\"free\\"}"), (3, "won", 500, "{\\"tier\\":\\"pro\\"}")] {
+            r = Map<str, SqlValue>()
+            r["team"] = sqlStr("core"); r["day"] = sqlInt(item.0); r["stage"] = sqlStr(item.1)
+            r["amount"] = sqlInt(item.2); r["meta"] = sqlStr(item.3)
+            _ = db.insert("deals", r)
+        }
+        rs = db.query("deals", "d")
+            .select(["d.team", "d.day"])
+            .selectExpr(fnSum(col("d.amount")).filterWhere(col("d.stage").eqStr("won")).alias("won_total"))
+            .selectExpr(winSum(col("d.amount"), [col("d.team")], [col("d.day")], [SortDir.Asc])
+                .withFrame("ROWS BETWEEN 1 PRECEDING AND CURRENT ROW").alias("rolling_2d"))
+            .selectExpr(fnJsonExtract(col("d.meta"), "$.tier").alias("tier"))
+            .groupBy(["d.team", "d.day", "d.amount", "d.meta"])
+            .orderBy("d.day")
+            .all()
+        print("Rows:", rs.rowCount(), "| Day 3 rolling:", rs.rows[2].getInt("rolling_2d"), "| tier:", rs.rows[2].getStr("tier"))
+    }
+}`
     },
     {
         id: "upsert-lock",
@@ -183,14 +317,30 @@ stock = TableMeta("Stock", "stock")
         resultRows: [
             ["1", "alice@uplang.dev", "Alice", "1", "LOCKED (SKIP LOCKED)"]
         ],
-        code: `db.upsertCols("users", ["email", "user_name", "version"],
-    [sqlStr("alice@uplang.dev"), sqlStr("Alice"), sqlInt(1)],
-    ["email"], ["user_name"])
+        code: `import { ColumnMeta, SqlType, TableMeta, col, dbSqlite, sqlInt, sqlStr } from up.orm
 
-locked = db.query("users", "u")
-    .filter(col("u.email").eqStr("alice@uplang.dev"))
-    .forUpdate().skipLocked()
-    .first()`
+func main() {
+    users = TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("email", "email", SqlType.Str, false).unique())
+        .addColumn(ColumnMeta("userName", "user_name", SqlType.Str, false))
+        .addColumn(ColumnMeta("version", "version", SqlType.Int64, false).versioned())
+
+    with dbSqlite(":memory:") as db {
+        db.createTable(users, true)
+        _ = db.upsertCols("users", ["email", "user_name", "version"],
+            [sqlStr("alice@uplang.dev"), sqlStr("Alice"), sqlInt(1)],
+            ["email"], ["user_name"])
+        _ = db.upsertCols("users", ["email", "user_name", "version"],
+            [sqlStr("alice@uplang.dev"), sqlStr("Alice Updated"), sqlInt(1)],
+            ["email"], ["user_name"])
+        locked = db.query("users", "u")
+            .filter(col("u.email").eqStr("alice@uplang.dev"))
+            .forUpdate().skipLocked()
+            .one()
+        print("Upserted:", locked.getStr("email"), "->", locked.getStr("user_name"))
+    }
+}`
     },
     {
         id: "cursor-pagination",
@@ -207,10 +357,23 @@ locked = db.query("users", "u")
             ["22", "Event #22", "23", "true"],
             ["23", "Event #23", "23", "true"]
         ],
-        code: `page = db.query("events")
-    .select(["id", "title"])
-    .cursorPage("id", 3, sqlInt(20))
-print("Rows:", page.count(), "hasMore:", page.hasMore, "next:", page.nextCursor)`
+        code: `import { ColumnMeta, SqlType, SqlValue, TableMeta, dbSqlite, sqlInt, sqlStr } from up.orm
+
+func main() {
+    events = TableMeta("Event", "events")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("title", "title", SqlType.Str, false))
+
+    with dbSqlite(":memory:") as db {
+        db.createTable(events, true)
+        for i in range(1, 26) {
+            r = Map<str, SqlValue>(); r["title"] = sqlStr("Event #" + str(i))
+            _ = db.insert("events", r)
+        }
+        page = db.query("events").select(["id", "title"]).cursorPage("id", 3, sqlInt(20))
+        print("Rows:", page.count(), "| first:", page.rows.rows[0].getInt("id"), "| hasMore:", page.hasMore)
+    }
+}`
     },
     {
         id: "raw-sql-safety",
@@ -227,11 +390,28 @@ print("Rows:", page.count(), "hasMore:", page.hasMore, "next:", page.nextCursor)
             ["ORDER BY id; DROP TABLE users", "validateSortColumn() -> Error", "REJECTED"],
             ["$.a'); DROP TABLE--", "sanitizeJsonPath() -> Error", "REJECTED"]
         ],
-        code: `safeCol = validateSortColumn(userSortInput, ["id", "created_at", "total"])
-rows = db.rawQuery(
-    "SELECT id, email FROM users WHERE email = ? ORDER BY " + safeCol,
-    [sqlStr(untrustedInput)]
-)`
+        code: `import { ColumnMeta, SqlType, SqlValue, TableMeta, dbSqlite, sanitizeJsonPath, sqlStr, validateSortColumn } from up.orm
+
+func main() {
+    users = TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("email", "email", SqlType.Str, false))
+
+    with dbSqlite(":memory:") as db {
+        db.createTable(users, true)
+        u = Map<str, SqlValue>(); u["email"] = sqlStr("alice@uplang.dev")
+        _ = db.insert("users", u)
+
+        safeCol = validateSortColumn("id", ["id", "email"])
+        badSort = false
+        try { _ = validateSortColumn("id; DROP TABLE users", ["id", "email"]) } catch _ { badSort = true }
+        badJson = false
+        try { _ = sanitizeJsonPath("$.a'); DROP TABLE users--") } catch _ { badJson = true }
+
+        rs = db.rawQuery("SELECT id, email FROM users WHERE email = ? ORDER BY " + safeCol, [sqlStr("' OR '1'='1")])
+        print("SQLi rows:", rs.rowCount(), "| badSort blocked:", badSort, "| badJson blocked:", badJson)
+    }
+}`
     },
     {
         id: "tx-savepoint",
@@ -249,15 +429,30 @@ rows = db.rawQuery(
             ["2. Nested SP", "SAVEPOINT sp_bonus -> ROLLBACK TO sp_bonus", "Temp row discarded"],
             ["3. Commit", "COMMIT", "1 row persisted"]
         ],
-        code: `with db.tx(IsolationLevel.Serializable) as tx {
-    _ = tx.insert("accounts", aliceRow)
-    try {
-        with tx.savepointScope("sp_bonus") as sp {
-            _ = tx.insert("accounts", tempRow)
-            throw Error(1, "rollback inner only")
+        code: `import { ColumnMeta, IsolationLevel, SqlType, SqlValue, TableMeta, dbSqlite, sqlInt, sqlStr } from up.orm
+
+func main() {
+    accounts = TableMeta("Account", "accounts")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("owner", "owner", SqlType.Str, false))
+        .addColumn(ColumnMeta("balance", "balance", SqlType.Int64, false))
+
+    with dbSqlite(":memory:") as db {
+        db.createTable(accounts, true)
+        with db.tx(IsolationLevel.Serializable) as tx {
+            a = Map<str, SqlValue>(); a["owner"] = sqlStr("Alice"); a["balance"] = sqlInt(1000)
+            _ = tx.insert("accounts", a)
+            try {
+                with tx.savepointScope("sp_bonus") as _ {
+                    b = Map<str, SqlValue>(); b["owner"] = sqlStr("Temp"); b["balance"] = sqlInt(50)
+                    _ = tx.insert("accounts", b)
+                    throw Error(1, "rollback inner savepoint")
+                }
+            } catch _ {}
+            tx.commit()
         }
-    } catch _ {}
-    tx.commit()
+        print("Committed accounts:", db.query("accounts").count())
+    }
 }`
     },
     {
@@ -273,15 +468,28 @@ rows = db.rawQuery(
         resultRows: [
             ["SEARCH orders USING INDEX idx_orders_user (user_id=?)", "true", "false", "0.06 ms"]
         ],
-        code: `db.setQueryTimeoutMs(2500)
-db.setMaskSensitiveParams(true)
-db.onSlowQuery(100, (ev) => print("SLOW:", ev.durationUs, "us", ev.sql))
+        code: `import { ColumnMeta, IndexMeta, SqlType, SqlValue, TableMeta, col, dbSqlite, sqlInt } from up.orm
 
-plan = db.query("orders", "o")
-    .filter(col("o.user_id").eqInt(42))
-    .timeout(500)
-    .explainAnalyze()
-print("Uses index:", plan.usesIndex(), "| Full scan:", plan.usesFullTableScan())`
+func main() {
+    orders = TableMeta("Order", "orders")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("userId", "user_id", SqlType.Int64, false))
+        .addIndex(IndexMeta("idx_orders_user", ["user_id"], false))
+
+    with dbSqlite(":memory:") as db {
+        db.createTable(orders, true)
+        db.setQueryTimeoutMs(2500)
+        db.setMaskSensitiveParams(true)
+        o = Map<str, SqlValue>(); o["user_id"] = sqlInt(42)
+        _ = db.insert("orders", o)
+
+        plan = db.query("orders", "o")
+            .filter(col("o.user_id").eqInt(42))
+            .timeout(500)
+            .explain()
+        print("Uses index:", plan.usesIndex(), "| Full scan:", plan.usesFullTableScan())
+    }
+}`
     },
     {
         id: "schema-diff",
@@ -296,9 +504,26 @@ print("Uses index:", plan.usesIndex(), "| Full scan:", plan.usesFullTableScan())
             ["CREATE INDEX idx_users_plan (plan)", "SAFE", "CONCURRENTLY on PG"],
             ["DROP COLUMN users.legacy_code", "DESTRUCTIVE", "Blocked unless allowDestructive"]
         ],
-        code: `diff = diffSchemaGraphs(v1Graph, v2Graph)
-plan = compileDiffDdl(diff, DialectKind.Postgres, DdlOptions(allowDestructive = false, concurrently = true))
-erd = exportErdMermaid(v2Graph)`
+        code: `import { ColumnMeta, DdlOptions, DialectKind, IndexMeta, SchemaGraph, SqlType, TableMeta, compileDiffDdl, diffSchemaGraphs, exportErdMermaid } from up.orm
+
+func main() {
+    v1 = TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("email", "email", SqlType.Str, false))
+
+    v2 = TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("email", "email", SqlType.Str, false))
+        .addColumn(ColumnMeta("plan", "plan", SqlType.Str, true))
+        .addIndex(IndexMeta("idx_users_plan", ["plan"], false))
+
+    g1 = SchemaGraph("v1", DialectKind.Postgres, [v1])
+    g2 = SchemaGraph("v2", DialectKind.Postgres, [v2])
+    diff = diffSchemaGraphs(g1, g2)
+    plan = compileDiffDdl(diff, DialectKind.Postgres, DdlOptions(allowDestructive = false, concurrently = true))
+    erd = exportErdMermaid(g2)
+    print("UP DDL ops:", len(plan.upSql), "| ERD valid:", erd.startsWith("erDiagram"))
+}`
     },
     {
         id: "testing-spy",
@@ -316,14 +541,30 @@ erd = exportErdMermaid(v2Graph)`
             ["spy.expectNoNPlusOne()", "0 repeated patterns", "PASS"],
             ["isolatedTx rollback", "0 leaked rows", "PASS"]
         ],
-        code: `db = inMemoryDb(true, [usersTable])
-with isolatedTx(db) as _ {
-    _ = db.insert("users", draftRow)
-}
-with spy(db) as s {
-    rows = db.query("users").orderBy("id").all()
-    s.expectQueryCount(1)
-    s.expectNoNPlusOne()
+        code: `import { ColumnMeta, SqlType, SqlValue, TableMeta, inMemoryDb, isolatedTx, spy, sqlStr } from up.orm
+
+func main() {
+    users = TableMeta("User", "users")
+        .addColumn(ColumnMeta("id", "id", SqlType.Int64, false).primaryKey(true))
+        .addColumn(ColumnMeta("email", "email", SqlType.Str, false))
+
+    with inMemoryDb(true, [users]) as db {
+        seed = Map<str, SqlValue>(); seed["email"] = sqlStr("dev_1@test.local")
+        _ = db.insert("users", seed)
+
+        with isolatedTx(db) as _ {
+            draft = Map<str, SqlValue>(); draft["email"] = sqlStr("draft@test.local")
+            _ = db.insert("users", draft)
+        }
+
+        with spy(db) as s {
+            rs = db.query("users").orderBy("id").all()
+            s.expectQueryCount(1)
+            s.expectParameterized()
+            s.expectNoNPlusOne()
+            print("Rows after rollback:", rs.rowCount(), "| Queries:", s.count())
+        }
+    }
 }`
     }
 ]
@@ -585,6 +826,22 @@ export const SAMPLE_ERD_MERMAID = `erDiagram
     users ||--o{ orders : "hasMany"
     orders ||--o{ order_items : "hasMany"
     orders ||--o{ payments : "hasMany"`
+
+export func inferPresetIdFromCode(source) {
+    const s = String(source || "")
+    if s.indexOf("explain") >= 0 || s.indexOf("onSlowQuery") >= 0 || s.indexOf("setQueryTimeoutMs") >= 0 { return "explain-timeout" }
+    if s.indexOf("savepointScope") >= 0 || s.indexOf("IsolationLevel") >= 0 { return "tx-savepoint" }
+    if s.indexOf("cursorPage") >= 0 || s.indexOf("streamCursor") >= 0 { return "cursor-pagination" }
+    if s.indexOf("diffSchemaGraphs") >= 0 || s.indexOf("Migrator") >= 0 || s.indexOf("exportErdMermaid") >= 0 { return "schema-diff" }
+    if s.indexOf("isolatedTx") >= 0 || s.indexOf("ModelFactory") >= 0 || s.indexOf("inMemoryDb") >= 0 { return "testing-spy" }
+    if s.indexOf("validateSortColumn") >= 0 || s.indexOf("sanitizeJsonPath") >= 0 { return "raw-sql-safety" }
+    if s.indexOf("filterWhere") >= 0 || s.indexOf("winSum") >= 0 { return "set-window-filter" }
+    if s.indexOf("upsertCols") >= 0 || s.indexOf("skipLocked") >= 0 { return "upsert-lock" }
+    if s.indexOf("compositePrimaryKey") >= 0 || s.indexOf("exprIndex") >= 0 { return "constraints-composite" }
+    if s.indexOf("allWithRelations") >= 0 || s.indexOf("RelationKind") >= 0 { return "relations-eager" }
+    if s.indexOf("schemaFromTypeInfo") >= 0 && s.indexOf("DbTable") < 0 { return "models-ddl" }
+    return "upquery-agg"
+}
 
 export func formatPresetRunOutput(presetId, dialectId) {
     const p = findOrmPreset(presetId)

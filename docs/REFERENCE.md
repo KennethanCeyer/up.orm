@@ -5479,11 +5479,40 @@ Fields:
 - `tableName: str`
 
 ```up
-```up
-users = DbTable<User>(db, "users")
-orders = DbTable<Order>(db, "orders")
-rs = (from u in users join o in orders on u.id == o.userId where u.active == true select (u.name, o.total)).all()
-```
+import reflect
+import { DbTable, SqlValue, dbSqlite, schemaFromTypeInfo, sqlBool, sqlFloat, sqlInt, sqlStr } from up.orm
+
+@table("users")
+class User {
+    @id(auto = true) id: int
+    @column("name", type = "varchar(120)", nullable = false) name: str
+    active: bool
+    func init() { this.id = 0; this.name = ""; this.active = true }
+}
+
+@table("orders")
+class Order {
+    @id(auto = true) id: int
+    @foreignKey(ref = "users.id", onDelete = "CASCADE") userId: int
+    total: float
+    func init() { this.id = 0; this.userId = 0; this.total = 0.0 }
+}
+
+func main() {
+    db = dbSqlite(":memory:")
+    db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<User>()))
+    db.registerTable(schemaFromTypeInfo(reflect.typeInfoJson<Order>()))
+    db.syncSchema()
+    u = Map<str, SqlValue>(); u["name"] = sqlStr("Alice"); u["active"] = sqlBool(true)
+    uid = db.insert("users", u).lastInsertId
+    o = Map<str, SqlValue>(); o["userId"] = sqlInt(uid); o["total"] = sqlFloat(1250.0)
+    _ = db.insert("orders", o)
+    users = DbTable<User>(db, "users")
+    orders = DbTable<Order>(db, "orders")
+    rs = (from u in users join o in orders on u.id == o.userId where u.active == true select (u.name, o.total)).all()
+    print(rs.one().at(0).asStr(), rs.one().at(1).asFloat())
+    db.close()
+}
 ```
 
 ### `DbTable.init`

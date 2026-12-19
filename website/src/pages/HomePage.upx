@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { mountTermrecPlayer } from '@kennethanceyer/termrec-player'
-import { AsciiHeroCanvas, CodeBlock, CopyButton, TermrecPlayer } from 'wrapup'
+import { AsciiHeroCanvas, CopyButton, TermrecPlayer } from 'wrapup'
 import { BenchmarkChart } from '../components/BenchmarkChart.upx'
+import { CodeBlock } from '../components/CodeBlock.upx'
 import { SponsorSection } from '../components/SponsorSection.upx'
 import { DEMO_CAST } from '../data/demo_cast.upx'
 import { SHOWCASE_EXAMPLES } from '../data/examples.upx'
@@ -153,7 +154,16 @@ export func HomePage({ navigate, theme }) {
                         </div>
                     </div>
                     <div style={{ minWidth: 0 }}>
-                        <CodeBlock title={activeEx.repoPath} lang="up" code={activeEx.code} />
+                        <CodeBlock
+                            title={activeEx.repoPath}
+                            lang="up"
+                            code={activeEx.code}
+                            output={activeEx.output}
+                            runnable={true}
+                            onRun={(_code, pid) => {
+                                if navigate { navigate("/playground?preset=" + (pid || "upquery-agg")) }
+                            }}
+                        />
                     </div>
                 </div>
             </div>

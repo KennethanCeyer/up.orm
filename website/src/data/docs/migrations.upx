@@ -43,19 +43,19 @@ func main() {
     m1 = Migration(
         "20260101_001",
         "create_users",
-        ["CREATE TABLE \"users\" (\"id\" INTEGER PRIMARY KEY AUTOINCREMENT, \"email\" TEXT NOT NULL UNIQUE)"],
-        ["DROP TABLE IF EXISTS \"users\""]
+        ["CREATE TABLE \\"users\\" (\\"id\\" INTEGER PRIMARY KEY AUTOINCREMENT, \\"email\\" TEXT NOT NULL UNIQUE)"],
+        ["DROP TABLE IF EXISTS \\"users\\""]
     )
     m2 = Migration(
         "20260102_002",
         "add_plan_and_index",
         [
-            "ALTER TABLE \"users\" ADD COLUMN \"plan\" TEXT NOT NULL DEFAULT 'free'",
-            "CREATE INDEX IF NOT EXISTS \"idx_users_plan\" ON \"users\" (\"plan\")"
+            "ALTER TABLE \\"users\\" ADD COLUMN \\"plan\\" TEXT NOT NULL DEFAULT 'free'",
+            "CREATE INDEX IF NOT EXISTS \\"idx_users_plan\\" ON \\"users\\" (\\"plan\\")"
         ],
         [
-            "DROP INDEX IF EXISTS \"idx_users_plan\"",
-            "ALTER TABLE \"users\" DROP COLUMN \"plan\""
+            "DROP INDEX IF EXISTS \\"idx_users_plan\\"",
+            "ALTER TABLE \\"users\\" DROP COLUMN \\"plan\\""
         ]
     )
 
@@ -190,7 +190,7 @@ func main() {
         db.createTable(v2, true)
         live = introspectDatabase(db)
         generated = generateUpModels(live)
-        print("Introspected tables:", len(live.tables), "| Contains @table(\"users\"):", generated.contains("@table(\"users\")"))
+        print("Introspected tables:", len(live.tables), "| Contains @table(\\"users\\"):", generated.contains("@table(\\"users\\")"))
     }
 }`
             },

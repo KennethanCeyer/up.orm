@@ -93,6 +93,7 @@ jobs:
           up lint src/ tests/ examples/ scripts/ benchmarks/
           up doc --coverage --check --min-coverage 100 src/
           node scripts/gen-docs.mjs --check
+          node scripts/gen-examples-data.mjs --check
           node benchmarks/gen_charts.mjs --check
           node scripts/gen-erd-assets.mjs --check
           node scripts/verify-doc-snippets.mjs

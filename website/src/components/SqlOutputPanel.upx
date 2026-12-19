@@ -1,4 +1,4 @@
-import { CodeBlock } from 'wrapup'
+import { CodeBlock } from './CodeBlock.upx'
 
 export func SqlOutputPanel({ sqlTitle, sql, params, stdoutTitle, stdout, tableHeaders, tableRows, caption }) {
     return <div className="orm-sql-output">

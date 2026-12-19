@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CodeBlock } from 'wrapup'
+import { CodeBlock } from './CodeBlock.upx'
 import {
     INLINE_DIALECT_IDS,
     compilePresetSql,

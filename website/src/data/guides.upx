@@ -287,7 +287,7 @@ func main() {
 
     with dbSqlite(":memory:") as db {
         mig = Migrator(db)
-        _ = mig.add(Migration("20260101_001", "init", [db.dialect().compileCreateTable(v1, true)], ["DROP TABLE IF EXISTS \"items\""]))
+        _ = mig.add(Migration("20260101_001", "init", [db.dialect().compileCreateTable(v1, true)], ["DROP TABLE IF EXISTS \\"items\\""]))
         _ = mig.add(Migration("20260102_002", "drop_legacy_add_sku", plan.upSql, plan.downSql))
         _ = mig.migrateUp()
         live = introspectDatabase(db)

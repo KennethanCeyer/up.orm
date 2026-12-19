@@ -397,11 +397,15 @@ function parseDocLines(rawLines) {
     }
   }
 
+  let example = exampleLines.join("\n").trim();
+  if (example.startsWith("```")) {
+    example = example.replace(/^```[a-zA-Z0-9_-]*\s*\n?/, "").replace(/\n?```\s*$/, "").trim();
+  }
   return {
     summary: summaryParts.join(" "),
     params,
     returns,
-    example: exampleLines.join("\n").trim()
+    example
   };
 }
 

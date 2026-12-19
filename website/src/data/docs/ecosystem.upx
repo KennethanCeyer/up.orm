@@ -81,10 +81,10 @@ func main() {
             .filter(col("revenue").gtFloat(95.0))
             .orderByDesc("revenue")
             .eachRow((rd: RowReader) => {
-                items.push("{\"id\":" + str(rd.intAt(0)) + ",\"region\":\"" + rd.strAt(1) + "\",\"revenue\":" + str(rd.floatAt(2)) + "}")
+                items.push("{\\"id\\":" + str(rd.intAt(0)) + ",\\"region\\":\\"" + rd.strAt(1) + "\\",\\"revenue\\":" + str(rd.floatAt(2)) + "}")
             })
 
-        apiJson = "{\"ok\":true,\"count\":" + str(len(items)) + ",\"data\":[" + items.join(",") + "]}"
+        apiJson = "{\\"ok\\":true,\\"count\\":" + str(len(items)) + ",\\"data\\":[" + items.join(",") + "]}"
         print("CSV rows:", len(csvLines) - 1, "| uplift JSON items:", len(items), "| valid JSON:", json.parse(apiJson) != nil)
     }
 }`

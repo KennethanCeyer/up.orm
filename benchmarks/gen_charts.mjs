@@ -35,13 +35,13 @@ function fmtMb(v) {
   return `${Number(v).toFixed(1)} MiB`;
 }
 
-// Restrained monochrome + UpLight palette (zero rainbow colors)
+// Canonical up flat monochrome palette (zero chromatic accents, zero drop shadows)
 const ENGINE_STYLES = {
-  "up.orm": { key: "up.orm", label: "up.orm (-O3)", group: "up", highlight: true, dark: "#ffffff", light: "#111111" },
+  "up.orm": { key: "up.orm", label: "up.orm (-O3)", group: "up", highlight: true, dark: "#ffffff", light: "#101216" },
   diesel: { key: "diesel", label: "Diesel (Rust)", group: "native", highlight: false, dark: "#a1a1aa", light: "#52525b" },
   gorm: { key: "gorm", label: "GORM (Go)", group: "native", highlight: false, dark: "#71717a", light: "#71717a" },
   drizzle: { key: "drizzle", label: "Drizzle (Node)", group: "scripted", highlight: false, dark: "#52525b", light: "#a1a1aa" },
-  sqlalchemy: { key: "sqlalchemy", label: "SQLAlchemy 2.0", group: "scripted", highlight: false, dark: "#3f3f46", light: "#c4c4cc" }
+  sqlalchemy: { key: "sqlalchemy", label: "SQLAlchemy 2.0", group: "scripted", highlight: false, dark: "#3f3f46", light: "#d4d4d8" }
 };
 
 const WORKLOADS = [
@@ -97,10 +97,10 @@ function activeEngines(data) {
 function buildSvg(data, theme) {
   const isDark = theme === "dark";
   const bg = isDark ? "#000000" : "#ffffff";
-  const surface = isDark ? "#0d0d0d" : "#fafafa";
-  const border = isDark ? "#222226" : "#e4e4e7";
-  const fg = isDark ? "#ffffff" : "#111111";
-  const muted = isDark ? "#8c8c8c" : "#666666";
+  const surface = isDark ? "#111111" : "#fafafa";
+  const border = isDark ? "#262626" : "#eaeaea";
+  const fg = isDark ? "#ffffff" : "#101216";
+  const muted = isDark ? "#a1a1aa" : "#52525b";
   const track = isDark ? "#18181b" : "#f0f0f2";
 
   const env = data.environment || {};

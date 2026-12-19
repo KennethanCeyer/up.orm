@@ -135,6 +135,13 @@ class CdpClient {
     this.listeners.get(method).push(fn);
   }
 
+  off(method, fn) {
+    const list = this.listeners.get(method);
+    if (!list) return;
+    const idx = list.indexOf(fn);
+    if (idx >= 0) list.splice(idx, 1);
+  }
+
   send(method, params = {}) {
     const id = ++this.id;
     return new Promise((resolve, reject) => {
@@ -245,10 +252,21 @@ function discoverRoutesFromSitemap() {
 async function waitForPageLoad(cdp, url) {
   let loadedResolve;
   const loaded = new Promise((r) => { loadedResolve = r; });
-  cdp.on("Page.loadEventFired", () => loadedResolve());
-  await cdp.send("Page.navigate", { url });
-  await Promise.race([loaded, new Promise((r) => setTimeout(r, 8000))]);
-  await new Promise((r) => setTimeout(r, 260));
+  const onDom = () => loadedResolve();
+  cdp.on("Page.domContentEventFired", onDom);
+  try {
+    await cdp.send("Page.navigate", { url });
+    await Promise.race([loaded, new Promise((r) => setTimeout(r, 3000))]);
+    const deadline = Date.now() + 4000;
+    while (Date.now() < deadline) {
+      const hydrated = await cdp.eval(`Boolean(document.documentElement && document.documentElement.getAttribute("data-theme") && document.getElementById("root") && document.getElementById("root").innerHTML.length > 200)`);
+      if (hydrated) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    await new Promise((r) => setTimeout(r, 80));
+  } finally {
+    cdp.off("Page.domContentEventFired", onDom);
+  }
 }
 
 async function main() {
@@ -296,6 +314,33 @@ async function main() {
   }
   if (!hasFocusVisible) failures.push("Built CSS missing :focus-visible rules");
   if (!hasReducedMotion) failures.push("Built CSS missing prefers-reduced-motion rules");
+
+  // Strict monochrome audit across all chart & diagram SVGs in dist/assets/
+  for (const svgName of [
+    "bench_dark.svg", "bench_light.svg",
+    "diff_dark.svg", "diff_light.svg",
+    "erd_dark.svg", "erd_light.svg"
+  ]) {
+    const svgPath = path.join(distDir, "assets", svgName);
+    if (!fs.existsSync(svgPath)) {
+      failures.push(`Missing dist/assets/${svgName}`);
+      continue;
+    }
+    const txt = fs.readFileSync(svgPath, "utf8");
+    const hexes = [...new Set(txt.match(/#[0-9a-fA-F]{3,8}\b/g) || [])];
+    const nonMono = hexes.filter((h) => {
+      let s = h.slice(1);
+      if (s.length === 3) s = s[0] + s[0] + s[1] + s[1] + s[2] + s[2];
+      if (s.length !== 6) return true;
+      const r = parseInt(s.slice(0, 2), 16);
+      const g = parseInt(s.slice(2, 4), 16);
+      const b = parseInt(s.slice(4, 6), 16);
+      return Math.max(r, g, b) - Math.min(r, g, b) > 12;
+    });
+    if (nonMono.length > 0) {
+      failures.push(`Off-palette chromatic colors in dist/assets/${svgName}: ${nonMono.join(", ")}`);
+    }
+  }
 
   const chromeBin = findChromeBinary();
   console.log(`[verify-web] Launching headless Chromium: ${chromeBin}`);
@@ -602,6 +647,50 @@ async function main() {
       if (!diagOk) failures.push(`${diagSpec.path}: expected diagram ${diagSpec.expectSrc}*.svg to render with naturalWidth >= 800`);
     }
     console.log("[verify-web] Real ERD & Schema Diff SVG diagrams rendered cleanly");
+
+    // 8c. Run button + verified .code-output + live Run/Re-run/Reset verification across ALL 6 page types
+    const runnableRoutes = [
+      { path: "/", expectOut: "Driver: sqlite3" },
+      { path: "/docs/relations", expectOut: "Users: 3" },
+      { path: "/guides/quickstart", expectOut: "Customer: Alice" },
+      { path: "/reference/upquery", expectOut: "Alice 1250" },
+      { path: "/examples", expectOut: "Driver: sqlite3" },
+      { path: "/playground", expectOut: "Alice | spend:" }
+    ];
+    for (const rr of runnableRoutes) {
+      await waitForPageLoad(cdp, `${baseUrl}${rr.path}`);
+      const runCheck = await cdp.eval(`(async () => {
+        const verifiedPre = document.querySelector(".code-output-verified .code-output-pre");
+        const verifiedText = verifiedPre ? verifiedPre.textContent || "" : "";
+        const runBtn = document.querySelector(".code-run-btn");
+        if (!runBtn) return { ok: false, reason: "missing .code-run-btn" };
+        runBtn.click();
+        await new Promise((r) => setTimeout(r, 120));
+        const liveBox = document.querySelector(".code-output-live");
+        const liveText = liveBox ? (liveBox.querySelector(".code-output-pre")?.textContent || "") : "";
+        const timeText = liveBox ? (liveBox.querySelector(".code-output-time")?.textContent || "") : "";
+        const hasRerun = Boolean(liveBox && Array.from(liveBox.querySelectorAll("button")).some((b) => b.textContent.includes("Re-run")));
+        const resetBtn = liveBox ? Array.from(liveBox.querySelectorAll("button")).find((b) => b.textContent.includes("Reset")) : null;
+        let resetWorked = false;
+        if (resetBtn) {
+          resetBtn.click();
+          await new Promise((r) => setTimeout(r, 80));
+          resetWorked = Boolean(document.querySelector(".code-output-verified") && !document.querySelector(".code-output-live"));
+        }
+        return {
+          ok: verifiedText.includes(${JSON.stringify(rr.expectOut)}) && liveText.includes(${JSON.stringify(rr.expectOut)}) && timeText.includes("ms") && hasRerun && resetWorked,
+          verifiedHas: verifiedText.includes(${JSON.stringify(rr.expectOut)}),
+          liveHas: liveText.includes(${JSON.stringify(rr.expectOut)}),
+          timeText,
+          hasRerun,
+          resetWorked
+        };
+      })()`);
+      if (!runCheck || !runCheck.ok) {
+        failures.push(`${rr.path}: CodeBlock Run + verified/live output check failed: ${JSON.stringify(runCheck)}`);
+      }
+    }
+    console.log(`[verify-web] Run button + verified/live .code-output + Re-run/Reset verified across all ${runnableRoutes.length} page types`);
 
     // 9. Responsive 0px horizontal overflow at 320x568, 375x812, and 768x1024
     for (const vp of [

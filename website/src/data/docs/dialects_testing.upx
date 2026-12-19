@@ -168,7 +168,7 @@ func main() {
         row["secretPayload"] = sqlStr("sk_live_confidential_99")
         id = db.insert("documents", row).lastInsertId
 
-        raw = db.rawQuery("SELECT \"secret_payload\" FROM \"documents\" WHERE \"id\" = ?", [sqlInt(id)]).one()
+        raw = db.rawQuery("SELECT \\"secret_payload\\" FROM \\"documents\\" WHERE \\"id\\" = ?", [sqlInt(id)]).one()
         dec = db.query("documents").filter(col("id").eqInt(id)).one()
         print("Stored encrypted:", !raw.at(0).asStr().contains("sk_live"), "| Decrypted:", dec.getStr("secret_payload"))
 

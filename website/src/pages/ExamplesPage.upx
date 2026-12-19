@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { CodeBlock, CopyButton } from 'wrapup'
+import { CopyButton } from 'wrapup'
+import { CodeBlock } from '../components/CodeBlock.upx'
 import { SHOWCASE_EXAMPLES } from '../data/examples.upx'
 
 export func ExamplesPage({ navigate }) {
@@ -101,7 +102,16 @@ export func ExamplesPage({ navigate }) {
                         </div>
                     </div>
 
-                    {codeOpen && <CodeBlock title={ex.repoPath} lang="up" code={ex.code} />}
+                    {codeOpen && <CodeBlock
+                        title={ex.repoPath}
+                        lang="up"
+                        code={ex.code}
+                        output={ex.output}
+                        runnable={true}
+                        onRun={(_code, pid) => {
+                            if navigate { navigate("/playground?preset=" + (pid || "upquery-agg")) }
+                        }}
+                    />}
                 </article>
             })}
         </div>

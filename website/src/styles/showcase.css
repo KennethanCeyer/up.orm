@@ -388,21 +388,21 @@
 }
 
 .eco-chart-track {
-    height: 14px;
+    height: 18px;
     border-radius: 3px;
-    background: var(--bg-elevated);
+    background: var(--bar-track);
     overflow: hidden;
 }
 
 .eco-chart-fill {
     height: 100%;
     border-radius: 3px;
-    background: var(--text-tertiary);
-    transition: width 200ms ease;
+    background: var(--bar-secondary);
+    transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .eco-chart-row.is-highlight .eco-chart-fill {
-    background: var(--accent);
+    background: var(--bar-primary);
 }
 
 .eco-chart-val {
@@ -966,6 +966,24 @@
     gap: 10px;
     margin-top: auto;
     padding-top: 8px;
+}
+
+.code-output-verified .code-output-bar {
+    background: var(--bg-subtle);
+}
+
+.code-output-live .code-output-bar {
+    background: var(--bg-subtle);
+}
+
+.code-run-btn {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.code-output-pre {
+    white-space: pre-wrap;
+    word-break: break-word;
 }
 
 /* Prevent SegmentedControl / wrapup tables from overflowing narrow viewports */

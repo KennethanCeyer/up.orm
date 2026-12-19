@@ -87,6 +87,21 @@ jobs:
             "gs://uplang-web-prod-sites/manifests/orm.json" \
             --project="uplang-web-prod" \
             --cache-control="no-cache"
+      - name: Verify live orm.uplang.dev bundle parity
+        run: |
+          set -euo pipefail
+          EXPECTED_BUNDLE=$(grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' website/dist/index.html | head -n 1)
+          echo "Expected live bundle: ${EXPECTED_BUNDLE}"
+          for i in 1 2 3 4 5; do
+            LIVE_HTML=$(curl -fsSL "https://orm.uplang.dev/?cb=$(date +%s)")
+            if printf '%s' "${LIVE_HTML}" | grep -q "${EXPECTED_BUNDLE}"; then
+              echo "Verified live orm.uplang.dev serves ${EXPECTED_BUNDLE}"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "ERROR: https://orm.uplang.dev/ does not serve ${EXPECTED_BUNDLE}"
+          exit 1
 
   deploy-pages:
     needs: build

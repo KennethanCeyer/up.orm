@@ -1,198 +1,198 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 864" width="940" height="864" role="img" aria-label="up.orm vs Diesel, GORM, Drizzle, SQLAlchemy SQLite 3 WAL Benchmarks">
-<rect width="940" height="864" rx="10" fill="#ffffff" stroke="#e4e4e7" stroke-width="1" />
-<text x="28" y="36" fill="#111111" font-family="'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif" font-size="18" font-weight="700">up.orm (-O3) vs Diesel, GORM, Drizzle, SQLAlchemy — SQLite 3 WAL</text>
-<text x="28" y="57" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="11">GCP n2-standard-8 (Intel Ice Lake, 8 vCPU, 31.3 GB RAM) | SQLite 3 WAL | Median of 5 isolated runs (lower is better)</text>
-<rect x="28.0" y="70" width="10" height="10" rx="2" fill="#111111" />
-<text x="43.0" y="79" fill="#111111" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10.5" font-weight="700">up.orm (-O3)</text>
+<rect width="940" height="864" rx="10" fill="#ffffff" stroke="#eaeaea" stroke-width="1" />
+<text x="28" y="36" fill="#101216" font-family="'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif" font-size="18" font-weight="700">up.orm (-O3) vs Diesel, GORM, Drizzle, SQLAlchemy — SQLite 3 WAL</text>
+<text x="28" y="57" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="11">GCP n2-standard-8 (Intel Ice Lake, 8 vCPU, 31.3 GB RAM) | SQLite 3 WAL | Median of 5 isolated runs (lower is better)</text>
+<rect x="28.0" y="70" width="10" height="10" rx="2" fill="#101216" />
+<text x="43.0" y="79" fill="#101216" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10.5" font-weight="700">up.orm (-O3)</text>
 <rect x="140.8" y="70" width="10" height="10" rx="2" fill="#52525b" />
-<text x="155.8" y="79" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10.5" font-weight="400">Diesel (Rust)</text>
+<text x="155.8" y="79" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10.5" font-weight="400">Diesel (Rust)</text>
 <rect x="260.5" y="70" width="10" height="10" rx="2" fill="#71717a" />
-<text x="275.5" y="79" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10.5" font-weight="400">GORM (Go)</text>
+<text x="275.5" y="79" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10.5" font-weight="400">GORM (Go)</text>
 <rect x="352.6" y="70" width="10" height="10" rx="2" fill="#a1a1aa" />
-<text x="367.6" y="79" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10.5" font-weight="400">Drizzle (Node)</text>
-<rect x="479.2" y="70" width="10" height="10" rx="2" fill="#c4c4cc" />
-<text x="494.2" y="79" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10.5" font-weight="400">SQLAlchemy 2.0</text>
-<rect x="28" y="98" width="433" height="171" rx="8" fill="#fafafa" stroke="#e4e4e7" stroke-width="1" />
-<text x="42" y="121" fill="#111111" font-family="'Pretendard', -apple-system, sans-serif" font-size="13" font-weight="600">PK Point Lookup (100k ops)</text>
-<text x="447" y="121" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="9.5">log10 scale</text>
-<text x="126" y="145.5" text-anchor="end" fill="#111111" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">up.orm</text>
+<text x="367.6" y="79" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10.5" font-weight="400">Drizzle (Node)</text>
+<rect x="479.2" y="70" width="10" height="10" rx="2" fill="#d4d4d8" />
+<text x="494.2" y="79" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10.5" font-weight="400">SQLAlchemy 2.0</text>
+<rect x="28" y="98" width="433" height="171" rx="8" fill="#fafafa" stroke="#eaeaea" stroke-width="1" />
+<text x="42" y="121" fill="#101216" font-family="'Pretendard', -apple-system, sans-serif" font-size="13" font-weight="600">PK Point Lookup (100k ops)</text>
+<text x="447" y="121" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="9.5">log10 scale</text>
+<text x="126" y="145.5" text-anchor="end" fill="#101216" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">up.orm</text>
 <rect x="134" y="134" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
-<rect x="134" y="134" width="141.4" height="15" rx="2.5" fill="#111111" />
-<text x="379.0" y="145.5" fill="#111111" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">213 ms</text>
-<text x="126" y="168.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">diesel</text>
+<rect x="134" y="134" width="141.4" height="15" rx="2.5" fill="#101216" />
+<text x="379.0" y="145.5" fill="#101216" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">213 ms</text>
+<text x="126" y="168.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">diesel</text>
 <rect x="134" y="157" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
 <rect x="134" y="157" width="140.7" height="15" rx="2.5" fill="#52525b" />
-<text x="379.0" y="168.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">208 ms</text>
-<text x="126" y="191.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">gorm</text>
+<text x="379.0" y="168.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">208 ms</text>
+<text x="126" y="191.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">gorm</text>
 <rect x="134" y="180" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
 <rect x="134" y="180" width="190.3" height="15" rx="2.5" fill="#71717a" />
-<text x="379.0" y="191.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">1,375 ms</text>
-<text x="126" y="214.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">drizzle</text>
+<text x="379.0" y="191.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">1,375 ms</text>
+<text x="126" y="214.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">drizzle</text>
 <rect x="134" y="203" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
 <rect x="134" y="203" width="179.5" height="15" rx="2.5" fill="#a1a1aa" />
-<text x="379.0" y="214.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">912 ms</text>
-<text x="126" y="237.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">sqlalchemy</text>
+<text x="379.0" y="214.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">912 ms</text>
+<text x="126" y="237.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">sqlalchemy</text>
 <rect x="134" y="226" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
-<rect x="134" y="226" width="237.0" height="15" rx="2.5" fill="#c4c4cc" />
-<text x="379.0" y="237.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">8,093 ms</text>
-<rect x="479" y="98" width="433" height="171" rx="8" fill="#fafafa" stroke="#e4e4e7" stroke-width="1" />
-<text x="493" y="121" fill="#111111" font-family="'Pretendard', -apple-system, sans-serif" font-size="13" font-weight="600">Bulk Insert (50k rows)</text>
-<text x="577" y="145.5" text-anchor="end" fill="#111111" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">up.orm</text>
+<rect x="134" y="226" width="237.0" height="15" rx="2.5" fill="#d4d4d8" />
+<text x="379.0" y="237.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">8,093 ms</text>
+<rect x="479" y="98" width="433" height="171" rx="8" fill="#fafafa" stroke="#eaeaea" stroke-width="1" />
+<text x="493" y="121" fill="#101216" font-family="'Pretendard', -apple-system, sans-serif" font-size="13" font-weight="600">Bulk Insert (50k rows)</text>
+<text x="577" y="145.5" text-anchor="end" fill="#101216" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">up.orm</text>
 <rect x="585" y="134" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
-<rect x="585" y="134" width="25.9" height="15" rx="2.5" fill="#111111" />
-<text x="830.0" y="145.5" fill="#111111" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">62.9 ms</text>
-<text x="577" y="168.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">diesel</text>
+<rect x="585" y="134" width="25.9" height="15" rx="2.5" fill="#101216" />
+<text x="830.0" y="145.5" fill="#101216" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">62.9 ms</text>
+<text x="577" y="168.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">diesel</text>
 <rect x="585" y="157" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
 <rect x="585" y="157" width="56.4" height="15" rx="2.5" fill="#52525b" />
-<text x="830.0" y="168.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">137 ms</text>
-<text x="577" y="191.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">gorm</text>
+<text x="830.0" y="168.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">137 ms</text>
+<text x="577" y="191.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">gorm</text>
 <rect x="585" y="180" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
 <rect x="585" y="180" width="74.1" height="15" rx="2.5" fill="#71717a" />
-<text x="830.0" y="191.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">180 ms</text>
-<text x="577" y="214.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">drizzle</text>
+<text x="830.0" y="191.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">180 ms</text>
+<text x="577" y="214.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">drizzle</text>
 <rect x="585" y="203" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
 <rect x="585" y="203" width="237.0" height="15" rx="2.5" fill="#a1a1aa" />
-<text x="830.0" y="214.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">575 ms</text>
-<text x="577" y="237.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">sqlalchemy</text>
+<text x="830.0" y="214.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">575 ms</text>
+<text x="577" y="237.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">sqlalchemy</text>
 <rect x="585" y="226" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
-<rect x="585" y="226" width="118.3" height="15" rx="2.5" fill="#c4c4cc" />
-<text x="830.0" y="237.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">287 ms</text>
-<rect x="28" y="285" width="433" height="171" rx="8" fill="#fafafa" stroke="#e4e4e7" stroke-width="1" />
-<text x="42" y="308" fill="#111111" font-family="'Pretendard', -apple-system, sans-serif" font-size="13" font-weight="600">3-Way JOIN + GroupBy + Having</text>
-<text x="126" y="332.5" text-anchor="end" fill="#111111" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">up.orm</text>
+<rect x="585" y="226" width="118.3" height="15" rx="2.5" fill="#d4d4d8" />
+<text x="830.0" y="237.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">287 ms</text>
+<rect x="28" y="285" width="433" height="171" rx="8" fill="#fafafa" stroke="#eaeaea" stroke-width="1" />
+<text x="42" y="308" fill="#101216" font-family="'Pretendard', -apple-system, sans-serif" font-size="13" font-weight="600">3-Way JOIN + GroupBy + Having</text>
+<text x="126" y="332.5" text-anchor="end" fill="#101216" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">up.orm</text>
 <rect x="134" y="321" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
-<rect x="134" y="321" width="230.1" height="15" rx="2.5" fill="#111111" />
-<text x="379.0" y="332.5" fill="#111111" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">679 ms</text>
-<text x="126" y="355.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">diesel</text>
+<rect x="134" y="321" width="230.1" height="15" rx="2.5" fill="#101216" />
+<text x="379.0" y="332.5" fill="#101216" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">679 ms</text>
+<text x="126" y="355.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">diesel</text>
 <rect x="134" y="344" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
 <rect x="134" y="344" width="195.4" height="15" rx="2.5" fill="#52525b" />
-<text x="379.0" y="355.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">576 ms</text>
-<text x="126" y="378.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">gorm</text>
+<text x="379.0" y="355.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">576 ms</text>
+<text x="126" y="378.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">gorm</text>
 <rect x="134" y="367" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
 <rect x="134" y="367" width="213.9" height="15" rx="2.5" fill="#71717a" />
-<text x="379.0" y="378.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">631 ms</text>
-<text x="126" y="401.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">drizzle</text>
+<text x="379.0" y="378.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">631 ms</text>
+<text x="126" y="401.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">drizzle</text>
 <rect x="134" y="390" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
 <rect x="134" y="390" width="185.1" height="15" rx="2.5" fill="#a1a1aa" />
-<text x="379.0" y="401.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">546 ms</text>
-<text x="126" y="424.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">sqlalchemy</text>
+<text x="379.0" y="401.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">546 ms</text>
+<text x="126" y="424.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">sqlalchemy</text>
 <rect x="134" y="413" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
-<rect x="134" y="413" width="237.0" height="15" rx="2.5" fill="#c4c4cc" />
-<text x="379.0" y="424.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">699 ms</text>
-<rect x="479" y="285" width="433" height="171" rx="8" fill="#fafafa" stroke="#e4e4e7" stroke-width="1" />
-<text x="493" y="308" fill="#111111" font-family="'Pretendard', -apple-system, sans-serif" font-size="13" font-weight="600">1:N Eager Load (2k + 20k, 0 N+1)</text>
-<text x="898" y="308" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="9.5">log10 scale</text>
-<text x="577" y="332.5" text-anchor="end" fill="#111111" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">up.orm</text>
+<rect x="134" y="413" width="237.0" height="15" rx="2.5" fill="#d4d4d8" />
+<text x="379.0" y="424.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">699 ms</text>
+<rect x="479" y="285" width="433" height="171" rx="8" fill="#fafafa" stroke="#eaeaea" stroke-width="1" />
+<text x="493" y="308" fill="#101216" font-family="'Pretendard', -apple-system, sans-serif" font-size="13" font-weight="600">1:N Eager Load (2k + 20k, 0 N+1)</text>
+<text x="898" y="308" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="9.5">log10 scale</text>
+<text x="577" y="332.5" text-anchor="end" fill="#101216" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">up.orm</text>
 <rect x="585" y="321" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
-<rect x="585" y="321" width="140.3" height="15" rx="2.5" fill="#111111" />
-<text x="830.0" y="332.5" fill="#111111" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">21.7 ms</text>
-<text x="577" y="355.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">diesel</text>
+<rect x="585" y="321" width="140.3" height="15" rx="2.5" fill="#101216" />
+<text x="830.0" y="332.5" fill="#101216" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">21.7 ms</text>
+<text x="577" y="355.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">diesel</text>
 <rect x="585" y="344" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
 <rect x="585" y="344" width="116.0" height="15" rx="2.5" fill="#52525b" />
-<text x="830.0" y="355.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">12.2 ms</text>
-<text x="577" y="378.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">gorm</text>
+<text x="830.0" y="355.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">12.2 ms</text>
+<text x="577" y="378.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">gorm</text>
 <rect x="585" y="367" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
 <rect x="585" y="367" width="188.8" height="15" rx="2.5" fill="#71717a" />
-<text x="830.0" y="378.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">65.7 ms</text>
-<text x="577" y="401.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">drizzle</text>
+<text x="830.0" y="378.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">65.7 ms</text>
+<text x="577" y="401.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">drizzle</text>
 <rect x="585" y="390" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
 <rect x="585" y="390" width="158.2" height="15" rx="2.5" fill="#a1a1aa" />
-<text x="830.0" y="401.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">32.8 ms</text>
-<text x="577" y="424.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">sqlalchemy</text>
+<text x="830.0" y="401.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">32.8 ms</text>
+<text x="577" y="424.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">sqlalchemy</text>
 <rect x="585" y="413" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
-<rect x="585" y="413" width="237.0" height="15" rx="2.5" fill="#c4c4cc" />
-<text x="830.0" y="424.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">194 ms</text>
-<rect x="28" y="472" width="433" height="171" rx="8" fill="#fafafa" stroke="#e4e4e7" stroke-width="1" />
-<text x="42" y="495" fill="#111111" font-family="'Pretendard', -apple-system, sans-serif" font-size="13" font-weight="600">Upsert + Optimistic Lock (10k ops)</text>
-<text x="447" y="495" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="9.5">log10 scale</text>
-<text x="126" y="519.5" text-anchor="end" fill="#111111" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">up.orm</text>
+<rect x="585" y="413" width="237.0" height="15" rx="2.5" fill="#d4d4d8" />
+<text x="830.0" y="424.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">194 ms</text>
+<rect x="28" y="472" width="433" height="171" rx="8" fill="#fafafa" stroke="#eaeaea" stroke-width="1" />
+<text x="42" y="495" fill="#101216" font-family="'Pretendard', -apple-system, sans-serif" font-size="13" font-weight="600">Upsert + Optimistic Lock (10k ops)</text>
+<text x="447" y="495" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="9.5">log10 scale</text>
+<text x="126" y="519.5" text-anchor="end" fill="#101216" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">up.orm</text>
 <rect x="134" y="508" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
-<rect x="134" y="508" width="118.4" height="15" rx="2.5" fill="#111111" />
-<text x="379.0" y="519.5" fill="#111111" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">50.5 ms</text>
-<text x="126" y="542.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">diesel</text>
+<rect x="134" y="508" width="118.4" height="15" rx="2.5" fill="#101216" />
+<text x="379.0" y="519.5" fill="#101216" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">50.5 ms</text>
+<text x="126" y="542.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">diesel</text>
 <rect x="134" y="531" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
 <rect x="134" y="531" width="128.2" height="15" rx="2.5" fill="#52525b" />
-<text x="379.0" y="542.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">70.4 ms</text>
-<text x="126" y="565.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">gorm</text>
+<text x="379.0" y="542.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">70.4 ms</text>
+<text x="126" y="565.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">gorm</text>
 <rect x="134" y="554" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
 <rect x="134" y="554" width="153.1" height="15" rx="2.5" fill="#71717a" />
-<text x="379.0" y="565.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">162 ms</text>
-<text x="126" y="588.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">drizzle</text>
+<text x="379.0" y="565.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">162 ms</text>
+<text x="126" y="588.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">drizzle</text>
 <rect x="134" y="577" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
 <rect x="134" y="577" width="192.9" height="15" rx="2.5" fill="#a1a1aa" />
-<text x="379.0" y="588.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">614 ms</text>
-<text x="126" y="611.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">sqlalchemy</text>
+<text x="379.0" y="588.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">614 ms</text>
+<text x="126" y="611.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">sqlalchemy</text>
 <rect x="134" y="600" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
-<rect x="134" y="600" width="237.0" height="15" rx="2.5" fill="#c4c4cc" />
-<text x="379.0" y="611.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">2,668 ms</text>
-<rect x="479" y="472" width="433" height="171" rx="8" fill="#fafafa" stroke="#e4e4e7" stroke-width="1" />
-<text x="493" y="495" fill="#111111" font-family="'Pretendard', -apple-system, sans-serif" font-size="13" font-weight="600">50-Table Schema Diff + DDL</text>
-<text x="898" y="495" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="9.5">log10 scale</text>
-<text x="577" y="519.5" text-anchor="end" fill="#111111" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">up.orm</text>
+<rect x="134" y="600" width="237.0" height="15" rx="2.5" fill="#d4d4d8" />
+<text x="379.0" y="611.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">2,668 ms</text>
+<rect x="479" y="472" width="433" height="171" rx="8" fill="#fafafa" stroke="#eaeaea" stroke-width="1" />
+<text x="493" y="495" fill="#101216" font-family="'Pretendard', -apple-system, sans-serif" font-size="13" font-weight="600">50-Table Schema Diff + DDL</text>
+<text x="898" y="495" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="9.5">log10 scale</text>
+<text x="577" y="519.5" text-anchor="end" fill="#101216" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">up.orm</text>
 <rect x="585" y="508" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
-<rect x="585" y="508" width="39.0" height="15" rx="2.5" fill="#111111" />
-<text x="830.0" y="519.5" fill="#111111" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">0.70 ms</text>
-<text x="577" y="542.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">diesel</text>
+<rect x="585" y="508" width="39.0" height="15" rx="2.5" fill="#101216" />
+<text x="830.0" y="519.5" fill="#101216" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">0.70 ms</text>
+<text x="577" y="542.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">diesel</text>
 <rect x="585" y="531" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
 <rect x="585" y="531" width="5.3" height="15" rx="2.5" fill="#52525b" />
-<text x="830.0" y="542.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">0.07 ms</text>
-<text x="577" y="565.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">gorm</text>
+<text x="830.0" y="542.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">0.07 ms</text>
+<text x="577" y="565.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">gorm</text>
 <rect x="585" y="554" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
 <rect x="585" y="554" width="5.5" height="15" rx="2.5" fill="#71717a" />
-<text x="830.0" y="565.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">0.08 ms</text>
-<text x="577" y="588.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">drizzle</text>
+<text x="830.0" y="565.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">0.08 ms</text>
+<text x="577" y="588.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">drizzle</text>
 <rect x="585" y="577" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
 <rect x="585" y="577" width="37.5" height="15" rx="2.5" fill="#a1a1aa" />
-<text x="830.0" y="588.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">0.67 ms</text>
-<text x="577" y="611.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">sqlalchemy</text>
+<text x="830.0" y="588.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">0.67 ms</text>
+<text x="577" y="611.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">sqlalchemy</text>
 <rect x="585" y="600" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
-<rect x="585" y="600" width="237.0" height="15" rx="2.5" fill="#c4c4cc" />
-<text x="830.0" y="611.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">24.6 ms</text>
-<rect x="28" y="659" width="433" height="171" rx="8" fill="#fafafa" stroke="#e4e4e7" stroke-width="1" />
-<text x="42" y="682" fill="#111111" font-family="'Pretendard', -apple-system, sans-serif" font-size="13" font-weight="600">Cold Process Startup (SELECT 1)</text>
-<text x="447" y="682" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="9.5">log10 scale</text>
-<text x="126" y="706.5" text-anchor="end" fill="#111111" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">up.orm</text>
+<rect x="585" y="600" width="237.0" height="15" rx="2.5" fill="#d4d4d8" />
+<text x="830.0" y="611.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">24.6 ms</text>
+<rect x="28" y="659" width="433" height="171" rx="8" fill="#fafafa" stroke="#eaeaea" stroke-width="1" />
+<text x="42" y="682" fill="#101216" font-family="'Pretendard', -apple-system, sans-serif" font-size="13" font-weight="600">Cold Process Startup (SELECT 1)</text>
+<text x="447" y="682" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="9.5">log10 scale</text>
+<text x="126" y="706.5" text-anchor="end" fill="#101216" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">up.orm</text>
 <rect x="134" y="695" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
-<rect x="134" y="695" width="38.7" height="15" rx="2.5" fill="#111111" />
-<text x="379.0" y="706.5" fill="#111111" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">1.73 ms</text>
-<text x="126" y="729.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">diesel</text>
+<rect x="134" y="695" width="38.7" height="15" rx="2.5" fill="#101216" />
+<text x="379.0" y="706.5" fill="#101216" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">1.73 ms</text>
+<text x="126" y="729.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">diesel</text>
 <rect x="134" y="718" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
 <rect x="134" y="718" width="36.9" height="15" rx="2.5" fill="#52525b" />
-<text x="379.0" y="729.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">1.60 ms</text>
-<text x="126" y="752.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">gorm</text>
+<text x="379.0" y="729.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">1.60 ms</text>
+<text x="126" y="752.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">gorm</text>
 <rect x="134" y="741" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
 <rect x="134" y="741" width="59.4" height="15" rx="2.5" fill="#71717a" />
-<text x="379.0" y="752.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">3.65 ms</text>
-<text x="126" y="775.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">drizzle</text>
+<text x="379.0" y="752.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">3.65 ms</text>
+<text x="126" y="775.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">drizzle</text>
 <rect x="134" y="764" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
 <rect x="134" y="764" width="237.0" height="15" rx="2.5" fill="#a1a1aa" />
-<text x="379.0" y="775.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">460 ms</text>
-<text x="126" y="798.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">sqlalchemy</text>
+<text x="379.0" y="775.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">460 ms</text>
+<text x="126" y="798.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">sqlalchemy</text>
 <rect x="134" y="787" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
-<rect x="134" y="787" width="219.2" height="15" rx="2.5" fill="#c4c4cc" />
-<text x="379.0" y="798.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">290 ms</text>
-<rect x="479" y="659" width="433" height="171" rx="8" fill="#fafafa" stroke="#e4e4e7" stroke-width="1" />
-<text x="493" y="682" fill="#111111" font-family="'Pretendard', -apple-system, sans-serif" font-size="13" font-weight="600">Isolated Peak Process RSS (MiB)</text>
-<text x="898" y="682" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="9.5">log10 scale</text>
-<text x="577" y="706.5" text-anchor="end" fill="#111111" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">up.orm</text>
+<rect x="134" y="787" width="219.2" height="15" rx="2.5" fill="#d4d4d8" />
+<text x="379.0" y="798.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">290 ms</text>
+<rect x="479" y="659" width="433" height="171" rx="8" fill="#fafafa" stroke="#eaeaea" stroke-width="1" />
+<text x="493" y="682" fill="#101216" font-family="'Pretendard', -apple-system, sans-serif" font-size="13" font-weight="600">Isolated Peak Process RSS (MiB)</text>
+<text x="898" y="682" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="9.5">log10 scale</text>
+<text x="577" y="706.5" text-anchor="end" fill="#101216" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">up.orm</text>
 <rect x="585" y="695" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
-<rect x="585" y="695" width="114.3" height="15" rx="2.5" fill="#111111" />
-<text x="830.0" y="706.5" fill="#111111" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">17.0 MiB</text>
-<text x="577" y="729.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">diesel</text>
+<rect x="585" y="695" width="114.3" height="15" rx="2.5" fill="#101216" />
+<text x="830.0" y="706.5" fill="#101216" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="700">17.0 MiB</text>
+<text x="577" y="729.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">diesel</text>
 <rect x="585" y="718" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
 <rect x="585" y="718" width="118.3" height="15" rx="2.5" fill="#52525b" />
-<text x="830.0" y="729.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">18.9 MiB</text>
-<text x="577" y="752.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">gorm</text>
+<text x="830.0" y="729.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">18.9 MiB</text>
+<text x="577" y="752.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">gorm</text>
 <rect x="585" y="741" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
 <rect x="585" y="741" width="126.4" height="15" rx="2.5" fill="#71717a" />
-<text x="830.0" y="752.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">23.5 MiB</text>
-<text x="577" y="775.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">drizzle</text>
+<text x="830.0" y="752.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">23.5 MiB</text>
+<text x="577" y="775.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">drizzle</text>
 <rect x="585" y="764" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
 <rect x="585" y="764" width="237.0" height="15" rx="2.5" fill="#a1a1aa" />
-<text x="830.0" y="775.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">401.6 MiB</text>
-<text x="577" y="798.5" text-anchor="end" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">sqlalchemy</text>
+<text x="830.0" y="775.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">401.6 MiB</text>
+<text x="577" y="798.5" text-anchor="end" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">sqlalchemy</text>
 <rect x="585" y="787" width="237.0" height="15" rx="2.5" fill="#f0f0f2" />
-<rect x="585" y="787" width="185.1" height="15" rx="2.5" fill="#c4c4cc" />
-<text x="830.0" y="798.5" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">107.2 MiB</text>
-<text x="28" y="852" fill="#666666" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10">Verified GCP CI Run #50358718257 | 2026-12-18T18:23:37Z | 6/6 output checksum parity verified across 5 ORMs</text>
+<rect x="585" y="787" width="185.1" height="15" rx="2.5" fill="#d4d4d8" />
+<text x="830.0" y="798.5" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10" font-weight="400">107.2 MiB</text>
+<text x="28" y="852" fill="#52525b" font-family="'Roboto Mono', ui-monospace, monospace" font-size="10">Verified GCP CI Run #50358718257 | 2026-12-18T18:23:37Z | 6/6 output checksum parity verified across 5 ORMs</text>
 </svg>

@@ -81,10 +81,36 @@ const EXAMPLES = [
     file: "examples/multi_db_dialects.up",
     summary: "Compile one QueryBuilder SELECT + STRING_AGG + ILIKE + FOR UPDATE SKIP LOCKED and one UPSERT cleanly across PostgreSQL, SQLite, MySQL, MariaDB, MSSQL, Oracle, DuckDB, CockroachDB, LibSQL, and Memory.",
     output: [
-      "[postgres] SELECT \"u\".\"id\", STRING_AGG(\"u\".\"name\", $1) ... LIMIT 10 OFFSET 20 FOR UPDATE SKIP LOCKED",
-      "[mysql]    SELECT `u`.`id`, GROUP_CONCAT(`u`.`name` SEPARATOR ?) ... ON DUPLICATE KEY UPDATE",
-      "[mssql]    SELECT [u].[id], STRING_AGG([u].[name], @p1) ... WITH (UPDLOCK, ROWLOCK, READPAST) ... FETCH NEXT 10 ROWS ONLY",
-      "[oracle]   SELECT \"u\".\"id\", LISTAGG(\"u\".\"name\", :1) WITHIN GROUP (...) ... MERGE INTO ... FROM DUAL"
+      "[postgres]",
+      "  SELECT: SELECT \"u\".\"id\", STRING_AGG(\"u\".\"name\", $1) AS \"names\" FROM \"users\" AS \"u\" WHERE \"u\".\"email\" ILIKE $2 GROUP BY \"u\".\"id\" HAVING COUNT(*) > $3 ORDER BY \"u\".\"id\" DESC LIMIT 10 OFFSET 20 FOR UPDATE SKIP LOCKED",
+      "  UPSERT: INSERT INTO \"users\" (\"email\", \"name\") VALUES ($1, $2) ON CONFLICT (\"email\") DO UPDATE SET \"name\" = EXCLUDED.\"name\"",
+      "[sqlite]",
+      "  SELECT: SELECT \"u\".\"id\", GROUP_CONCAT(\"u\".\"name\", ?) AS \"names\" FROM \"users\" AS \"u\" WHERE LOWER(\"u\".\"email\") LIKE LOWER(?) GROUP BY \"u\".\"id\" HAVING COUNT(*) > ? ORDER BY \"u\".\"id\" DESC LIMIT 10 OFFSET 20",
+      "  UPSERT: INSERT INTO \"users\" (\"email\", \"name\") VALUES (?, ?) ON CONFLICT (\"email\") DO UPDATE SET \"name\" = EXCLUDED.\"name\"",
+      "[mysql]",
+      "  SELECT: SELECT `u`.`id`, GROUP_CONCAT(`u`.`name` SEPARATOR ?) AS `names` FROM `users` AS `u` WHERE LOWER(`u`.`email`) LIKE LOWER(?) GROUP BY `u`.`id` HAVING COUNT(*) > ? ORDER BY `u`.`id` DESC LIMIT 10 OFFSET 20 FOR UPDATE SKIP LOCKED",
+      "  UPSERT: INSERT INTO `users` (`email`, `name`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `name` = VALUES(`name`)",
+      "[mariadb]",
+      "  SELECT: SELECT `u`.`id`, GROUP_CONCAT(`u`.`name` SEPARATOR ?) AS `names` FROM `users` AS `u` WHERE LOWER(`u`.`email`) LIKE LOWER(?) GROUP BY `u`.`id` HAVING COUNT(*) > ? ORDER BY `u`.`id` DESC LIMIT 10 OFFSET 20 FOR UPDATE SKIP LOCKED",
+      "  UPSERT: INSERT INTO `users` (`email`, `name`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `name` = VALUES(`name`)",
+      "[mssql]",
+      "  SELECT: SELECT [u].[id], STRING_AGG([u].[name], @p1) AS [names] FROM [users] AS [u] WITH (UPDLOCK, ROWLOCK, READPAST) WHERE LOWER([u].[email]) LIKE LOWER(@p2) GROUP BY [u].[id] HAVING COUNT(*) > @p3 ORDER BY [u].[id] DESC OFFSET 20 ROWS FETCH NEXT 10 ROWS ONLY",
+      "  UPSERT: MERGE INTO [users] AS t USING (SELECT @p1 AS [email], @p2 AS [name]) AS s ON (t.[email] = s.[email]) WHEN MATCHED THEN UPDATE SET t.[name] = s.[name] WHEN NOT MATCHED THEN INSERT ([email], [name]) VALUES (s.[email], s.[name]);",
+      "[oracle]",
+      "  SELECT: SELECT \"u\".\"id\", LISTAGG(\"u\".\"name\", :1) WITHIN GROUP (ORDER BY \"u\".\"name\") AS \"names\" FROM \"users\" AS \"u\" WHERE LOWER(\"u\".\"email\") LIKE LOWER(:2) GROUP BY \"u\".\"id\" HAVING COUNT(*) > :3 ORDER BY \"u\".\"id\" DESC OFFSET 20 ROWS FETCH NEXT 10 ROWS ONLY FOR UPDATE SKIP LOCKED",
+      "  UPSERT: MERGE INTO \"users\" AS t USING (SELECT :1 AS \"email\", :2 AS \"name\" FROM DUAL) AS s ON (t.\"email\" = s.\"email\") WHEN MATCHED THEN UPDATE SET t.\"name\" = s.\"name\" WHEN NOT MATCHED THEN INSERT (\"email\", \"name\") VALUES (s.\"email\", s.\"name\");",
+      "[duckdb]",
+      "  SELECT: SELECT \"u\".\"id\", STRING_AGG(\"u\".\"name\", ?) AS \"names\" FROM \"users\" AS \"u\" WHERE \"u\".\"email\" ILIKE ? GROUP BY \"u\".\"id\" HAVING COUNT(*) > ? ORDER BY \"u\".\"id\" DESC LIMIT 10 OFFSET 20",
+      "  UPSERT: INSERT INTO \"users\" (\"email\", \"name\") VALUES (?, ?) ON CONFLICT (\"email\") DO UPDATE SET \"name\" = EXCLUDED.\"name\"",
+      "[cockroachdb]",
+      "  SELECT: SELECT \"u\".\"id\", STRING_AGG(\"u\".\"name\", $1) AS \"names\" FROM \"users\" AS \"u\" WHERE \"u\".\"email\" ILIKE $2 GROUP BY \"u\".\"id\" HAVING COUNT(*) > $3 ORDER BY \"u\".\"id\" DESC LIMIT 10 OFFSET 20 FOR UPDATE SKIP LOCKED",
+      "  UPSERT: INSERT INTO \"users\" (\"email\", \"name\") VALUES ($1, $2) ON CONFLICT (\"email\") DO UPDATE SET \"name\" = EXCLUDED.\"name\"",
+      "[libsql]",
+      "  SELECT: SELECT \"u\".\"id\", GROUP_CONCAT(\"u\".\"name\", ?) AS \"names\" FROM \"users\" AS \"u\" WHERE LOWER(\"u\".\"email\") LIKE LOWER(?) GROUP BY \"u\".\"id\" HAVING COUNT(*) > ? ORDER BY \"u\".\"id\" DESC LIMIT 10 OFFSET 20",
+      "  UPSERT: INSERT INTO \"users\" (\"email\", \"name\") VALUES (?, ?) ON CONFLICT (\"email\") DO UPDATE SET \"name\" = EXCLUDED.\"name\"",
+      "[memory]",
+      "  SELECT: SELECT \"u\".\"id\", GROUP_CONCAT(\"u\".\"name\", ?) AS \"names\" FROM \"users\" AS \"u\" WHERE LOWER(\"u\".\"email\") LIKE LOWER(?) GROUP BY \"u\".\"id\" HAVING COUNT(*) > ? ORDER BY \"u\".\"id\" DESC LIMIT 10 OFFSET 20",
+      "  UPSERT: INSERT INTO \"users\" (\"email\", \"name\") VALUES (?, ?) ON CONFLICT (\"email\") DO UPDATE SET \"name\" = EXCLUDED.\"name\""
     ].join("\n")
   },
   {
@@ -122,5 +148,14 @@ const content = [
   ""
 ].join("\n");
 
-fs.writeFileSync(outPath, content, "utf8");
-console.log(`[gen-examples-data] Generated website/src/data/examples.upx (${rows.length} runnable examples).`);
+const checkMode = process.argv.includes("--check");
+if (checkMode) {
+  if (!fs.existsSync(outPath) || fs.readFileSync(outPath, "utf8") !== content) {
+    console.error("[gen-examples-data] FAIL: website/src/data/examples.upx is out of sync with examples/*.up");
+    process.exit(1);
+  }
+  console.log(`[gen-examples-data] PASS (${rows.length} runnable examples in sync).`);
+} else {
+  fs.writeFileSync(outPath, content, "utf8");
+  console.log(`[gen-examples-data] Generated website/src/data/examples.upx (${rows.length} runnable examples).`);
+}

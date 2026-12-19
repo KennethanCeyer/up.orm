@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Callout, CodeBlock, SegmentedControl } from 'wrapup'
+import { Callout, SegmentedControl } from 'wrapup'
+import { CodeBlock } from './CodeBlock.upx'
 import {
     ORM_DIALECTS,
     ORM_PLAYGROUND_PRESETS,
@@ -155,7 +156,14 @@ export func OrmPlayground() {
 
         <div className="eco-split-2">
             <div style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
-                <CodeBlock title={"up.orm (" + activePreset.label + ")"} lang="up" code={activePreset.code} />
+                <CodeBlock
+                    title={"up.orm (" + activePreset.label + ")"}
+                    lang="up"
+                    code={activePreset.code}
+                    runnable={true}
+                    presetId={activePreset.id}
+                    dialectId={dialectId}
+                />
                 {activePreset.resultHeaders && activePreset.resultRows && activePreset.resultRows.length > 0 && <div className="orm-live-result">
                     <div className="orm-live-result-bar">
                         <span>
