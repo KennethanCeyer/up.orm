@@ -1,6 +1,7 @@
 # up.orm: Pure-up MySQL 8 and MariaDB Wire Protocol driver (Handshake v10, mysql_native_password / caching_sha2_password, COM_QUERY, COM_STMT_PREPARE/EXECUTE)
 
 import bytes
+import crypto
 import tcp
 import {
     DialectKind,
@@ -23,7 +24,6 @@ import {
     sqlTimestamp
 } from types
 import { DbDriver, DsnConfig, parseDsn } from driver
-import { pgSha256Bytes } from drivers.pg_wire
 
 ## MySQL client capability flags (CLIENT_CONNECT_WITH_DB | CLIENT_PROTOCOL_41 | CLIENT_TRANSACTIONS | CLIENT_SECURE_CONNECTION | CLIENT_PLUGIN_AUTH | CLIENT_DEPRECATE_EOF).
 const MYSQL_CAP_DEFAULT: int = 17342984
@@ -83,15 +83,15 @@ class MysqlPacket {
 ## Append a little-endian 16-bit integer to a byte list.
 func myPushLe16(buf: List<int>, v: int) {
     buf.push(v & 255)
-    buf.push((v >> 8) & 255)
+    buf.push((v >>> 8) & 255)
 }
 
 ## Append a little-endian 32-bit integer to a byte list.
 func myPushLe32(buf: List<int>, v: int) {
     buf.push(v & 255)
-    buf.push((v >> 8) & 255)
-    buf.push((v >> 16) & 255)
-    buf.push((v >> 24) & 255)
+    buf.push((v >>> 8) & 255)
+    buf.push((v >>> 16) & 255)
+    buf.push((v >>> 24) & 255)
 }
 
 ## Append a MySQL length-encoded integer into a byte list.
@@ -104,12 +104,12 @@ func myPushLenEncInt(buf: List<int>, v: int) {
     } else if v < 16777216 {
         buf.push(253)
         buf.push(v & 255)
-        buf.push((v >> 8) & 255)
-        buf.push((v >> 16) & 255)
+        buf.push((v >>> 8) & 255)
+        buf.push((v >>> 16) & 255)
     } else {
         buf.push(254)
         myPushLe32(buf, v)
-        myPushLe32(buf, (v >> 32))
+        myPushLe32(buf, (v >>> 32))
     }
 }
 
@@ -135,11 +135,11 @@ func myReadLenEncInt(b: Bytes, off: int) -> List<int> {
 
 ## Materialize a byte list into Bytes.
 func myListToBytes(buf: List<int>) -> Bytes {
-    out = bytes.alloc(len(buf))
+    out = bytes.buf(len(buf))
     for i in range(len(buf)) {
-        _ = out.set(i, buf[i] & 255)
+        _ = out.push(buf[i] & 255)
     }
-    return out
+    return out.toBytes()
 }
 
 ## Wrap a MySQL packet payload with its 3-byte LE length header and 1-byte sequence ID.
@@ -149,21 +149,9 @@ func myListToBytes(buf: List<int>) -> Bytes {
 ## @return Framed MySQL wire packet.
 func mysqlFramePacket(seqId: int, payload: Bytes) -> Bytes {
     n = payload.len()
-    out = bytes.alloc(4 + n)
-    _ = out.set(0, n & 255)
-    _ = out.set(1, (n >> 8) & 255)
-    _ = out.set(2, (n >> 16) & 255)
-    _ = out.set(3, seqId & 255)
-    for i in range(n) {
-        _ = out.set(4 + i, payload.get(i))
-    }
-    return out
-}
-
-## Left-rotate a 32-bit unsigned integer stored in a 64-bit `int` by `n` bits.
-func myRotl32(x: int, n: int) -> int {
-    u = x & 4294967295
-    return (((u << n) & 4294967295) | (u >> (32 - n))) & 4294967295
+    out = bytes.buf(4 + n)
+    _ = out.push(n & 255).push((n >>> 8) & 255).push((n >>> 16) & 255).push(seqId & 255).pushBytes(payload)
+    return out.toBytes()
 }
 
 ## Compute FIPS 180-4 SHA-1 over arbitrary binary `Bytes` (100% NUL-byte safe).
@@ -171,87 +159,7 @@ func myRotl32(x: int, n: int) -> int {
 ## @param msg Arbitrary binary message bytes.
 ## @return 20-byte raw SHA-1 digest.
 func mySha1Bytes(msg: Bytes) -> Bytes {
-    h0 = 1732584193
-    h1 = 4023233417
-    h2 = 2562383102
-    h3 = 271733878
-    h4 = 3285377520
-
-    msgLen = msg.len()
-    bitLen = msgLen * 8
-    rem = (msgLen + 9) % 64
-    padLen = msgLen + 9
-    if rem != 0 { padLen += 64 - rem }
-    padded = bytes.alloc(padLen)
-    for i in range(msgLen) {
-        _ = padded.set(i, msg.get(i))
-    }
-    _ = padded.set(msgLen, 128)
-    for i in range(8) {
-        _ = padded.set(padLen - 1 - i, (bitLen >> (i * 8)) & 255)
-    }
-
-    w = List<int>()
-    for i in range(80) { w.push(0) }
-
-    off = 0
-    while off < padLen {
-        for i in range(16) {
-            base = off + i * 4
-            w[i] = ((padded.get(base) << 24) | (padded.get(base + 1) << 16) | (padded.get(base + 2) << 8) | padded.get(base + 3)) & 4294967295
-        }
-        for i in range(16, 80) {
-            w[i] = myRotl32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1)
-        }
-
-        a = h0
-        b = h1
-        c = h2
-        d = h3
-        e = h4
-
-        for i in range(80) {
-            f = 0
-            k = 0
-            if i < 20 {
-                f = (b & c) | ((b ^ 4294967295) & d)
-                k = 1518500249
-            } else if i < 40 {
-                f = b ^ c ^ d
-                k = 1859775393
-            } else if i < 60 {
-                f = (b & c) | (b & d) | (c & d)
-                k = 2400959708
-            } else {
-                f = b ^ c ^ d
-                k = 3395469782
-            }
-            temp = (myRotl32(a, 5) + f + e + k + w[i]) & 4294967295
-            e = d
-            d = c
-            c = myRotl32(b, 30)
-            b = a
-            a = temp
-        }
-
-        h0 = (h0 + a) & 4294967295
-        h1 = (h1 + b) & 4294967295
-        h2 = (h2 + c) & 4294967295
-        h3 = (h3 + d) & 4294967295
-        h4 = (h4 + e) & 4294967295
-        off += 64
-    }
-
-    hs = [h0, h1, h2, h3, h4]
-    out = bytes.alloc(20)
-    for i in range(5) {
-        hv = hs[i]
-        _ = out.set(i * 4, (hv >> 24) & 255)
-        _ = out.set(i * 4 + 1, (hv >> 16) & 255)
-        _ = out.set(i * 4 + 2, (hv >> 8) & 255)
-        _ = out.set(i * 4 + 3, hv & 255)
-    }
-    return out
+    return crypto.sha1Bytes(msg)
 }
 
 ## Compute MySQL 8 `caching_sha2_password` auth scramble: `XOR(SHA256(pwd), SHA256(SHA256(SHA256(pwd)) || salt))`.
@@ -261,15 +169,12 @@ func mySha1Bytes(msg: Bytes) -> Bytes {
 ## @return 32-byte scrambled auth token (empty if password is empty).
 func mysqlCachingSha2Scramble(password: str, salt: Bytes) -> Bytes {
     if len(password) == 0 { return bytes.alloc(0) }
-    stage1 = pgSha256Bytes(bytes.fromStr(password))
-    stage2 = pgSha256Bytes(stage1)
-    combined = bytes.alloc(stage2.len() + salt.len())
-    for i in range(stage2.len()) { _ = combined.set(i, stage2.get(i)) }
-    for i in range(salt.len()) { _ = combined.set(stage2.len() + i, salt.get(i)) }
-    stage3 = pgSha256Bytes(combined)
+    stage1 = crypto.sha256Bytes(bytes.fromStr(password))
+    stage2 = crypto.sha256Bytes(stage1)
+    stage3 = crypto.sha256Bytes(bytes.concat(stage2, salt))
     out = bytes.alloc(32)
     for i in range(32) {
-        _ = out.set(i, stage1.get(i) ^ stage3.get(i))
+        out[i] = stage1[i] ^ stage3[i]
     }
     return out
 }
@@ -283,13 +188,10 @@ func mysqlNativePasswordScramble(password: str, salt: Bytes) -> Bytes {
     if len(password) == 0 { return bytes.alloc(0) }
     stage1 = mySha1Bytes(bytes.fromStr(password))
     stage2 = mySha1Bytes(stage1)
-    combined = bytes.alloc(salt.len() + stage2.len())
-    for i in range(salt.len()) { _ = combined.set(i, salt.get(i)) }
-    for i in range(stage2.len()) { _ = combined.set(salt.len() + i, stage2.get(i)) }
-    stage3 = mySha1Bytes(combined)
+    stage3 = mySha1Bytes(bytes.concat(salt, stage2))
     out = bytes.alloc(20)
     for i in range(20) {
-        _ = out.set(i, stage1.get(i) ^ stage3.get(i))
+        out[i] = stage1[i] ^ stage3[i]
     }
     return out
 }
@@ -315,14 +217,14 @@ func mysqlParseHandshakeV10(payload: Bytes) -> MysqlHandshakeV10 {
         hs.connectionId = payload.get(off) | (payload.get(off + 1) << 8) | (payload.get(off + 2) << 16) | (payload.get(off + 3) << 24)
         off += 4
     }
-    salt = List<int>()
+    salt = bytes.buf(20)
     for i in range(8) {
-        if off + i < n { salt.push(payload.get(off + i)) }
+        if off + i < n { _ = salt.push(payload.get(off + i)) }
     }
     off += 9
     capLo = 0
     if off + 2 <= n {
-        capLo = payload.get(off) | (payload.get(off + 1) << 8)
+        capLo = payload.readU16Le(off)
         off += 2
     }
     if off < n {
@@ -330,12 +232,12 @@ func mysqlParseHandshakeV10(payload: Bytes) -> MysqlHandshakeV10 {
         off += 1
     }
     if off + 2 <= n {
-        hs.statusFlags = payload.get(off) | (payload.get(off + 1) << 8)
+        hs.statusFlags = payload.readU16Le(off)
         off += 2
     }
     capHi = 0
     if off + 2 <= n {
-        capHi = payload.get(off) | (payload.get(off + 1) << 8)
+        capHi = payload.readU16Le(off)
         off += 2
     }
     hs.capabilities = capLo | (capHi << 16)
@@ -350,7 +252,7 @@ func mysqlParseHandshakeV10(payload: Bytes) -> MysqlHandshakeV10 {
     if part2Len > 12 { part2Len = 12 }
     for i in range(part2Len) {
         if off + i < n && payload.get(off + i) != 0 {
-            salt.push(payload.get(off + i))
+            _ = salt.push(payload.get(off + i))
         }
     }
     off += part2Len + 1
@@ -362,7 +264,7 @@ func mysqlParseHandshakeV10(payload: Bytes) -> MysqlHandshakeV10 {
         }
         if len(pb.str()) > 0 { hs.authPluginName = pb.str() }
     }
-    hs.authSalt = myListToBytes(salt)
+    hs.authSalt = salt.toBytes()
     return hs
 }
 
@@ -374,20 +276,12 @@ func mysqlParseHandshakeV10(payload: Bytes) -> MysqlHandshakeV10 {
 ## @param pluginName Auth plugin name ("caching_sha2_password" or "mysql_native_password").
 ## @return Encoded packet body (frame with seqId=1 via `mysqlFramePacket`).
 func mysqlEncodeHandshakeResponse41(user: str, authResp: Bytes, database: str, pluginName: str) -> Bytes {
-    buf = List<int>()
-    myPushLe32(buf, MYSQL_CAP_DEFAULT)
-    myPushLe32(buf, 16777216)
-    buf.push(45)
-    for i in range(23) { buf.push(0) }
-    for i in range(len(user)) { buf.push(user.byteAt(i)) }
-    buf.push(0)
-    buf.push(authResp.len())
-    for i in range(authResp.len()) { buf.push(authResp.get(i)) }
-    for i in range(len(database)) { buf.push(database.byteAt(i)) }
-    buf.push(0)
-    for i in range(len(pluginName)) { buf.push(pluginName.byteAt(i)) }
-    buf.push(0)
-    return myListToBytes(buf)
+    buf = bytes.buf(64 + len(user) + authResp.len() + len(database) + len(pluginName))
+    _ = buf.pushU32Le(MYSQL_CAP_DEFAULT).pushU32Le(16777216).push(45)
+    for _ in range(23) { _ = buf.push(0) }
+    _ = buf.pushStr(user).push(0).push(authResp.len()).pushBytes(authResp)
+    _ = buf.pushStr(database).push(0).pushStr(pluginName).push(0)
+    return buf.toBytes()
 }
 
 ## Encode a `COM_QUERY` or `COM_STMT_PREPARE` command packet.
@@ -396,12 +290,9 @@ func mysqlEncodeHandshakeResponse41(user: str, authResp: Bytes, database: str, p
 ## @param sql SQL statement text.
 ## @return Framed MySQL packet with seqId=0.
 func mysqlEncodeTextCmd(cmd: int, sql: str) -> Bytes {
-    body = bytes.alloc(1 + len(sql))
-    _ = body.set(0, cmd)
-    for i in range(len(sql)) {
-        _ = body.set(1 + i, sql.byteAt(i))
-    }
-    return mysqlFramePacket(0, body)
+    body = bytes.buf(1 + len(sql))
+    _ = body.push(cmd).pushStr(sql)
+    return mysqlFramePacket(0, body.toBytes())
 }
 
 ## Escape a SqlValue literal safely when substituting into a text-protocol statement fallback (handles Decimal, UUID, Timestamp, JSON, Bytes, Bool, Int, Float, Text, Null).

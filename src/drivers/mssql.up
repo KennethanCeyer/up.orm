@@ -243,19 +243,9 @@ func mssqlDecodeValue(tsqlType: str, raw: str, isNull: bool = false) -> SqlValue
 ## @return Framed TDS packet bytes.
 func tdsEncodePacket(pktType: int, packetId: int, payload: Bytes) -> Bytes {
     totalLen = 8 + payload.len()
-    out = bytes.alloc(totalLen)
-    _ = out.set(0, pktType & 255)
-    _ = out.set(1, 1)
-    _ = out.set(2, (totalLen >> 8) & 255)
-    _ = out.set(3, totalLen & 255)
-    _ = out.set(4, 0)
-    _ = out.set(5, 0)
-    _ = out.set(6, packetId & 255)
-    _ = out.set(7, 0)
-    for i in range(payload.len()) {
-        _ = out.set(8 + i, payload.get(i))
-    }
-    return out
+    out = bytes.buf(totalLen)
+    _ = out.push(pktType & 255).push(1).pushU16Be(totalLen).pushU16Be(0).push(packetId & 255).push(0).pushBytes(payload)
+    return out.toBytes()
 }
 
 ## Encode a TDS 7.4 SQLBatch packet carrying a UTF-16LE encoded T-SQL statement.

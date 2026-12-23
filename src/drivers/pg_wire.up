@@ -1,6 +1,7 @@
 # up.orm: PostgreSQL Wire Protocol v3 message framing, SCRAM-SHA-256 cryptography, and response decoders
 
 import bytes
+import crypto
 import encoding
 import {
     SqlType,
@@ -55,15 +56,15 @@ class PgFrame {
 
 ## Append a big-endian 16-bit integer into a byte list.
 func pgPushBe16(buf: List<int>, v: int) {
-    buf.push((v >> 8) & 255)
+    buf.push((v >>> 8) & 255)
     buf.push(v & 255)
 }
 
 ## Append a big-endian 32-bit integer into a byte list.
 func pgPushBe32(buf: List<int>, v: int) {
-    buf.push((v >> 24) & 255)
-    buf.push((v >> 16) & 255)
-    buf.push((v >> 8) & 255)
+    buf.push((v >>> 24) & 255)
+    buf.push((v >>> 16) & 255)
+    buf.push((v >>> 8) & 255)
     buf.push(v & 255)
 }
 
@@ -82,27 +83,21 @@ func pgPushCStr(buf: List<int>, s: str) {
 
 ## Materialize a List<int> byte array into a compact Bytes buffer.
 func pgListToBytes(buf: List<int>) -> Bytes {
-    out = bytes.alloc(len(buf))
+    out = bytes.buf(len(buf))
     for i in range(len(buf)) {
-        _ = out.set(i, buf[i] & 255)
+        _ = out.push(buf[i] & 255)
     }
-    return out
+    return out.toBytes()
 }
 
 ## Read a big-endian signed 32-bit integer from a Bytes buffer at offset `off`.
 func pgReadBe32(b: Bytes, off: int) -> int {
-    b0 = b.get(off)
-    b1 = b.get(off + 1)
-    b2 = b.get(off + 2)
-    b3 = b.get(off + 3)
-    u = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
-    if u >= 2147483648 { return u - 4294967296 }
-    return u
+    return b.readI32Be(off)
 }
 
 ## Read a big-endian unsigned 16-bit integer from a Bytes buffer at offset `off`.
 func pgReadBe16(b: Bytes, off: int) -> int {
-    return (b.get(off) << 8) | b.get(off + 1)
+    return b.readU16Be(off)
 }
 
 ## Read a NUL-terminated string from a Bytes buffer starting at `off` and return `[text, nextOffset]`.
@@ -128,42 +123,40 @@ func pgReadCStr(b: Bytes, off: int) -> List<str> {
 ## @param appName Optional application_name parameter.
 ## @return Encoded StartupMessage Bytes.
 func pgEncodeStartup(user: str, database: str, appName: str = "up.orm") -> Bytes {
-    body = List<int>()
-    pgPushBe32(body, PG_PROTO_V3)
-    pgPushCStr(body, "user")
-    pgPushCStr(body, user)
+    body = bytes.buf(64)
+    _ = body.pushU32Be(PG_PROTO_V3)
+    _ = body.pushStr("user").push(0).pushStr(user).push(0)
     if len(database) > 0 {
-        pgPushCStr(body, "database")
-        pgPushCStr(body, database)
+        _ = body.pushStr("database").push(0).pushStr(database).push(0)
     }
-    pgPushCStr(body, "client_encoding")
-    pgPushCStr(body, "UTF8")
-    pgPushCStr(body, "application_name")
-    pgPushCStr(body, appName)
-    body.push(0)
-    pkt = List<int>()
-    pgPushBe32(pkt, len(body) + 4)
-    for i in range(len(body)) { pkt.push(body[i]) }
-    return pgListToBytes(pkt)
+    _ = body.pushStr("client_encoding").push(0).pushStr("UTF8").push(0)
+    _ = body.pushStr("application_name").push(0).pushStr(appName).push(0)
+    _ = body.push(0)
+    bodyBytes = body.toBytes()
+    pkt = bytes.buf(4 + bodyBytes.len())
+    _ = pkt.pushU32Be(bodyBytes.len() + 4).pushBytes(bodyBytes)
+    return pkt.toBytes()
 }
 
 ## Encode a PostgreSQL SSLRequest probe packet.
 ##
 ## @return 8-byte SSLRequest packet.
 func pgEncodeSslRequest() -> Bytes {
-    pkt = List<int>()
-    pgPushBe32(pkt, 8)
-    pgPushBe32(pkt, PG_SSL_CODE)
-    return pgListToBytes(pkt)
+    pkt = bytes.buf(8)
+    _ = pkt.pushU32Be(8).pushU32Be(PG_SSL_CODE)
+    return pkt.toBytes()
+}
+
+## Wrap a typed PostgreSQL frontend message from a Bytes payload (`1-byte type` + `4-byte BE length` + `body`).
+func pgWrapBytes(msgType: int, body: Bytes) -> Bytes {
+    pkt = bytes.buf(5 + body.len())
+    _ = pkt.push(msgType).pushU32Be(body.len() + 4).pushBytes(body)
+    return pkt.toBytes()
 }
 
 ## Wrap a typed PostgreSQL frontend message (`1-byte type` + `4-byte BE length` + `body`).
 func pgWrapMsg(msgType: int, body: List<int>) -> Bytes {
-    pkt = List<int>()
-    pkt.push(msgType)
-    pgPushBe32(pkt, len(body) + 4)
-    for i in range(len(body)) { pkt.push(body[i]) }
-    return pgListToBytes(pkt)
+    return pgWrapBytes(msgType, pgListToBytes(body))
 }
 
 ## Encode a PasswordMessage (`'p'`) for cleartext or MD5 authentication.
@@ -171,9 +164,9 @@ func pgWrapMsg(msgType: int, body: List<int>) -> Bytes {
 ## @param secret Cleartext password or `"md5" + hex` hash.
 ## @return Encoded wire packet.
 func pgEncodePassword(secret: str) -> Bytes {
-    body = List<int>()
-    pgPushCStr(body, secret)
-    return pgWrapMsg(112, body)
+    body = bytes.buf(len(secret) + 1)
+    _ = body.pushStr(secret).push(0)
+    return pgWrapBytes(112, body.toBytes())
 }
 
 ## Encode a SASLInitialResponse (`'p'`) for SCRAM-SHA-256 authentication.
@@ -182,11 +175,9 @@ func pgEncodePassword(secret: str) -> Bytes {
 ## @param clientFirst Initial client-first-message text.
 ## @return Encoded wire packet.
 func pgEncodeSaslInitial(mechanism: str, clientFirst: str) -> Bytes {
-    body = List<int>()
-    pgPushCStr(body, mechanism)
-    pgPushBe32(body, len(clientFirst))
-    pgPushStr(body, clientFirst)
-    return pgWrapMsg(112, body)
+    body = bytes.buf(len(mechanism) + 5 + len(clientFirst))
+    _ = body.pushStr(mechanism).push(0).pushU32Be(len(clientFirst)).pushStr(clientFirst)
+    return pgWrapBytes(112, body.toBytes())
 }
 
 ## Encode a SASLResponse (`'p'`) carrying client-final-message for SCRAM-SHA-256.
@@ -194,9 +185,7 @@ func pgEncodeSaslInitial(mechanism: str, clientFirst: str) -> Bytes {
 ## @param clientFinal SCRAM client-final-message text.
 ## @return Encoded wire packet.
 func pgEncodeSaslResponse(clientFinal: str) -> Bytes {
-    body = List<int>()
-    pgPushStr(body, clientFinal)
-    return pgWrapMsg(112, body)
+    return pgWrapBytes(112, bytes.fromStr(clientFinal))
 }
 
 ## Encode a Simple Query (`'Q'`) packet.
@@ -204,50 +193,39 @@ func pgEncodeSaslResponse(clientFinal: str) -> Bytes {
 ## @param sql SQL statement text.
 ## @return Encoded wire packet.
 func pgEncodeSimpleQuery(sql: str) -> Bytes {
-    body = List<int>()
-    pgPushCStr(body, sql)
-    return pgWrapMsg(81, body)
+    body = bytes.buf(len(sql) + 1)
+    _ = body.pushStr(sql).push(0)
+    return pgWrapBytes(81, body.toBytes())
 }
 
 ## Append Bind + Describe Portal + Execute + Sync frames for a prepared statement `stmtName` into `all`.
-func pgAppendBindExecSync(all: List<int>, stmtName: str, params: List<SqlValue>) {
-    bBody = List<int>()
-    pgPushCStr(bBody, "")
-    pgPushCStr(bBody, stmtName)
-    pgPushBe16(bBody, 0)
-    pgPushBe16(bBody, len(params))
+func pgAppendBindExecSync(all: ByteBuf, stmtName: str, params: List<SqlValue>) {
+    bBody = bytes.buf(32 + len(stmtName) + len(params) * 16)
+    _ = bBody.push(0).pushStr(stmtName).push(0).pushU16Be(0).pushU16Be(len(params))
     for i in range(len(params)) {
         v = params[i]
         if v.isNull() {
-            pgPushBe32(bBody, -1)
+            _ = bBody.pushU32Be(-1)
         } else if v.kind == SqlType.Bytes {
             hexStr = "\\x" + v.asBytes().toHex()
-            pgPushBe32(bBody, len(hexStr))
-            pgPushStr(bBody, hexStr)
+            _ = bBody.pushU32Be(len(hexStr)).pushStr(hexStr)
         } else {
             s = v.asStr()
-            pgPushBe32(bBody, len(s))
-            pgPushStr(bBody, s)
+            _ = bBody.pushU32Be(len(s)).pushStr(s)
         }
     }
-    pgPushBe16(bBody, 0)
-    bMsg = pgWrapMsg(66, bBody)
-    for i in range(bMsg.len()) { all.push(bMsg.get(i)) }
+    _ = bBody.pushU16Be(0)
+    _ = all.pushBytes(pgWrapBytes(66, bBody.toBytes()))
 
-    dBody = List<int>()
-    dBody.push(80)
-    pgPushCStr(dBody, "")
-    dMsg = pgWrapMsg(68, dBody)
-    for i in range(dMsg.len()) { all.push(dMsg.get(i)) }
+    dBody = bytes.buf(2)
+    _ = dBody.push(80).push(0)
+    _ = all.pushBytes(pgWrapBytes(68, dBody.toBytes()))
 
-    eBody = List<int>()
-    pgPushCStr(eBody, "")
-    pgPushBe32(eBody, 0)
-    eMsg = pgWrapMsg(69, eBody)
-    for i in range(eMsg.len()) { all.push(eMsg.get(i)) }
+    eBody = bytes.buf(5)
+    _ = eBody.push(0).pushU32Be(0)
+    _ = all.pushBytes(pgWrapBytes(69, eBody.toBytes()))
 
-    sMsg = pgWrapMsg(83, List<int>())
-    for i in range(sMsg.len()) { all.push(sMsg.get(i)) }
+    _ = all.pushBytes(pgWrapBytes(83, bytes.alloc(0)))
 }
 
 ## Encode a PostgreSQL Extended Query sequence (Parse + Bind + Describe + Execute + Sync).
@@ -257,15 +235,12 @@ func pgAppendBindExecSync(all: List<int>, stmtName: str, params: List<SqlValue>)
 ## @param params Ordered SqlValue parameters.
 ## @return Concatenated Extended Query wire bytes.
 func pgEncodeExtendedQuery(stmtName: str, sql: str, params: List<SqlValue>) -> Bytes {
-    all = List<int>()
-    pBody = List<int>()
-    pgPushCStr(pBody, stmtName)
-    pgPushCStr(pBody, sql)
-    pgPushBe16(pBody, 0)
-    pMsg = pgWrapMsg(80, pBody)
-    for i in range(pMsg.len()) { all.push(pMsg.get(i)) }
+    all = bytes.buf(64 + len(stmtName) + len(sql))
+    pBody = bytes.buf(4 + len(stmtName) + len(sql))
+    _ = pBody.pushStr(stmtName).push(0).pushStr(sql).push(0).pushU16Be(0)
+    _ = all.pushBytes(pgWrapBytes(80, pBody.toBytes()))
     pgAppendBindExecSync(all, stmtName, params)
-    return pgListToBytes(all)
+    return all.toBytes()
 }
 
 ## Encode Bind + Describe + Execute + Sync for an already-parsed server-side prepared statement (skips Parse).
@@ -274,9 +249,9 @@ func pgEncodeExtendedQuery(stmtName: str, sql: str, params: List<SqlValue>) -> B
 ## @param params Ordered SqlValue parameters.
 ## @return Wire bytes executing the cached prepared statement.
 func pgEncodeBindExecute(stmtName: str, params: List<SqlValue>) -> Bytes {
-    all = List<int>()
+    all = bytes.buf(64 + len(stmtName))
     pgAppendBindExecSync(all, stmtName, params)
-    return pgListToBytes(all)
+    return all.toBytes()
 }
 
 ## Encode a Close Statement (`'C'`, `'S'`, stmtName) + Sync wire frame to deallocate a cached server statement.
@@ -284,15 +259,12 @@ func pgEncodeBindExecute(stmtName: str, params: List<SqlValue>) -> Bytes {
 ## @param stmtName Server-side prepared statement name to close.
 ## @return Wire bytes closing the statement.
 func pgEncodeCloseStmt(stmtName: str) -> Bytes {
-    all = List<int>()
-    cBody = List<int>()
-    cBody.push(83)
-    pgPushCStr(cBody, stmtName)
-    cMsg = pgWrapMsg(67, cBody)
-    for i in range(cMsg.len()) { all.push(cMsg.get(i)) }
-    sMsg = pgWrapMsg(83, List<int>())
-    for i in range(sMsg.len()) { all.push(sMsg.get(i)) }
-    return pgListToBytes(all)
+    all = bytes.buf(16 + len(stmtName))
+    cBody = bytes.buf(2 + len(stmtName))
+    _ = cBody.push(83).pushStr(stmtName).push(0)
+    _ = all.pushBytes(pgWrapBytes(67, cBody.toBytes()))
+    _ = all.pushBytes(pgWrapBytes(83, bytes.alloc(0)))
+    return all.toBytes()
 }
 
 ## Encode a COPY data chunk (`'d'`).
@@ -300,23 +272,21 @@ func pgEncodeCloseStmt(stmtName: str) -> Bytes {
 ## @param data Raw COPY payload text (for example TSV/CSV lines).
 ## @return Encoded CopyData packet.
 func pgEncodeCopyData(data: str) -> Bytes {
-    body = List<int>()
-    pgPushStr(body, data)
-    return pgWrapMsg(100, body)
+    return pgWrapBytes(100, bytes.fromStr(data))
 }
 
 ## Encode a COPY completion packet (`'c'`).
 ##
 ## @return Encoded CopyDone packet.
 func pgEncodeCopyDone() -> Bytes {
-    return pgWrapMsg(99, List<int>())
+    return pgWrapBytes(99, bytes.alloc(0))
 }
 
 ## Encode a Terminate (`'X'`) packet.
 ##
 ## @return Encoded Terminate packet.
 func pgEncodeTerminate() -> Bytes {
-    return pgWrapMsg(88, List<int>())
+    return pgWrapBytes(88, bytes.alloc(0))
 }
 
 ## XOR two equal-length byte buffers and return a new Bytes buffer.
@@ -324,35 +294,14 @@ func pgXorBytes(a: Bytes, b: Bytes) -> Bytes {
     n = a.len()
     out = bytes.alloc(n)
     for i in range(n) {
-        _ = out.set(i, a.get(i) ^ b.get(i))
+        out[i] = a[i] ^ b[i]
     }
     return out
 }
 
 ## Decode a hex string into raw Bytes (100% NUL-byte safe).
 func pgHexToBytes(h: str) -> Bytes {
-    n = len(h) / 2
-    out = bytes.alloc(n)
-    for i in range(n) {
-        hi = h.byteAt(i * 2)
-        lo = h.byteAt(i * 2 + 1)
-        hv = 0
-        if hi >= 48 && hi <= 57 { hv = hi - 48 }
-        else if hi >= 97 && hi <= 102 { hv = hi - 87 }
-        else if hi >= 65 && hi <= 70 { hv = hi - 55 }
-        lv = 0
-        if lo >= 48 && lo <= 57 { lv = lo - 48 }
-        else if lo >= 97 && lo <= 102 { lv = lo - 87 }
-        else if lo >= 65 && lo <= 70 { lv = lo - 55 }
-        _ = out.set(i, (hv << 4) | lv)
-    }
-    return out
-}
-
-## Right-rotate a 32-bit unsigned integer stored in a 64-bit `int` by `n` bits.
-func pgRotr32(x: int, n: int) -> int {
-    u = x & 4294967295
-    return ((u >> n) | ((u << (32 - n)) & 4294967295)) & 4294967295
+    return bytes.fromHex(h)
 }
 
 ## Compute FIPS 180-4 SHA-256 over arbitrary binary `Bytes` (100% NUL-byte safe).
@@ -360,95 +309,7 @@ func pgRotr32(x: int, n: int) -> int {
 ## @param msg Arbitrary binary message bytes.
 ## @return 32-byte raw SHA-256 digest.
 func pgSha256Bytes(msg: Bytes) -> Bytes {
-    k = [
-        1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221,
-        3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580,
-        3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986,
-        2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895,
-        666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037,
-        2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344,
-        430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779,
-        1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298
-    ]
-    h0 = 1779033703
-    h1 = 3144134277
-    h2 = 1013904242
-    h3 = 2773480762
-    h4 = 1359893119
-    h5 = 2600822924
-    h6 = 528734635
-    h7 = 1541459225
-
-    msgLen = msg.len()
-    bitLen = msgLen * 8
-    rem = (msgLen + 9) % 64
-    padLen = msgLen + 9
-    if rem != 0 { padLen += 64 - rem }
-    padded = bytes.alloc(padLen)
-    for i in range(msgLen) { _ = padded.set(i, msg.get(i)) }
-    _ = padded.set(msgLen, 128)
-    for i in range(8) { _ = padded.set(padLen - 1 - i, (bitLen >> (i * 8)) & 255) }
-
-    w = List<int>()
-    for i in range(64) { w.push(0) }
-
-    off = 0
-    while off < padLen {
-        for i in range(16) {
-            base = off + i * 4
-            w[i] = ((padded.get(base) << 24) | (padded.get(base + 1) << 16) | (padded.get(base + 2) << 8) | padded.get(base + 3)) & 4294967295
-        }
-        for i in range(16, 64) {
-            w15 = w[i - 15]
-            w2 = w[i - 2]
-            s0 = pgRotr32(w15, 7) ^ pgRotr32(w15, 18) ^ (w15 >> 3)
-            s1 = pgRotr32(w2, 17) ^ pgRotr32(w2, 19) ^ (w2 >> 10)
-            w[i] = (w[i - 16] + s0 + w[i - 7] + s1) & 4294967295
-        }
-        a = h0
-        b = h1
-        c = h2
-        d = h3
-        e = h4
-        f = h5
-        g = h6
-        hh = h7
-        for i in range(64) {
-            sig1 = pgRotr32(e, 6) ^ pgRotr32(e, 11) ^ pgRotr32(e, 25)
-            ch = (e & f) ^ ((e ^ 4294967295) & g)
-            temp1 = (hh + sig1 + ch + k[i] + w[i]) & 4294967295
-            sig0 = pgRotr32(a, 2) ^ pgRotr32(a, 13) ^ pgRotr32(a, 22)
-            maj = (a & b) ^ (a & c) ^ (b & c)
-            temp2 = (sig0 + maj) & 4294967295
-            hh = g
-            g = f
-            f = e
-            e = (d + temp1) & 4294967295
-            d = c
-            c = b
-            b = a
-            a = (temp1 + temp2) & 4294967295
-        }
-        h0 = (h0 + a) & 4294967295
-        h1 = (h1 + b) & 4294967295
-        h2 = (h2 + c) & 4294967295
-        h3 = (h3 + d) & 4294967295
-        h4 = (h4 + e) & 4294967295
-        h5 = (h5 + f) & 4294967295
-        h6 = (h6 + g) & 4294967295
-        h7 = (h7 + hh) & 4294967295
-        off += 64
-    }
-    hs = [h0, h1, h2, h3, h4, h5, h6, h7]
-    out = bytes.alloc(32)
-    for i in range(8) {
-        hv = hs[i]
-        _ = out.set(i * 4, (hv >> 24) & 255)
-        _ = out.set(i * 4 + 1, (hv >> 16) & 255)
-        _ = out.set(i * 4 + 2, (hv >> 8) & 255)
-        _ = out.set(i * 4 + 3, hv & 255)
-    }
-    return out
+    return crypto.sha256Bytes(msg)
 }
 
 ## Compute RFC 2104 HMAC-SHA256 returning raw 32-byte Bytes (100% NUL-byte safe).
@@ -457,20 +318,7 @@ func pgSha256Bytes(msg: Bytes) -> Bytes {
 ## @param msg Message bytes.
 ## @return 32-byte HMAC-SHA256 digest.
 func pgHmacSha256Raw(key: Bytes, msg: Bytes) -> Bytes {
-    k = key
-    if k.len() > 64 { k = pgSha256Bytes(k) }
-    inner = bytes.alloc(64 + msg.len())
-    outer = bytes.alloc(96)
-    for i in range(64) {
-        kb = 0
-        if i < k.len() { kb = k.get(i) }
-        _ = inner.set(i, kb ^ 54)
-        _ = outer.set(i, kb ^ 92)
-    }
-    for i in range(msg.len()) { _ = inner.set(64 + i, msg.get(i)) }
-    inHash = pgSha256Bytes(inner)
-    for i in range(32) { _ = outer.set(64 + i, inHash.get(i)) }
-    return pgSha256Bytes(outer)
+    return crypto.hmacSha256Bytes(key, msg)
 }
 
 ## Compute PBKDF2-HMAC-SHA256 (32-byte output) for PostgreSQL SCRAM-SHA-256 authentication.
@@ -480,20 +328,7 @@ func pgHmacSha256Raw(key: Bytes, msg: Bytes) -> Bytes {
 ## @param iterations Iteration count from server-first-message.
 ## @return 32-byte SaltedPassword Bytes.
 func pgScramPbkdf2Sha256(password: str, salt: Bytes, iterations: int) -> Bytes {
-    pwdBytes = bytes.fromStr(password)
-    saltInt = bytes.alloc(salt.len() + 4)
-    for i in range(salt.len()) { _ = saltInt.set(i, salt.get(i)) }
-    _ = saltInt.set(salt.len(), 0)
-    _ = saltInt.set(salt.len() + 1, 0)
-    _ = saltInt.set(salt.len() + 2, 0)
-    _ = saltInt.set(salt.len() + 3, 1)
-    u = pgHmacSha256Raw(pwdBytes, saltInt)
-    acc = u.slice(0, u.len())
-    for iter in range(1, iterations) {
-        u = pgHmacSha256Raw(pwdBytes, u)
-        acc = pgXorBytes(acc, u)
-    }
-    return acc
+    return crypto.pbkdf2Sha256(bytes.fromStr(password), salt, iterations, 32)
 }
 
 ## Build SCRAM-SHA-256 client-final-message from server-first-message parameters.

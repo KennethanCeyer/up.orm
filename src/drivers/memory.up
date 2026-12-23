@@ -155,35 +155,20 @@ func memOutputColName(expr: Expr, idx: int) -> str {
     return "col_" + str(idx)
 }
 
-## Stable insertion sort over row maps using an OrderSpec list (composite multi-key sort).
+## Stable sort over row maps using an OrderSpec list (composite multi-key sort).
 func memSortRows(rows: List<Map<str, SqlValue>>, orderBy: List<OrderSpec>, evalFn: (Expr, Map<str, SqlValue>) -> SqlValue) {
-    n = len(rows)
-    if n <= 1 || len(orderBy) == 0 { return }
-    for i in range(1, n) {
-        cur = rows[i]
-        j = i - 1
-        while j >= 0 {
-            cmp = 0
-            for oi in range(len(orderBy)) {
-                ord = orderBy[oi]
-                a = evalFn(ord.expr, rows[j])
-                b = evalFn(ord.expr, cur)
-                c = a.compare(b)
-                if ord.dir == SortDir.Desc { c = -c }
-                if c != 0 {
-                    cmp = c
-                    break
-                }
-            }
-            if cmp > 0 {
-                rows[j + 1] = rows[j]
-                j -= 1
-            } else {
-                break
-            }
+    if len(rows) <= 1 || len(orderBy) == 0 { return }
+    rows.sort((ra, rb) => {
+        for oi in range(len(orderBy)) {
+            ord = orderBy[oi]
+            a = evalFn(ord.expr, ra)
+            b = evalFn(ord.expr, rb)
+            c = a.compare(b)
+            if ord.dir == SortDir.Desc { c = -c }
+            if c != 0 { return c }
         }
-        rows[j + 1] = cur
-    }
+        return 0
+    })
 }
 
 ## Pure-`up` zero-dependency In-Memory relational driver supporting full QuerySpec IR and transactional savepoints.
@@ -858,35 +843,21 @@ class MemoryDriver : DbDriver {
                 if keep { keptGroups.push(gRows) }
             }
 
-            # Sort groups by integer index permutation (avoids aliasing owned List handles during insertion shift)
+            # Sort groups by integer index permutation using native stable List.sort(cmp)
             gIdxs = List<int>()
             for gi in range(len(keptGroups)) { gIdxs.push(gi) }
             if len(spec.orderBy) > 0 && len(gIdxs) > 1 {
-                for i in range(1, len(gIdxs)) {
-                    curIdx = gIdxs[i]
-                    j = i - 1
-                    while j >= 0 {
-                        cmp = 0
-                        for oi in range(len(spec.orderBy)) {
-                            ord = spec.orderBy[oi]
-                            a = evalAggOnGroup(ord.expr, keptGroups[gIdxs[j]])
-                            b = evalAggOnGroup(ord.expr, keptGroups[curIdx])
-                            c = a.compare(b)
-                            if ord.dir == SortDir.Desc { c = -c }
-                            if c != 0 {
-                                cmp = c
-                                break
-                            }
-                        }
-                        if cmp > 0 {
-                            gIdxs[j + 1] = gIdxs[j]
-                            j -= 1
-                        } else {
-                            break
-                        }
+                gIdxs.sort((ia, ib) => {
+                    for oi in range(len(spec.orderBy)) {
+                        ord = spec.orderBy[oi]
+                        a = evalAggOnGroup(ord.expr, keptGroups[ia])
+                        b = evalAggOnGroup(ord.expr, keptGroups[ib])
+                        c = a.compare(b)
+                        if ord.dir == SortDir.Desc { c = -c }
+                        if c != 0 { return c }
                     }
-                    gIdxs[j + 1] = curIdx
-                }
+                    return 0
+                })
             }
 
             for si in range(len(spec.selects)) {
@@ -1106,32 +1077,18 @@ class MemoryDriver : DbDriver {
         fnName = win.op.toUpper()
         for pi in range(len(partOrder)) {
             idxs = parts[partOrder[pi]]
-            # Sort indices within partition by winOrderCols
+            # Sort indices within partition by winOrderCols using native stable List.sort(cmp)
             if len(win.winOrderCols) > 0 && len(idxs) > 1 {
-                for i in range(1, len(idxs)) {
-                    curIdx = idxs[i]
-                    j = i - 1
-                    while j >= 0 {
-                        cmp = 0
-                        for oi in range(len(win.winOrderCols)) {
-                            a = evalExprOnRow(win.winOrderCols[oi], rows[idxs[j]])
-                            b = evalExprOnRow(win.winOrderCols[oi], rows[curIdx])
-                            c = a.compare(b)
-                            if oi < len(win.winOrderDirs) && win.winOrderDirs[oi] == SortDir.Desc { c = -c }
-                            if c != 0 {
-                                cmp = c
-                                break
-                            }
-                        }
-                        if cmp > 0 {
-                            idxs[j + 1] = idxs[j]
-                            j -= 1
-                        } else {
-                            break
-                        }
+                idxs.sort((ia, ib) => {
+                    for oi in range(len(win.winOrderCols)) {
+                        a = evalExprOnRow(win.winOrderCols[oi], rows[ia])
+                        b = evalExprOnRow(win.winOrderCols[oi], rows[ib])
+                        c = a.compare(b)
+                        if oi < len(win.winOrderDirs) && win.winOrderDirs[oi] == SortDir.Desc { c = -c }
+                        if c != 0 { return c }
                     }
-                    idxs[j + 1] = curIdx
-                }
+                    return 0
+                })
             }
             # Compute window values
             runSum = 0.0
