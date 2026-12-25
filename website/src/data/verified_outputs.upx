@@ -32,7 +32,7 @@ export const VERIFIED_SNIPPET_OUTPUTS = {
     "s_8eeabfd3631043ed": "Dry-run pending: 2 | SQL count: 3\nApplied: 2 | Pending: 0\nRolled back: 1 | Re-applied: 1",
     "s_938b76751e1aca34": "UP DDL ops: 2 | ERD valid: true",
     "s_9b2ffe51b53ca024": "Alice orders: 2 total: 1550",
-    "s_a24749332f5cf107": "Uses index: true | Full scan: false\nPlan: EXPLAIN [sqlite] (87us)\nSQL: SELECT * FROM \"orders\" WHERE \"user_id\" = ?\n  SEARCH orders USING INDEX idx_orders_user (user_id=?)\n\nSlow-query hook invocations: 0",
+    "s_a24749332f5cf107": "Uses index: true | Full scan: false\nPlan: EXPLAIN [sqlite] (87us)\nSQL: SELECT * FROM \"orders\" WHERE \"user_id\" = ?\n  SEARCH orders USING INDEX idx_orders_user (user_id=?)\n\nSlow-query hook invocations: 1",
     "s_a44eed1301c7d0cb": "Rows: 3 | Day 3 rolling: 600 | tier: pro",
     "s_a598c40e17d79d53": "SQLi rows: 0 | badSort blocked: true | badJson blocked: true",
     "s_a7ceae2b7d084524": "In use: 1 | Idle: 1 | Total: 2\nHealthy idle: 0 | Evicted: 0\nReplica router active (primary + 2 replicas)",
