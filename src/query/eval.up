@@ -24,10 +24,10 @@ func sqlLikeMatch(text: str, pattern: str, caseInsensitive: bool) -> bool {
     sn = len(s)
     pn = len(p)
     while si < sn {
-        if pi < pn && (p.byteAt(pi) == 95 || p.byteAt(pi) == s.byteAt(si)) {
+        if pi < pn && (p.byteAt(pi) == b'_' || p.byteAt(pi) == s.byteAt(si)) {
             si += 1
             pi += 1
-        } else if pi < pn && p.byteAt(pi) == 37 {
+        } else if pi < pn && p.byteAt(pi) == b'%' {
             starIdx = pi
             matchIdx = si
             pi += 1
@@ -39,7 +39,7 @@ func sqlLikeMatch(text: str, pattern: str, caseInsensitive: bool) -> bool {
             return false
         }
     }
-    while pi < pn && p.byteAt(pi) == 37 {
+    while pi < pn && p.byteAt(pi) == b'%' {
         pi += 1
     }
     return pi == pn

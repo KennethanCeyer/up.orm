@@ -294,20 +294,20 @@ func findSqlPlaceholderPositions(sql: str) -> List<int> {
     while i < n {
         b = sql.byteAt(i)
         # Line comment --
-        if !inSingle && !inDouble && !inBacktick && b == 45 && i + 1 < n && sql.byteAt(i + 1) == 45 {
+        if !inSingle && !inDouble && !inBacktick && b == b'-' && i + 1 < n && sql.byteAt(i + 1) == b'-' {
             i += 2
-            while i < n && sql.byteAt(i) != 10 { i += 1 }
+            while i < n && sql.byteAt(i) != b'\n' { i += 1 }
             continue
         }
         # Block comment /* ... */
-        if !inSingle && !inDouble && !inBacktick && b == 47 && i + 1 < n && sql.byteAt(i + 1) == 42 {
+        if !inSingle && !inDouble && !inBacktick && b == b'/' && i + 1 < n && sql.byteAt(i + 1) == b'*' {
             i += 2
-            while i + 1 < n && !(sql.byteAt(i) == 42 && sql.byteAt(i + 1) == 47) { i += 1 }
+            while i + 1 < n && !(sql.byteAt(i) == b'*' && sql.byteAt(i + 1) == b'/') { i += 1 }
             i += 2
             continue
         }
-        if b == 39 && !inDouble && !inBacktick {
-            if inSingle && i + 1 < n && sql.byteAt(i + 1) == 39 {
+        if b == b'\'' && !inDouble && !inBacktick {
+            if inSingle && i + 1 < n && sql.byteAt(i + 1) == b'\'' {
                 i += 2
                 continue
             }
@@ -315,44 +315,44 @@ func findSqlPlaceholderPositions(sql: str) -> List<int> {
             i += 1
             continue
         }
-        if b == 34 && !inSingle && !inBacktick {
+        if b == b'\"' && !inSingle && !inBacktick {
             inDouble = !inDouble
             i += 1
             continue
         }
-        if b == 96 && !inSingle && !inDouble {
+        if b == b'`' && !inSingle && !inDouble {
             inBacktick = !inBacktick
             i += 1
             continue
         }
         if !inSingle && !inDouble && !inBacktick {
             # Positional ?
-            if b == 63 {
+            if b == b'?' {
                 positions.push(i)
                 i += 1
                 continue
             }
             # PostgreSQL $1..$n
-            if b == 36 && i + 1 < n && sql.byteAt(i + 1) >= 48 && sql.byteAt(i + 1) <= 57 {
+            if b == b'$' && i + 1 < n && sql.byteAt(i + 1) >= b'0' && sql.byteAt(i + 1) <= b'9' {
                 positions.push(i)
                 i += 2
-                while i < n && sql.byteAt(i) >= 48 && sql.byteAt(i) <= 57 { i += 1 }
+                while i < n && sql.byteAt(i) >= b'0' && sql.byteAt(i) <= b'9' { i += 1 }
                 continue
             }
             # MSSQL @p1..@pn
-            if b == 64 && i + 2 < n && (sql.byteAt(i + 1) == 112 || sql.byteAt(i + 1) == 80) && sql.byteAt(i + 2) >= 48 && sql.byteAt(i + 2) <= 57 {
+            if b == b'@' && i + 2 < n && (sql.byteAt(i + 1) == b'p' || sql.byteAt(i + 1) == b'P') && sql.byteAt(i + 2) >= b'0' && sql.byteAt(i + 2) <= b'9' {
                 positions.push(i)
                 i += 3
-                while i < n && sql.byteAt(i) >= 48 && sql.byteAt(i) <= 57 { i += 1 }
+                while i < n && sql.byteAt(i) >= b'0' && sql.byteAt(i) <= b'9' { i += 1 }
                 continue
             }
             # Oracle :1..:n (skip :: PostgreSQL type cast)
-            if b == 58 && i + 1 < n && sql.byteAt(i + 1) >= 48 && sql.byteAt(i + 1) <= 57 {
-                prevColon = i > 0 && sql.byteAt(i - 1) == 58
+            if b == b':' && i + 1 < n && sql.byteAt(i + 1) >= b'0' && sql.byteAt(i + 1) <= b'9' {
+                prevColon = i > 0 && sql.byteAt(i - 1) == b':'
                 if !prevColon {
                     positions.push(i)
                     i += 2
-                    while i < n && sql.byteAt(i) >= 48 && sql.byteAt(i) <= 57 { i += 1 }
+                    while i < n && sql.byteAt(i) >= b'0' && sql.byteAt(i) <= b'9' { i += 1 }
                     continue
                 }
             }

@@ -442,7 +442,7 @@ function parseFuncHeader(lines, startIdx, isMethod) {
   if (closeIdx < 0) return null;
   const paramStr = combined.slice(openIdx + 1, closeIdx).replace(/\s+/g, " ").trim();
   const rest = combined.slice(closeIdx + 1);
-  const retMatch = rest.match(/^\s*->\s*([^\s{=]+)/);
+  const retMatch = rest.match(/^\s*->\s*([^{=]+)/);
   const retType = retMatch ? retMatch[1].trim() : null;
   return { name, paramStr, retType };
 }

@@ -55,7 +55,7 @@ export func DocsPage({ slug, navigate, theme }) {
         }
     }
 
-    const renderWidget = (widget) => {
+    func renderWidget(widget) {
         if !widget { return null }
         if widget.kind === "code-with-output" {
             return <div>

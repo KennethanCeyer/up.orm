@@ -44,7 +44,7 @@ func sanitizeSqlIdent(ident: str) -> str {
         throw ormErr(OrmErrorKind.Syntax, "SQL identifier cannot be empty")
     }
     for i in range(n) {
-        if ident.byteAt(i) == 0 {
+        if ident.byteAt(i) == b'\0' {
             throw ormErr(OrmErrorKind.Syntax, "SQL identifier cannot contain NUL byte")
         }
     }
@@ -62,7 +62,7 @@ func sanitizeJsonPath(path: str) -> str {
     }
     for i in range(n) {
         b = path.byteAt(i)
-        ok = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 36 || b == 46 || b == 95 || b == 45 || b == 91 || b == 93
+        ok = (b >= b'A' && b <= b'Z') || (b >= b'a' && b <= b'z') || (b >= b'0' && b <= b'9') || b == b'$' || b == b'.' || b == b'_' || b == b'-' || b == b'[' || b == b']'
         if !ok {
             throw ormErr(OrmErrorKind.Syntax, "unsafe character in JSON path: " + path)
         }
@@ -374,10 +374,10 @@ abstract class SqlDialect {
         n = len(rawSql)
         for i in range(n) {
             b = rawSql.byteAt(i)
-            if b == 39 {
+            if b == b'\'' {
                 inSingle = !inSingle
                 sb.append("'")
-            } else if b == 63 && !inSingle && pIdx < len(rawParams) {
+            } else if b == b'?' && !inSingle && pIdx < len(rawParams) {
                 sb.append(this.bindParam(rawParams[pIdx], outParams))
                 pIdx += 1
             } else {

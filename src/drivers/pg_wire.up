@@ -100,8 +100,23 @@ func pgReadBe16(b: Bytes, off: int) -> int {
     return b.readU16Be(off)
 }
 
-## Read a NUL-terminated string from a Bytes buffer starting at `off` and return `[text, nextOffset]`.
-func pgReadCStr(b: Bytes, off: int) -> List<str> {
+## Decoded NUL-terminated C string and next byte offset returned by `pgReadCStr`.
+class PgCStrResult {
+    text: str
+    nextOff: int
+
+    ## Create a PgCStrResult.
+    ##
+    ## @param text Decoded string bytes preceding the NUL terminator.
+    ## @param nextOff Next byte offset in the source buffer immediately after the NUL terminator.
+    func init(text: str, nextOff: int) {
+        this.text = text
+        this.nextOff = nextOff
+    }
+}
+
+## Read a NUL-terminated string from a Bytes buffer starting at `off` and return a PgCStrResult.
+func pgReadCStr(b: Bytes, off: int) -> PgCStrResult {
     n = b.len()
     end = off
     while end < n && b.get(end) != 0 {
@@ -113,7 +128,7 @@ func pgReadCStr(b: Bytes, off: int) -> List<str> {
     }
     nextOff = end + 1
     if nextOff > n { nextOff = n }
-    return [sb.str(), str(nextOff)]
+    return PgCStrResult(sb.str(), nextOff)
 }
 
 ## Encode a PostgreSQL v3 StartupMessage frame.
@@ -166,7 +181,7 @@ func pgWrapMsg(msgType: int, body: List<int>) -> Bytes {
 func pgEncodePassword(secret: str) -> Bytes {
     body = bytes.buf(len(secret) + 1)
     _ = body.pushStr(secret).push(0)
-    return pgWrapBytes(112, body.toBytes())
+    return pgWrapBytes(b'p', body.toBytes())
 }
 
 ## Encode a SASLInitialResponse (`'p'`) for SCRAM-SHA-256 authentication.
@@ -177,7 +192,7 @@ func pgEncodePassword(secret: str) -> Bytes {
 func pgEncodeSaslInitial(mechanism: str, clientFirst: str) -> Bytes {
     body = bytes.buf(len(mechanism) + 5 + len(clientFirst))
     _ = body.pushStr(mechanism).push(0).pushU32Be(len(clientFirst)).pushStr(clientFirst)
-    return pgWrapBytes(112, body.toBytes())
+    return pgWrapBytes(b'p', body.toBytes())
 }
 
 ## Encode a SASLResponse (`'p'`) carrying client-final-message for SCRAM-SHA-256.
@@ -185,7 +200,7 @@ func pgEncodeSaslInitial(mechanism: str, clientFirst: str) -> Bytes {
 ## @param clientFinal SCRAM client-final-message text.
 ## @return Encoded wire packet.
 func pgEncodeSaslResponse(clientFinal: str) -> Bytes {
-    return pgWrapBytes(112, bytes.fromStr(clientFinal))
+    return pgWrapBytes(b'p', bytes.fromStr(clientFinal))
 }
 
 ## Encode a Simple Query (`'Q'`) packet.
@@ -195,7 +210,7 @@ func pgEncodeSaslResponse(clientFinal: str) -> Bytes {
 func pgEncodeSimpleQuery(sql: str) -> Bytes {
     body = bytes.buf(len(sql) + 1)
     _ = body.pushStr(sql).push(0)
-    return pgWrapBytes(81, body.toBytes())
+    return pgWrapBytes(b'Q', body.toBytes())
 }
 
 ## Append Bind + Describe Portal + Execute + Sync frames for a prepared statement `stmtName` into `all`.
@@ -215,17 +230,17 @@ func pgAppendBindExecSync(all: ByteBuf, stmtName: str, params: List<SqlValue>) {
         }
     }
     _ = bBody.pushU16Be(0)
-    _ = all.pushBytes(pgWrapBytes(66, bBody.toBytes()))
+    _ = all.pushBytes(pgWrapBytes(b'B', bBody.toBytes()))
 
     dBody = bytes.buf(2)
-    _ = dBody.push(80).push(0)
-    _ = all.pushBytes(pgWrapBytes(68, dBody.toBytes()))
+    _ = dBody.push(b'P').push(0)
+    _ = all.pushBytes(pgWrapBytes(b'D', dBody.toBytes()))
 
     eBody = bytes.buf(5)
     _ = eBody.push(0).pushU32Be(0)
-    _ = all.pushBytes(pgWrapBytes(69, eBody.toBytes()))
+    _ = all.pushBytes(pgWrapBytes(b'E', eBody.toBytes()))
 
-    _ = all.pushBytes(pgWrapBytes(83, bytes.alloc(0)))
+    _ = all.pushBytes(pgWrapBytes(b'S', bytes.alloc(0)))
 }
 
 ## Encode a PostgreSQL Extended Query sequence (Parse + Bind + Describe + Execute + Sync).
@@ -238,7 +253,7 @@ func pgEncodeExtendedQuery(stmtName: str, sql: str, params: List<SqlValue>) -> B
     all = bytes.buf(64 + len(stmtName) + len(sql))
     pBody = bytes.buf(4 + len(stmtName) + len(sql))
     _ = pBody.pushStr(stmtName).push(0).pushStr(sql).push(0).pushU16Be(0)
-    _ = all.pushBytes(pgWrapBytes(80, pBody.toBytes()))
+    _ = all.pushBytes(pgWrapBytes(b'P', pBody.toBytes()))
     pgAppendBindExecSync(all, stmtName, params)
     return all.toBytes()
 }
@@ -261,9 +276,9 @@ func pgEncodeBindExecute(stmtName: str, params: List<SqlValue>) -> Bytes {
 func pgEncodeCloseStmt(stmtName: str) -> Bytes {
     all = bytes.buf(16 + len(stmtName))
     cBody = bytes.buf(2 + len(stmtName))
-    _ = cBody.push(83).pushStr(stmtName).push(0)
-    _ = all.pushBytes(pgWrapBytes(67, cBody.toBytes()))
-    _ = all.pushBytes(pgWrapBytes(83, bytes.alloc(0)))
+    _ = cBody.push(b'S').pushStr(stmtName).push(0)
+    _ = all.pushBytes(pgWrapBytes(b'C', cBody.toBytes()))
+    _ = all.pushBytes(pgWrapBytes(b'S', bytes.alloc(0)))
     return all.toBytes()
 }
 
@@ -272,21 +287,21 @@ func pgEncodeCloseStmt(stmtName: str) -> Bytes {
 ## @param data Raw COPY payload text (for example TSV/CSV lines).
 ## @return Encoded CopyData packet.
 func pgEncodeCopyData(data: str) -> Bytes {
-    return pgWrapBytes(100, bytes.fromStr(data))
+    return pgWrapBytes(b'd', bytes.fromStr(data))
 }
 
 ## Encode a COPY completion packet (`'c'`).
 ##
 ## @return Encoded CopyDone packet.
 func pgEncodeCopyDone() -> Bytes {
-    return pgWrapBytes(99, bytes.alloc(0))
+    return pgWrapBytes(b'c', bytes.alloc(0))
 }
 
 ## Encode a Terminate (`'X'`) packet.
 ##
 ## @return Encoded Terminate packet.
 func pgEncodeTerminate() -> Bytes {
-    return pgWrapBytes(88, bytes.alloc(0))
+    return pgWrapBytes(b'X', bytes.alloc(0))
 }
 
 ## XOR two equal-length byte buffers and return a new Bytes buffer.
@@ -373,8 +388,8 @@ func pgDecodeRowDesc(payload: Bytes) -> List<List<str>> {
     for i in range(nCols) {
         if off >= payload.len() { break }
         pair = pgReadCStr(payload, off)
-        names.push(pair[0])
-        off = pair[1].toInt()
+        names.push(pair.text)
+        off = pair.nextOff
         if off + 18 > payload.len() { break }
         oid = pgReadBe32(payload, off + 6)
         oids.push(str(oid))
@@ -439,8 +454,8 @@ func pgDecodeErrorFields(payload: Bytes) -> Map<str, str> {
         off += 1
         if code == 0 { break }
         pair = pgReadCStr(payload, off)
-        fields[chr(code)] = pair[0]
-        off = pair[1].toInt()
+        fields[chr(code)] = pair.text
+        off = pair.nextOff
     }
     return fields
 }
@@ -453,8 +468,8 @@ func pgDecodeNotification(payload: Bytes) -> PgNotification {
     if payload.len() < 4 { return PgNotification(0, "", "") }
     pid = pgReadBe32(payload, 0)
     p1 = pgReadCStr(payload, 4)
-    p2 = pgReadCStr(payload, p1[1].toInt())
-    return PgNotification(pid, p1[0], p2[0])
+    p2 = pgReadCStr(payload, p1.nextOff)
+    return PgNotification(pid, p1.text, p2.text)
 }
 
 ## Parse affected row count from a PostgreSQL CommandComplete tag (for example "INSERT 0 3" -> 3).
@@ -467,6 +482,6 @@ func pgParseCommandTag(tag: str) -> int {
     last = parts[len(parts) - 1]
     if len(last) == 0 { return 0 }
     first = last.byteAt(0)
-    if first >= 48 && first <= 57 { return last.toInt() }
+    if first >= b'0' && first <= b'9' { return last.toInt() }
     return 0
 }

@@ -95,12 +95,12 @@ func isSafeSqlIdent(name: str) -> bool {
     n = len(name)
     if n == 0 { return false }
     first = name.byteAt(0)
-    if !((first >= 65 && first <= 90) || (first >= 97 && first <= 122) || first == 95) {
+    if !((first >= b'A' && first <= b'Z') || (first >= b'a' && first <= b'z') || first == b'_') {
         return false
     }
     for i in range(n) {
         b = name.byteAt(i)
-        ok = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95
+        ok = (b >= b'A' && b <= b'Z') || (b >= b'a' && b <= b'z') || (b >= b'0' && b <= b'9') || b == b'_'
         if !ok { return false }
     }
     return true

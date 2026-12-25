@@ -1001,7 +1001,9 @@ test "deep: surgical branch coverage across query, dialect, memory, drivers, sch
         assertTrue(d.columnDefSql(rawCol).contains("CUSTOM_TYPE(10)"))
     }
 
-    assertEq(pgReadCStr(bytes.alloc(0), 0)[0], "")
+    emptyCStr = pgReadCStr(bytes.alloc(0), 0)
+    assertEq(emptyCStr.text, "")
+    assertEq(emptyCStr.nextOff, 0)
     pgClosed = false
     try { _ = pDrv.query("SELECT 1", List<SqlValue>()) } catch e { pgClosed = true }
     assertTrue(pgClosed)

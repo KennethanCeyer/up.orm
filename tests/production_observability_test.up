@@ -17,10 +17,13 @@ import {
     OrmErrorKind,
     PoolConfig,
     QueryLogEntry,
+    ReplicaRouter,
+    ResultSet,
     SchemaGraph,
     SlowQueryEvent,
     SqlType,
     SqlValue,
+    SqliteDriver,
     TableMeta,
     col,
     compileDiffDdl,
@@ -29,6 +32,10 @@ import {
     detectDestructiveSql,
     dialectFor,
     diffSchemaGraphs,
+    enforceDbQueryTimeout,
+    explainRawOnRouter,
+    explainSpecOnRouter,
+    extractDbExplainLines,
     findSqlPlaceholderPositions,
     inMemoryDb,
     maskSqlParams,
@@ -41,7 +48,8 @@ import {
     sqlNull,
     sqlStr,
     sqliteIsAvailable,
-    validateParamBindings
+    validateParamBindings,
+    wrapDbQueryError
 } from src.mod
 
 ## Worker fiber attempting to acquire a migration lock held by another runner on a shared SQLite database file.
@@ -482,5 +490,124 @@ test "migrations: destructive pre-warnings, --dry-run SQL preview, and concurren
         if file.exists(tmpDb) { _ = file.remove(tmpDb) }
         if file.exists(tmpDb + "-wal") { _ = file.remove(tmpDb + "-wal") }
         if file.exists(tmpDb + "-shm") { _ = file.remove(tmpDb + "-shm") }
+    }
+}
+
+test "observability: direct unit coverage for db.observability helpers (timeouts, error wrapping, explain lines & routers)" {
+    # 1. enforceDbQueryTimeout: disabled (0 / negative), within budget, and breached
+    enforceDbQueryTimeout("SELECT 1", 9999999, 0)
+    enforceDbQueryTimeout("SELECT 1", 9999999, -10)
+    enforceDbQueryTimeout("SELECT 1", 100000, 100)
+    timeoutThrown = false
+    try {
+        enforceDbQueryTimeout("SELECT * FROM users WHERE role = ?", 250000, 100)
+    } catch e {
+        msg = e.message()
+        timeoutThrown = msg.contains("QueryTimeoutError") && msg.contains("100ms") && msg.contains("250ms") && msg.contains("57014") && msg.contains("Hint:")
+    }
+    assertTrue(timeoutThrown)
+
+    # 2. wrapDbQueryError: all diagnostic branches and idempotency
+    alreadyHinted = Error(100, "QueryError: boom\n  Hint: keep me")
+    assertEq(wrapDbQueryError(alreadyHinted, "SELECT 1", List<SqlValue>()).message(), alreadyHinted.message())
+
+    noTbl = wrapDbQueryError(Error(1, "relation \"foo\" does not exist"), "SELECT * FROM foo", List<SqlValue>())
+    assertTrue(noTbl.message().contains("syncSchema()") && noTbl.message().contains("Migrator.migrateUp()"))
+
+    noCol = wrapDbQueryError(Error(1, "unknown column 'ghost' in field list"), "SELECT ghost FROM users", [sqlInt(1)])
+    assertTrue(noCol.message().contains("@column") && noCol.message().contains("diffSchemaGraphs()"))
+
+    synErr = wrapDbQueryError(Error(1, "syntax error near \"FROM\""), "SELEC FROM users", List<SqlValue>())
+    assertTrue(synErr.message().contains("SyntaxError") && synErr.message().contains("placeholder syntax"))
+
+    uniqErr = wrapDbQueryError(Error(1, "UNIQUE constraint failed: users.email"), "INSERT INTO users (email) VALUES (?)", [sqlStr("a@b.c")])
+    assertTrue(uniqErr.message().contains("UniqueViolationError") && uniqErr.message().contains("db.upsert(...)"))
+
+    genericErr = wrapDbQueryError(Error(1, "disk I/O error"), "SELECT * FROM users WHERE id = ? AND role = ?", [sqlInt(1), sqlStr("admin")])
+    assertTrue(genericErr.message().contains("2 param(s)") && genericErr.message().contains("query.explain()"))
+
+    withSqlOnly = wrapDbQueryError(Error(1, "near \"BAD\": syntax error\n  SQL: SELEC BAD"), "SELEC BAD", List<SqlValue>())
+    assertTrue(withSqlOnly.message().startsWith("SyntaxError: ") && withSqlOnly.message().contains("\n  Hint:"))
+
+    withSqlNonSyn = wrapDbQueryError(Error(1, "no such column: nope\n  SQL: SELECT nope FROM users"), "SELECT nope FROM users", List<SqlValue>())
+    assertTrue(!withSqlNonSyn.message().startsWith("SyntaxError: ") && withSqlNonSyn.message().contains("\n  Hint:") && withSqlNonSyn.message().contains("@column"))
+
+    # 3. extractDbExplainLines: detail column, QUERY PLAN column, multi-column fallback, and empty set
+    rsDetail = ResultSet(["id", "parent", "notused", "detail"], [[sqlInt(2), sqlInt(0), sqlInt(0), sqlStr("SEARCH users USING INDEX idx_users_email")]])
+    detailLines = extractDbExplainLines(rsDetail)
+    assertEq(len(detailLines), 1)
+    assertEq(detailLines[0], "SEARCH users USING INDEX idx_users_email")
+
+    rsPg = ResultSet(["QUERY PLAN"], [[sqlStr("Seq Scan on users  (cost=0.00..1.05 rows=5 width=32)")], [sqlStr("  Filter: (role = 'admin')")]])
+    pgLines = extractDbExplainLines(rsPg)
+    assertEq(len(pgLines), 2)
+    assertTrue(pgLines[0].contains("Seq Scan on users"))
+    assertTrue(pgLines[1].contains("Filter:"))
+
+    rsMulti = ResultSet(["id", "select_type", "table", "type"], [[sqlInt(1), sqlStr("SIMPLE"), sqlStr("users"), sqlStr("ref")]])
+    multiLines = extractDbExplainLines(rsMulti)
+    assertEq(len(multiLines), 1)
+    assertEq(multiLines[0], "1 | SIMPLE | users | ref")
+
+    rsEmpty = ResultSet(["detail"], List<List<SqlValue>>())
+    assertEq(len(extractDbExplainLines(rsEmpty)), 0)
+
+    # 4. explainSpecOnRouter & explainRawOnRouter on MemoryDriver (analyze=false & analyze=true)
+    memDrv = MemoryDriver()
+    memRouter = ReplicaRouter(memDrv)
+    memDrv.execCreateTable(obsUsersTable(), true)
+    memDrv.execCreateTable(obsOrdersTable(), true)
+    spec = queryFrom("users")
+        .join("orders", col("users.id").eq(col("orders.user_id")))
+        .filter(col("role").eqStr("admin"))
+        .groupBy(["role"])
+        .orderBy("role")
+        .limit(5)
+        .spec
+    planNoAnalyze = explainSpecOnRouter(memRouter, false, spec, false)
+    assertEq(planNoAnalyze.dialect, "memory")
+    assertFalse(planNoAnalyze.analyzed)
+    assertFalse(planNoAnalyze.summary().contains("ACTUAL TIME="))
+    assertTrue(planNoAnalyze.summary().contains("SCAN TABLE users") && planNoAnalyze.summary().contains("LIMIT 5"))
+
+    planAnalyze = explainSpecOnRouter(memRouter, true, spec, true)
+    assertTrue(planAnalyze.analyzed)
+    assertTrue(planAnalyze.summary().contains("ACTUAL TIME=") && planAnalyze.summary().contains("ROWS=0"))
+
+    rawMemPlan = explainRawOnRouter(memRouter, false, "SELECT * FROM users WHERE role = ?", [sqlStr("admin")], true)
+    assertTrue(rawMemPlan.analyzed && rawMemPlan.summary().contains("MEMORY RAW PLAN"))
+
+    rawBindErr = false
+    try {
+        _ = explainRawOnRouter(memRouter, false, "SELECT * FROM users WHERE id = ? AND role = ?", [sqlInt(1)], false)
+    } catch e {
+        rawBindErr = e.message().contains("BindMismatchError")
+    }
+    assertTrue(rawBindErr)
+    memDrv.close()
+
+    # 5. explainSpecOnRouter & explainRawOnRouter on native SqliteDriver
+    if sqliteIsAvailable() {
+        sqDrv = SqliteDriver(":memory:")
+        sqRouter = ReplicaRouter(sqDrv)
+        sqDrv.execCreateTable(obsUsersTable(), true)
+        _ = sqDrv.execute("INSERT INTO \"users\" (\"email\", \"password_hash\", \"role\") VALUES (?, ?, ?)", [sqlStr("obs@uplang.dev"), sqlStr("h"), sqlStr("admin")])
+
+        sqSpec = queryFrom("users").filter(col("email").eqStr("obs@uplang.dev")).spec
+        sqPlan = explainSpecOnRouter(sqRouter, false, sqSpec, false)
+        assertEq(sqPlan.dialect, "sqlite")
+        assertFalse(sqPlan.analyzed)
+        assertTrue(sqPlan.usesIndex())
+
+        sqPlanAn = explainSpecOnRouter(sqRouter, true, sqSpec, true)
+        assertTrue(sqPlanAn.analyzed && sqPlanAn.usesIndex() && sqPlanAn.summary().contains("ROWS=1"))
+
+        sqRaw = explainRawOnRouter(sqRouter, false, "SELECT \"email\" FROM \"users\" WHERE \"email\" = ?", [sqlStr("obs@uplang.dev")], false)
+        assertFalse(sqRaw.analyzed)
+        assertTrue(sqRaw.usesIndex())
+
+        sqRawAn = explainRawOnRouter(sqRouter, true, "SELECT \"email\" FROM \"users\" WHERE \"email\" = ?", [sqlStr("obs@uplang.dev")], true)
+        assertTrue(sqRawAn.analyzed && sqRawAn.summary().contains("ACTUAL TIME=") && sqRawAn.summary().contains("ROWS=1"))
+        sqDrv.close()
     }
 }

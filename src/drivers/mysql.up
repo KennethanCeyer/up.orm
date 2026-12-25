@@ -353,10 +353,10 @@ func mysqlBindTextParams(sql: str, params: List<SqlValue>) -> str {
     n = len(sql)
     for i in range(n) {
         b = sql.byteAt(i)
-        if b == 39 {
+        if b == b'\'' {
             inSingle = !inSingle
             sb.append("'")
-        } else if b == 63 && !inSingle && pIdx < len(params) {
+        } else if b == b'?' && !inSingle && pIdx < len(params) {
             sb.append(mysqlQuoteValue(params[pIdx]))
             pIdx += 1
         } else {

@@ -1,6 +1,6 @@
 # up.orm API Reference
 
-Complete API reference for `up.orm` covering 1457 exported symbols across 43 modules.
+Complete API reference for `up.orm` covering 1459 exported symbols across 43 modules.
 
 ## Modules
 
@@ -29,7 +29,7 @@ Complete API reference for `up.orm` covering 1457 exported symbols across 43 mod
 | [Pure-up In-Memory Driver](#drivers-memory) | `src/drivers/memory.up` | 42 | Zero-dependency in-memory relational engine with JOIN, GROUP BY, HAVING, Window, CTE, Subquery, Set Ops, composite constraints, and Savepoints. |
 | [Native SQLite 3 C-ABI Driver](#drivers-sqlite) | `src/drivers/sqlite.up` | 88 | Lazy @c.extern SQLite 3 driver across Linux, macOS, and Windows with WAL, PRAGMA foreign_keys, native prepared-statement LRU cache, zero-copy RowReader, and StmtBinder. |
 | [SQLite 3 FTS5 Full-Text Search & PRAGMA Helpers](#drivers-sqlite-fts) | `src/drivers/sqlite_fts.up` | 6 | Parameterized SQLite FTS5 virtual table creation, BM25 relevance search, index rebuild, and WAL/foreign_keys introspection helpers. |
-| [PostgreSQL Wire Protocol v3 Codec & SCRAM-SHA-256](#drivers-pg-wire) | `src/drivers/pg_wire.up` | 40 | Low-level PostgreSQL v3 message framing, Parse/Bind/Execute/Close encoders, COPY framing, FIPS 180-4 SHA-256/HMAC/PBKDF2 SCRAM auth, and decoders. |
+| [PostgreSQL Wire Protocol v3 Codec & SCRAM-SHA-256](#drivers-pg-wire) | `src/drivers/pg_wire.up` | 42 | Low-level PostgreSQL v3 message framing, Parse/Bind/Execute/Close encoders, COPY framing, FIPS 180-4 SHA-256/HMAC/PBKDF2 SCRAM auth, and decoders. |
 | [PostgreSQL Wire Protocol v3 Driver](#drivers-postgres) | `src/drivers/postgres.up` | 21 | Pure-up TCP Wire Protocol v3 driver with SCRAM-SHA-256 auth, server-side prepared-statement cache, COPY FROM/TO bulk streaming, and LISTEN/NOTIFY. |
 | [MySQL 8 / MariaDB Wire Protocol Driver](#drivers-mysql) | `src/drivers/mysql.up` | 40 | Pure-up TCP Wire Protocol driver supporting Handshake v10, caching_sha2_password fast-auth, mysql_native_password, COM_PING, and COM_QUERY. |
 | [MSSQL TDS / ODBC Driver](#drivers-mssql) | `src/drivers/mssql.up` | 35 | Microsoft SQL Server TDS 7.4 packet framing utilities and lazy @c.extern ODBC driver. |
@@ -970,7 +970,7 @@ Returns: Parsed Json DOM.
 ### `Row.toMap`
 
 ```up
-func Row.toMap() -> Map<str,
+func Row.toMap() -> Map<str, SqlValue>
 ```
 
 Materialize this row into a Map<str, SqlValue>.
@@ -980,7 +980,7 @@ Returns: Map keyed by column name.
 ### `buildColIndex`
 
 ```up
-func buildColIndex(columns: List<str>) -> Map<str,
+func buildColIndex(columns: List<str>) -> Map<str, int>
 ```
 
 Build a shared column-offset lookup table from an ordered column list.
@@ -2284,7 +2284,7 @@ Returns: Combined SchemaValidationResult.
 ### `SchemaRegistry.prepareInsertValues`
 
 ```up
-func SchemaRegistry.prepareInsertValues(tableName: str, input: Map<str, SqlValue>) -> Map<str,
+func SchemaRegistry.prepareInsertValues(tableName: str, input: Map<str, SqlValue>) -> Map<str, SqlValue>
 ```
 
 Normalize and enrich an incoming field map for INSERT (column name mapping, timestamps, version=1, encryption).
@@ -2298,7 +2298,7 @@ Returns: Physical column-name keyed Map<str, SqlValue>.
 ### `SchemaRegistry.prepareUpdateValues`
 
 ```up
-func SchemaRegistry.prepareUpdateValues(tableName: str, input: Map<str, SqlValue>) -> Map<str,
+func SchemaRegistry.prepareUpdateValues(tableName: str, input: Map<str, SqlValue>) -> Map<str, SqlValue>
 ```
 
 Normalize and enrich an incoming field map for UPDATE (column mapping, @updatedAt, encryption).
@@ -7761,7 +7761,7 @@ Parameters:
 ### `memCloneRowMap`
 
 ```up
-func memCloneRowMap(src: Map<str, SqlValue>) -> Map<str,
+func memCloneRowMap(src: Map<str, SqlValue>) -> Map<str, SqlValue>
 ```
 
 Copy a row map into a fresh Map<str, SqlValue>.
@@ -7769,7 +7769,7 @@ Copy a row map into a fresh Map<str, SqlValue>.
 ### `memMergeRow`
 
 ```up
-func memMergeRow(left: Map<str, SqlValue>, right: Map<str, SqlValue>, rightPrefix: str) -> Map<str,
+func memMergeRow(left: Map<str, SqlValue>, right: Map<str, SqlValue>, rightPrefix: str) -> Map<str, SqlValue>
 ```
 
 Merge two row maps with optional table/alias qualification for JOIN execution.
@@ -7777,7 +7777,7 @@ Merge two row maps with optional table/alias qualification for JOIN execution.
 ### `memQualifyRow`
 
 ```up
-func memQualifyRow(row: Map<str, SqlValue>, tableName: str, alias: str) -> Map<str,
+func memQualifyRow(row: Map<str, SqlValue>, tableName: str, alias: str) -> Map<str, SqlValue>
 ```
 
 Prefix all columns of a row map with its table name or alias while keeping bare names.
@@ -9093,13 +9093,37 @@ func pgReadBe16(b: Bytes, off: int) -> int
 
 Read a big-endian unsigned 16-bit integer from a Bytes buffer at offset `off`.
 
+### `PgCStrResult`
+
+```up
+class PgCStrResult
+```
+
+Decoded NUL-terminated C string and next byte offset returned by `pgReadCStr`.
+
+Fields:
+- `text: str`
+- `nextOff: int`
+
+### `PgCStrResult.init`
+
+```up
+func PgCStrResult.init(text: str, nextOff: int) -> PgCStrResult
+```
+
+Create a PgCStrResult.
+
+Parameters:
+- `text`: Decoded string bytes preceding the NUL terminator.
+- `nextOff`: Next byte offset in the source buffer immediately after the NUL terminator.
+
 ### `pgReadCStr`
 
 ```up
-func pgReadCStr(b: Bytes, off: int) -> List<str>
+func pgReadCStr(b: Bytes, off: int) -> PgCStrResult
 ```
 
-Read a NUL-terminated string from a Bytes buffer starting at `off` and return `[text, nextOffset]`.
+Read a NUL-terminated string from a Bytes buffer starting at `off` and return a PgCStrResult.
 
 ### `pgEncodeStartup`
 
@@ -9381,7 +9405,7 @@ Returns: Ordered list of SqlValues for one row.
 ### `pgDecodeErrorFields`
 
 ```up
-func pgDecodeErrorFields(payload: Bytes) -> Map<str,
+func pgDecodeErrorFields(payload: Bytes) -> Map<str, str>
 ```
 
 Decode a PostgreSQL ErrorResponse (`'E'`) or NoticeResponse (`'N'`) payload into field map.
@@ -16424,7 +16448,7 @@ Returns: Self ModelFactory.
 ### `ModelFactory.build`
 
 ```up
-func ModelFactory.build(extra: Map<str, SqlValue> = Map<str, SqlValue>()) -> Map<str,
+func ModelFactory.build(extra: Map<str, SqlValue> = Map<str, SqlValue>()) -> Map<str, SqlValue>
 ```
 
 Build an in-memory row value map without inserting into a database.

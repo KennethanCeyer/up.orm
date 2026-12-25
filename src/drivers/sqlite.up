@@ -186,15 +186,15 @@ func isCacheableSqliteSql(sql: str) -> bool {
     b0 = sql.byteAt(0)
     b1 = sql.byteAt(1)
     # S/s + E/e (SELECT)
-    if (b0 == 83 || b0 == 115) && (b1 == 69 || b1 == 101) { return true }
+    if (b0 == b'S' || b0 == b's') && (b1 == b'E' || b1 == b'e') { return true }
     # I/i + N/n (INSERT)
-    if (b0 == 73 || b0 == 105) && (b1 == 78 || b1 == 110) { return true }
+    if (b0 == b'I' || b0 == b'i') && (b1 == b'N' || b1 == b'n') { return true }
     # U/u + P/p (UPDATE)
-    if (b0 == 85 || b0 == 117) && (b1 == 80 || b1 == 112) { return true }
+    if (b0 == b'U' || b0 == b'u') && (b1 == b'P' || b1 == b'p') { return true }
     # D/d + E/e (DELETE)
-    if (b0 == 68 || b0 == 100) && (b1 == 69 || b1 == 101) { return true }
+    if (b0 == b'D' || b0 == b'd') && (b1 == b'E' || b1 == b'e') { return true }
     # W/w + I/i (WITH)
-    if (b0 == 87 || b0 == 119) && (b1 == 73 || b1 == 105) { return true }
+    if (b0 == b'W' || b0 == b'w') && (b1 == b'I' || b1 == b'i') { return true }
     return false
 }
 
@@ -916,7 +916,7 @@ class SqliteDriver : DbDriver {
         } else {
             _ = sqliteFinalize(stmt)
         }
-        isSelect = len(sql) > 0 && (sql.byteAt(0) == 83 || sql.byteAt(0) == 115 || sql.byteAt(0) == 87 || sql.byteAt(0) == 119)
+        isSelect = len(sql) > 0 && (sql.byteAt(0) == b'S' || sql.byteAt(0) == b's' || sql.byteAt(0) == b'W' || sql.byteAt(0) == b'w')
         changes = 0
         lastId = 0
         if !isSelect {
@@ -932,7 +932,7 @@ class SqliteDriver : DbDriver {
         if !useCache && len(sql) >= 4 {
             b0 = sql.byteAt(0)
             # Invalidate prepared statement cache on DDL (CREATE / ALTER / DROP)
-            if b0 == 67 || b0 == 99 || b0 == 68 || b0 == 100 || b0 == 65 || b0 == 97 {
+            if b0 == b'C' || b0 == b'c' || b0 == b'D' || b0 == b'd' || b0 == b'A' || b0 == b'a' {
                 this.clearStmtCache()
             }
         }

@@ -409,15 +409,15 @@ test "optimistic locking (@version): conflict detection and automatic exponentia
         assertTrue(staleHit)
 
         # withRetryBackoff recovers automatically from stale version read and transient deadlock
-        attemptsBox = [0]
+        attemptsCount = 0
         attempts = db.withRetryBackoff(4, 1, func() {
-            attemptsBox[0] = attemptsBox[0] + 1
+            attemptsCount += 1
             expected = 1
-            if attemptsBox[0] >= 2 {
+            if attemptsCount >= 2 {
                 expected = (db.findById("soft_docs", 1) as Row).getInt("version")
             }
             patch = Map<str, SqlValue>()
-            patch["title"] = sqlStr("recovered_attempt_" + str(attemptsBox[0]))
+            patch["title"] = sqlStr("recovered_attempt_" + str(attemptsCount))
             _ = db.update("soft_docs", sqlInt(1), patch, expected)
         })
         assertEq(attempts, 2)

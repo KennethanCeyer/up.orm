@@ -238,12 +238,12 @@ func verifyLiveDatabase(label: str, db: Database, useReturning: bool) {
     # Verify query timeout configuration, slow-query hook, and live EXPLAIN / EXPLAIN ANALYZE
     db.setQueryTimeoutMs(5000)
     assertEq(db.queryTimeout(), 5000)
-    slowHits = [0]
+    slowHits = 0
     db.onSlowQuery(0, (ev: SlowQueryEvent) => {
-        if len(ev.sql) > 0 { slowHits[0] = slowHits[0] + 1 }
+        if len(ev.sql) > 0 { slowHits += 1 }
     })
     _ = db.query("live_users").filter(col("user_name").eqStr("Alice")).timeout(3000).all()
-    assertTrue(slowHits[0] >= 1)
+    assertTrue(slowHits >= 1)
     db.clearSlowQueryHooks()
 
     exp = db.query("live_users").filter(col("user_name").eqStr("Alice")).explain()

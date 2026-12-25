@@ -20,9 +20,9 @@ func snakeToCamel(snake: str, pascal: bool = false) -> str {
         rest = ""
         if len(p) > 1 { rest = p.readN(1, len(p) - 1).toStr() }
         cap = (i == 0 && pascal) || i > 0
-        if cap && first >= 97 && first <= 122 {
+        if cap && first >= b'a' && first <= b'z' {
             sb.append(chr(first - 32) + rest)
-        } else if !cap && first >= 65 && first <= 90 {
+        } else if !cap && first >= b'A' && first <= b'Z' {
             sb.append(chr(first + 32) + rest)
         } else {
             sb.append(p)

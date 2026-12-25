@@ -114,7 +114,7 @@ test "toolkit: DeterministicRng, ModelFactory (parent auto-creation + createMany
     assertEq(email.endsWith("@uplang.dev"), true)
     uuid = r1.nextUuid()
     assertEq(len(uuid), 36)
-    assertEq(uuid.byteAt(8), 45)
+    assertEq(uuid.byteAt(8), b'-')
 
     with inMemoryDb(true, testTables()) as db {
         userFactory = ModelFactory("users", 77)

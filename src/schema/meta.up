@@ -12,10 +12,10 @@ func camelToSnake(name: str) -> str {
     sb = StrBuf()
     for i in range(n) {
         b = name.byteAt(i)
-        if b >= 65 && b <= 90 {
+        if b >= b'A' && b <= b'Z' {
             if i > 0 {
                 prev = name.byteAt(i - 1)
-                if prev != 95 && !(prev >= 65 && prev <= 90) {
+                if prev != b'_' && !(prev >= b'A' && prev <= b'Z') {
                     sb.append("_")
                 }
             }

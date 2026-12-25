@@ -67,7 +67,7 @@ class PostgresDriver : DbDriver {
         this.readPos = 0
         this.backendPid = 0
         this.backendSecret = 0
-        this.txStatus = 73
+        this.txStatus = b'I'
         this.serverParams = Map<str, str>()
         this.notifications = List<PgNotification>()
         this.preparedStmts = Map<str, str>()
@@ -115,7 +115,7 @@ class PostgresDriver : DbDriver {
                     this.sendBytes(pgEncodeCloseStmt(sName))
                     while true {
                         f = this.readFrame()
-                        if f.msgType == 90 { break }
+                        if f.msgType == b'Z' { break }
                     }
                 } catch e {
                     _ = 0
@@ -206,7 +206,7 @@ class PostgresDriver : DbDriver {
 
         while true {
             f = this.readFrame()
-            if f.msgType == 82 {
+            if f.msgType == b'R' {
                 authCode = pgReadBe32(f.payload, 0)
                 if authCode == 0 {
                     _ = 0
@@ -224,19 +224,19 @@ class PostgresDriver : DbDriver {
                 } else {
                     throw ormErr(OrmErrorKind.Connection, "unsupported PostgreSQL authentication method code: " + str(authCode))
                 }
-            } else if f.msgType == 83 {
+            } else if f.msgType == b'S' {
                 p1 = pgReadCStr(f.payload, 0)
-                p2 = pgReadCStr(f.payload, p1[1].toInt())
-                this.serverParams[p1[0]] = p2[0]
-            } else if f.msgType == 75 {
+                p2 = pgReadCStr(f.payload, p1.nextOff)
+                this.serverParams[p1.text] = p2.text
+            } else if f.msgType == b'K' {
                 if f.payload.len() >= 8 {
                     this.backendPid = pgReadBe32(f.payload, 0)
                     this.backendSecret = pgReadBe32(f.payload, 4)
                 }
-            } else if f.msgType == 90 {
+            } else if f.msgType == b'Z' {
                 if f.payload.len() >= 1 { this.txStatus = f.payload.get(0) }
                 return
-            } else if f.msgType == 69 {
+            } else if f.msgType == b'E' {
                 ef = pgDecodeErrorFields(f.payload)
                 msg = "PostgreSQL handshake error"
                 stCode = ""
@@ -283,22 +283,22 @@ class PostgresDriver : DbDriver {
 
         while true {
             f = this.readFrame()
-            if f.msgType == 84 {
+            if f.msgType == b'T' {
                 desc = pgDecodeRowDesc(f.payload)
                 cols = desc[0]
                 colOids = desc[1]
-            } else if f.msgType == 68 {
+            } else if f.msgType == b'D' {
                 rawRows.push(pgDecodeDataRow(f.payload, colOids))
-            } else if f.msgType == 67 {
-                tag = pgReadCStr(f.payload, 0)[0]
+            } else if f.msgType == b'C' {
+                tag = pgReadCStr(f.payload, 0).text
                 affected = pgParseCommandTag(tag)
-            } else if f.msgType == 65 {
+            } else if f.msgType == b'A' {
                 this.notifications.push(pgDecodeNotification(f.payload))
-            } else if f.msgType == 69 {
+            } else if f.msgType == b'E' {
                 ef = pgDecodeErrorFields(f.payload)
                 if ef.has("M") { pendingErr = ef["M"] }
                 if ef.has("C") { pendingState = ef["C"] }
-            } else if f.msgType == 90 {
+            } else if f.msgType == b'Z' {
                 if f.payload.len() >= 1 { this.txStatus = f.payload.get(0) }
                 break
             }
@@ -337,7 +337,7 @@ class PostgresDriver : DbDriver {
         pendingState = ""
         while true {
             f = this.readFrame()
-            if f.msgType == 71 {
+            if f.msgType == b'G' {
                 # CopyInResponse ('G'): stream every line then CopyDone
                 for i in range(len(lines)) {
                     line = lines[i]
@@ -345,16 +345,16 @@ class PostgresDriver : DbDriver {
                     this.sendBytes(pgEncodeCopyData(line))
                 }
                 this.sendBytes(pgEncodeCopyDone())
-            } else if f.msgType == 67 {
-                tag = pgReadCStr(f.payload, 0)[0]
+            } else if f.msgType == b'C' {
+                tag = pgReadCStr(f.payload, 0).text
                 affected = pgParseCommandTag(tag)
-            } else if f.msgType == 65 {
+            } else if f.msgType == b'A' {
                 this.notifications.push(pgDecodeNotification(f.payload))
-            } else if f.msgType == 69 {
+            } else if f.msgType == b'E' {
                 ef = pgDecodeErrorFields(f.payload)
                 if ef.has("M") { pendingErr = ef["M"] }
                 if ef.has("C") { pendingState = ef["C"] }
-            } else if f.msgType == 90 {
+            } else if f.msgType == b'Z' {
                 if f.payload.len() >= 1 { this.txStatus = f.payload.get(0) }
                 break
             }
@@ -376,18 +376,18 @@ class PostgresDriver : DbDriver {
         pendingState = ""
         while true {
             f = this.readFrame()
-            if f.msgType == 100 {
+            if f.msgType == b'd' {
                 # CopyData ('d')
                 sb = StrBuf()
                 for i in range(f.payload.len()) { sb.append(chr(f.payload.get(i))) }
                 chunks.push(sb.str())
-            } else if f.msgType == 65 {
+            } else if f.msgType == b'A' {
                 this.notifications.push(pgDecodeNotification(f.payload))
-            } else if f.msgType == 69 {
+            } else if f.msgType == b'E' {
                 ef = pgDecodeErrorFields(f.payload)
                 if ef.has("M") { pendingErr = ef["M"] }
                 if ef.has("C") { pendingState = ef["C"] }
-            } else if f.msgType == 90 {
+            } else if f.msgType == b'Z' {
                 if f.payload.len() >= 1 { this.txStatus = f.payload.get(0) }
                 break
             }

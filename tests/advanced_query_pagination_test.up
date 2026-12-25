@@ -420,8 +420,8 @@ func runMockPgAdvanced(lfd: int) -> int {
         req = net.readFd(cfd, 4096)
         if len(req) == 0 { break }
         first = req.byteAt(0)
-        if first == 88 { break }
-        if first == 80 {
+        if first == b'X' { break }
+        if first == b'P' {
             parseCount += 1
             bindCount += 1
             tBody = List<int>()
@@ -439,8 +439,8 @@ func runMockPgAdvanced(lfd: int) -> int {
             pgPushStr(dBody, "42")
             cBody = List<int>()
             pgPushCStr(cBody, "SELECT 1")
-            _ = net.writeAllFd(cfd, pgWrapMsg(84, tBody).toStr() + pgWrapMsg(68, dBody).toStr() + pgWrapMsg(67, cBody).toStr() + pgWrapMsg(90, rfq).toStr())
-        } else if first == 66 {
+            _ = net.writeAllFd(cfd, pgWrapMsg(b'T', tBody).toStr() + pgWrapMsg(b'D', dBody).toStr() + pgWrapMsg(b'C', cBody).toStr() + pgWrapMsg(b'Z', rfq).toStr())
+        } else if first == b'B' {
             bindCount += 1
             tBody = List<int>()
             pgPushBe16(tBody, 1)
@@ -457,11 +457,11 @@ func runMockPgAdvanced(lfd: int) -> int {
             pgPushStr(dBody, "99")
             cBody = List<int>()
             pgPushCStr(cBody, "SELECT 1")
-            _ = net.writeAllFd(cfd, pgWrapMsg(84, tBody).toStr() + pgWrapMsg(68, dBody).toStr() + pgWrapMsg(67, cBody).toStr() + pgWrapMsg(90, rfq).toStr())
-        } else if first == 67 {
+            _ = net.writeAllFd(cfd, pgWrapMsg(b'T', tBody).toStr() + pgWrapMsg(b'D', dBody).toStr() + pgWrapMsg(b'C', cBody).toStr() + pgWrapMsg(b'Z', rfq).toStr())
+        } else if first == b'C' {
             closeCount += 1
-            _ = net.writeAllFd(cfd, pgWrapMsg(51, List<int>()).toStr() + pgWrapMsg(90, rfq).toStr())
-        } else if first == 81 {
+            _ = net.writeAllFd(cfd, pgWrapMsg(b'3', List<int>()).toStr() + pgWrapMsg(b'Z', rfq).toStr())
+        } else if first == b'Q' {
             qText = ""
             if len(req) > 5 { qText = req.readN(5, len(req) - 5).toStr() }
             if qText.contains("FROM STDIN") {
@@ -470,15 +470,15 @@ func runMockPgAdvanced(lfd: int) -> int {
                 pgPushBe16(gBody, 2)
                 pgPushBe16(gBody, 0)
                 pgPushBe16(gBody, 0)
-                _ = net.writeAllFd(cfd, pgWrapMsg(71, gBody).toStr())
-                # Read until CopyDone ('c' = 99) frame arrives
+                _ = net.writeAllFd(cfd, pgWrapMsg(b'G', gBody).toStr())
+                # Read until CopyDone ('c') frame arrives
                 gotDone = false
                 while !gotDone {
                     cbuf = net.readFd(cfd, 4096)
                     if len(cbuf) == 0 { break }
                     copyOk = 1
                     for bi in range(len(cbuf)) {
-                        if cbuf.byteAt(bi) == 99 && bi + 4 < len(cbuf) && cbuf.byteAt(bi + 4) == 4 {
+                        if cbuf.byteAt(bi) == b'c' && bi + 4 < len(cbuf) && cbuf.byteAt(bi + 4) == 4 {
                             gotDone = true
                             break
                         }
@@ -486,7 +486,7 @@ func runMockPgAdvanced(lfd: int) -> int {
                 }
                 cBody = List<int>()
                 pgPushCStr(cBody, "COPY 2")
-                _ = net.writeAllFd(cfd, pgWrapMsg(67, cBody).toStr() + pgWrapMsg(90, rfq).toStr())
+                _ = net.writeAllFd(cfd, pgWrapMsg(b'C', cBody).toStr() + pgWrapMsg(b'Z', rfq).toStr())
             } else if qText.contains("TO STDOUT") {
                 hBody = List<int>()
                 hBody.push(0)
@@ -603,9 +603,9 @@ test "drivers: PostgreSQL wire prepared-stmt cache, COPY FROM/TO, LISTEN/NOTIFY 
 
     # 2. Wire encoder verification for Postgres BindExecute & CloseStmt
     be = pgEncodeBindExecute("uporm_s1", [sqlInt(7), sqlStr("ok")])
-    assertEq(be.get(0), 66)
+    assertEq(be.get(0), b'B')
     cl = pgEncodeCloseStmt("uporm_s1")
-    assertEq(cl.get(0), 67)
+    assertEq(cl.get(0), b'C')
 
     # 3. Live TCP loopback mock PostgreSQL v3 server verifying prepared-stmt cache, COPY FROM/TO, and LISTEN/NOTIFY
     pgLst = tcp.listen("127.0.0.1", 0, 4)
