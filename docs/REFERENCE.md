@@ -1,6 +1,6 @@
 # up.orm API Reference
 
-Complete API reference for `up.orm` covering 1458 exported symbols across 43 modules.
+Complete API reference for `up.orm` covering 1457 exported symbols across 43 modules.
 
 ## Modules
 
@@ -31,7 +31,7 @@ Complete API reference for `up.orm` covering 1458 exported symbols across 43 mod
 | [SQLite 3 FTS5 Full-Text Search & PRAGMA Helpers](#drivers-sqlite-fts) | `src/drivers/sqlite_fts.up` | 6 | Parameterized SQLite FTS5 virtual table creation, BM25 relevance search, index rebuild, and WAL/foreign_keys introspection helpers. |
 | [PostgreSQL Wire Protocol v3 Codec & SCRAM-SHA-256](#drivers-pg-wire) | `src/drivers/pg_wire.up` | 40 | Low-level PostgreSQL v3 message framing, Parse/Bind/Execute/Close encoders, COPY framing, FIPS 180-4 SHA-256/HMAC/PBKDF2 SCRAM auth, and decoders. |
 | [PostgreSQL Wire Protocol v3 Driver](#drivers-postgres) | `src/drivers/postgres.up` | 21 | Pure-up TCP Wire Protocol v3 driver with SCRAM-SHA-256 auth, server-side prepared-statement cache, COPY FROM/TO bulk streaming, and LISTEN/NOTIFY. |
-| [MySQL 8 / MariaDB Wire Protocol Driver](#drivers-mysql) | `src/drivers/mysql.up` | 41 | Pure-up TCP Wire Protocol driver supporting Handshake v10, caching_sha2_password fast-auth, mysql_native_password, COM_PING, and COM_QUERY. |
+| [MySQL 8 / MariaDB Wire Protocol Driver](#drivers-mysql) | `src/drivers/mysql.up` | 40 | Pure-up TCP Wire Protocol driver supporting Handshake v10, caching_sha2_password fast-auth, mysql_native_password, COM_PING, and COM_QUERY. |
 | [MSSQL TDS / ODBC Driver](#drivers-mssql) | `src/drivers/mssql.up` | 35 | Microsoft SQL Server TDS 7.4 packet framing utilities and lazy @c.extern ODBC driver. |
 | [Oracle EZConnect / ODPI-C Driver](#drivers-oracle) | `src/drivers/oracle.up` | 24 | Oracle EZConnect URI builder and lazy @c.extern ODPI-C / OCI driver. |
 | [DuckDB, CockroachDB & LibSQL Drivers](#drivers-duckdb) | `src/drivers/duckdb.up` | 40 | DuckDB @c.extern OLAP driver, CockroachDB driver with SQLSTATE 40001 serializable retry, and LibSQL/Turso driver. |
@@ -7804,7 +7804,7 @@ Compute the output column label for a projected Expr.
 func memSortRows(rows: List<Map<str, SqlValue>>, orderBy: List<OrderSpec>, evalFn: (Expr, Map<str, SqlValue>) -> SqlValue) -> nil
 ```
 
-Stable insertion sort over row maps using an OrderSpec list (composite multi-key sort).
+Stable sort over row maps using an OrderSpec list (composite multi-key sort).
 
 ### `MemoryDriver`
 
@@ -9126,6 +9126,14 @@ Encode a PostgreSQL SSLRequest probe packet.
 
 Returns: 8-byte SSLRequest packet.
 
+### `pgWrapBytes`
+
+```up
+func pgWrapBytes(msgType: int, body: Bytes) -> Bytes
+```
+
+Wrap a typed PostgreSQL frontend message from a Bytes payload (`1-byte type` + `4-byte BE length` + `body`).
+
 ### `pgWrapMsg`
 
 ```up
@@ -9190,7 +9198,7 @@ Returns: Encoded wire packet.
 ### `pgAppendBindExecSync`
 
 ```up
-func pgAppendBindExecSync(all: List<int>, stmtName: str, params: List<SqlValue>) -> nil
+func pgAppendBindExecSync(all: ByteBuf, stmtName: str, params: List<SqlValue>) -> nil
 ```
 
 Append Bind + Describe Portal + Execute + Sync frames for a prepared statement `stmtName` into `all`.
@@ -9285,14 +9293,6 @@ func pgHexToBytes(h: str) -> Bytes
 ```
 
 Decode a hex string into raw Bytes (100% NUL-byte safe).
-
-### `pgRotr32`
-
-```up
-func pgRotr32(x: int, n: int) -> int
-```
-
-Right-rotate a 32-bit unsigned integer stored in a 64-bit `int` by `n` bits.
 
 ### `pgSha256Bytes`
 
@@ -9796,14 +9796,6 @@ Parameters:
 - `payload`: Raw packet body bytes.
 
 Returns: Framed MySQL wire packet.
-
-### `myRotl32`
-
-```up
-func myRotl32(x: int, n: int) -> int
-```
-
-Left-rotate a 32-bit unsigned integer stored in a 64-bit `int` by `n` bits.
 
 ### `mySha1Bytes`
 
