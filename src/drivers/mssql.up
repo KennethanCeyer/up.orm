@@ -51,46 +51,48 @@ const SQL_SUCCESS: int = 0
 ## ODBC success-with-info return code.
 const SQL_SUCCESS_WITH_INFO: int = 1
 
-## C-ABI binding to ODBC `SQLAllocHandle`.
-@c.extern(lib = "libodbc.so.2|libodbc.so|libiodbc.dylib|odbc32.dll", sym = "SQLAllocHandle")
-func odbcAllocHandle(handleType: int16, inputHandle: Ptr, outputHandlePtr: Ptr) -> int16
+@c.extern(lib = ODBC_LIBS) {
+    ## C-ABI binding to ODBC `SQLAllocHandle`.
+    @c.extern(sym = "SQLAllocHandle")
+    func odbcAllocHandle(handleType: int16, inputHandle: Ptr, outputHandlePtr: Ptr) -> int16
 
-## C-ABI binding to ODBC `SQLSetEnvAttr`.
-@c.extern(lib = "libodbc.so.2|libodbc.so|libiodbc.dylib|odbc32.dll", sym = "SQLSetEnvAttr")
-func odbcSetEnvAttr(envHandle: Ptr, attr: int32, valPtr: Ptr, strLen: int32) -> int16
+    ## C-ABI binding to ODBC `SQLSetEnvAttr`.
+    @c.extern(sym = "SQLSetEnvAttr")
+    func odbcSetEnvAttr(envHandle: Ptr, attr: int32, valPtr: Ptr, strLen: int32) -> int16
 
-## C-ABI binding to ODBC `SQLDriverConnect`.
-@c.extern(lib = "libodbc.so.2|libodbc.so|libiodbc.dylib|odbc32.dll", sym = "SQLDriverConnect")
-func odbcDriverConnect(
-    dbc: Ptr,
-    hwnd: Ptr,
-    inConnStr: str,
-    inLen: int16,
-    outConnStr: Ptr,
-    outMax: int16,
-    outLenPtr: Ptr,
-    driverCompletion: uint16
-) -> int16
+    ## C-ABI binding to ODBC `SQLDriverConnect`.
+    @c.extern(sym = "SQLDriverConnect")
+    func odbcDriverConnect(
+        dbc: Ptr,
+        hwnd: Ptr,
+        inConnStr: str,
+        inLen: int16,
+        outConnStr: Ptr,
+        outMax: int16,
+        outLenPtr: Ptr,
+        driverCompletion: uint16
+    ) -> int16
 
-## C-ABI binding to ODBC `SQLExecDirect`.
-@c.extern(lib = "libodbc.so.2|libodbc.so|libiodbc.dylib|odbc32.dll", sym = "SQLExecDirect")
-func odbcExecDirect(stmt: Ptr, sql: str, textLen: int32) -> int16
+    ## C-ABI binding to ODBC `SQLExecDirect`.
+    @c.extern(sym = "SQLExecDirect")
+    func odbcExecDirect(stmt: Ptr, sql: str, textLen: int32) -> int16
 
-## C-ABI binding to ODBC `SQLFetch`.
-@c.extern(lib = "libodbc.so.2|libodbc.so|libiodbc.dylib|odbc32.dll", sym = "SQLFetch")
-func odbcFetch(stmt: Ptr) -> int16
+    ## C-ABI binding to ODBC `SQLFetch`.
+    @c.extern(sym = "SQLFetch")
+    func odbcFetch(stmt: Ptr) -> int16
 
-## C-ABI binding to ODBC `SQLNumResultCols`.
-@c.extern(lib = "libodbc.so.2|libodbc.so|libiodbc.dylib|odbc32.dll", sym = "SQLNumResultCols")
-func odbcNumResultCols(stmt: Ptr, colCountPtr: Ptr) -> int16
+    ## C-ABI binding to ODBC `SQLNumResultCols`.
+    @c.extern(sym = "SQLNumResultCols")
+    func odbcNumResultCols(stmt: Ptr, colCountPtr: Ptr) -> int16
 
-## C-ABI binding to ODBC `SQLDisconnect`.
-@c.extern(lib = "libodbc.so.2|libodbc.so|libiodbc.dylib|odbc32.dll", sym = "SQLDisconnect")
-func odbcDisconnect(dbc: Ptr) -> int16
+    ## C-ABI binding to ODBC `SQLDisconnect`.
+    @c.extern(sym = "SQLDisconnect")
+    func odbcDisconnect(dbc: Ptr) -> int16
 
-## C-ABI binding to ODBC `SQLFreeHandle`.
-@c.extern(lib = "libodbc.so.2|libodbc.so|libiodbc.dylib|odbc32.dll", sym = "SQLFreeHandle")
-func odbcFreeHandle(handleType: int16, handle: Ptr) -> int16
+    ## C-ABI binding to ODBC `SQLFreeHandle`.
+    @c.extern(sym = "SQLFreeHandle")
+    func odbcFreeHandle(handleType: int16, handle: Ptr) -> int16
+}
 
 ## Check whether an ODBC driver manager library is available on the host.
 ##

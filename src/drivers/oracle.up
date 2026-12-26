@@ -15,56 +15,58 @@ import { DbDriver, DsnConfig, driverMissingErr, parseDsn } from driver
 ## Pipe-separated native ODPI-C / Oracle Instant Client shared library candidates.
 const ORACLE_LIBS: str = "libodpic.so|libodpic.dylib|odpic.dll|libclntsh.so"
 
-## C-ABI binding to ODPI-C `dpiContext_createWithParams`.
-@c.extern(lib = "libodpic.so|libodpic.dylib|odpic.dll|libclntsh.so", sym = "dpiContext_createWithParams")
-func odpiContextCreate(majorVer: uint32, minorVer: uint32, params: Ptr, ppCtx: Ptr, errInfo: Ptr) -> int32
+@c.extern(lib = ORACLE_LIBS) {
+    ## C-ABI binding to ODPI-C `dpiContext_createWithParams`.
+    @c.extern(sym = "dpiContext_createWithParams")
+    func odpiContextCreate(majorVer: uint32, minorVer: uint32, params: Ptr, ppCtx: Ptr, errInfo: Ptr) -> int32
 
-## C-ABI binding to ODPI-C `dpiContext_destroy`.
-@c.extern(lib = "libodpic.so|libodpic.dylib|odpic.dll|libclntsh.so", sym = "dpiContext_destroy")
-func odpiContextDestroy(ctx: Ptr) -> int32
+    ## C-ABI binding to ODPI-C `dpiContext_destroy`.
+    @c.extern(sym = "dpiContext_destroy")
+    func odpiContextDestroy(ctx: Ptr) -> int32
 
-## C-ABI binding to ODPI-C `dpiConn_create`.
-@c.extern(lib = "libodpic.so|libodpic.dylib|odpic.dll|libclntsh.so", sym = "dpiConn_create")
-func odpiConnCreate(
-    ctx: Ptr,
-    user: str,
-    userLen: uint32,
-    pwd: str,
-    pwdLen: uint32,
-    connStr: str,
-    connStrLen: uint32,
-    commonParams: Ptr,
-    createParams: Ptr,
-    ppConn: Ptr
-) -> int32
+    ## C-ABI binding to ODPI-C `dpiConn_create`.
+    @c.extern(sym = "dpiConn_create")
+    func odpiConnCreate(
+        ctx: Ptr,
+        user: str,
+        userLen: uint32,
+        pwd: str,
+        pwdLen: uint32,
+        connStr: str,
+        connStrLen: uint32,
+        commonParams: Ptr,
+        createParams: Ptr,
+        ppConn: Ptr
+    ) -> int32
 
-## C-ABI binding to ODPI-C `dpiConn_ping`.
-@c.extern(lib = "libodpic.so|libodpic.dylib|odpic.dll|libclntsh.so", sym = "dpiConn_ping")
-func odpiConnPing(conn: Ptr) -> int32
+    ## C-ABI binding to ODPI-C `dpiConn_ping`.
+    @c.extern(sym = "dpiConn_ping")
+    func odpiConnPing(conn: Ptr) -> int32
 
-## C-ABI binding to ODPI-C `dpiConn_commit`.
-@c.extern(lib = "libodpic.so|libodpic.dylib|odpic.dll|libclntsh.so", sym = "dpiConn_commit")
-func odpiConnCommit(conn: Ptr) -> int32
+    ## C-ABI binding to ODPI-C `dpiConn_commit`.
+    @c.extern(sym = "dpiConn_commit")
+    func odpiConnCommit(conn: Ptr) -> int32
 
-## C-ABI binding to ODPI-C `dpiConn_rollback`.
-@c.extern(lib = "libodpic.so|libodpic.dylib|odpic.dll|libclntsh.so", sym = "dpiConn_rollback")
-func odpiConnRollback(conn: Ptr) -> int32
+    ## C-ABI binding to ODPI-C `dpiConn_rollback`.
+    @c.extern(sym = "dpiConn_rollback")
+    func odpiConnRollback(conn: Ptr) -> int32
 
-## C-ABI binding to ODPI-C `dpiConn_close`.
-@c.extern(lib = "libodpic.so|libodpic.dylib|odpic.dll|libclntsh.so", sym = "dpiConn_close")
-func odpiConnClose(conn: Ptr, mode: uint32, tag: Ptr, tagLen: uint32) -> int32
+    ## C-ABI binding to ODPI-C `dpiConn_close`.
+    @c.extern(sym = "dpiConn_close")
+    func odpiConnClose(conn: Ptr, mode: uint32, tag: Ptr, tagLen: uint32) -> int32
 
-## C-ABI binding to ODPI-C `dpiConn_prepareStmt`.
-@c.extern(lib = "libodpic.so|libodpic.dylib|odpic.dll|libclntsh.so", sym = "dpiConn_prepareStmt")
-func odpiConnPrepareStmt(conn: Ptr, scrollable: int32, sql: str, sqlLen: uint32, tag: Ptr, tagLen: uint32, ppStmt: Ptr) -> int32
+    ## C-ABI binding to ODPI-C `dpiConn_prepareStmt`.
+    @c.extern(sym = "dpiConn_prepareStmt")
+    func odpiConnPrepareStmt(conn: Ptr, scrollable: int32, sql: str, sqlLen: uint32, tag: Ptr, tagLen: uint32, ppStmt: Ptr) -> int32
 
-## C-ABI binding to ODPI-C `dpiStmt_execute`.
-@c.extern(lib = "libodpic.so|libodpic.dylib|odpic.dll|libclntsh.so", sym = "dpiStmt_execute")
-func odpiStmtExecute(stmt: Ptr, mode: uint32, numQueryColsPtr: Ptr) -> int32
+    ## C-ABI binding to ODPI-C `dpiStmt_execute`.
+    @c.extern(sym = "dpiStmt_execute")
+    func odpiStmtExecute(stmt: Ptr, mode: uint32, numQueryColsPtr: Ptr) -> int32
 
-## C-ABI binding to ODPI-C `dpiStmt_release`.
-@c.extern(lib = "libodpic.so|libodpic.dylib|odpic.dll|libclntsh.so", sym = "dpiStmt_release")
-func odpiStmtRelease(stmt: Ptr) -> int32
+    ## C-ABI binding to ODPI-C `dpiStmt_release`.
+    @c.extern(sym = "dpiStmt_release")
+    func odpiStmtRelease(stmt: Ptr) -> int32
+}
 
 ## Check whether ODPI-C / OCI native library is installed on this host.
 ##

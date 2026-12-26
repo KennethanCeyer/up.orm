@@ -34,7 +34,7 @@ function typeCommand(cmd) {
 
 // 1. Install
 typeCommand("up pkg add up.orm");
-pushOut("\u001b[32mok\u001b[0m resolved up.orm 0.1.0 from upkg (up >= 0.5.2)\r\n", 0.22);
+pushOut("\u001b[32mok\u001b[0m resolved up.orm 0.1.0 from upkg (up >= 0.5.3)\r\n", 0.22);
 pushOut("\u001b[90mupdated upkg.toml and up.lock\u001b[0m\r\n\r\n", 0.16);
 
 // 2. Run native @upqueryProvider SQL pushdown + preload

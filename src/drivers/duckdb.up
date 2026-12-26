@@ -32,29 +32,31 @@ import { SqliteDriver } from drivers.sqlite
 ## Pipe-separated native DuckDB shared library candidates across Linux, macOS, and Windows.
 const DUCKDB_LIBS: str = "libduckdb.so|libduckdb.dylib|duckdb.dll"
 
-## C-ABI binding to DuckDB `duckdb_open`.
-@c.extern(lib = "libduckdb.so|libduckdb.dylib|duckdb.dll", sym = "duckdb_open")
-func duckOpen(path: str, ppDb: Ptr) -> int32
+@c.extern(lib = DUCKDB_LIBS) {
+    ## C-ABI binding to DuckDB `duckdb_open`.
+    @c.extern(sym = "duckdb_open")
+    func duckOpen(path: str, ppDb: Ptr) -> int32
 
-## C-ABI binding to DuckDB `duckdb_connect`.
-@c.extern(lib = "libduckdb.so|libduckdb.dylib|duckdb.dll", sym = "duckdb_connect")
-func duckConnect(db: Ptr, ppConn: Ptr) -> int32
+    ## C-ABI binding to DuckDB `duckdb_connect`.
+    @c.extern(sym = "duckdb_connect")
+    func duckConnect(db: Ptr, ppConn: Ptr) -> int32
 
-## C-ABI binding to DuckDB `duckdb_disconnect`.
-@c.extern(lib = "libduckdb.so|libduckdb.dylib|duckdb.dll", sym = "duckdb_disconnect")
-func duckDisconnect(ppConn: Ptr) -> nil
+    ## C-ABI binding to DuckDB `duckdb_disconnect`.
+    @c.extern(sym = "duckdb_disconnect")
+    func duckDisconnect(ppConn: Ptr) -> nil
 
-## C-ABI binding to DuckDB `duckdb_close`.
-@c.extern(lib = "libduckdb.so|libduckdb.dylib|duckdb.dll", sym = "duckdb_close")
-func duckClose(ppDb: Ptr) -> nil
+    ## C-ABI binding to DuckDB `duckdb_close`.
+    @c.extern(sym = "duckdb_close")
+    func duckClose(ppDb: Ptr) -> nil
 
-## C-ABI binding to DuckDB `duckdb_query`.
-@c.extern(lib = "libduckdb.so|libduckdb.dylib|duckdb.dll", sym = "duckdb_query")
-func duckQuery(conn: Ptr, sql: str, outRes: Ptr) -> int32
+    ## C-ABI binding to DuckDB `duckdb_query`.
+    @c.extern(sym = "duckdb_query")
+    func duckQuery(conn: Ptr, sql: str, outRes: Ptr) -> int32
 
-## C-ABI binding to DuckDB `duckdb_destroy_result`.
-@c.extern(lib = "libduckdb.so|libduckdb.dylib|duckdb.dll", sym = "duckdb_destroy_result")
-func duckDestroyResult(outRes: Ptr) -> nil
+    ## C-ABI binding to DuckDB `duckdb_destroy_result`.
+    @c.extern(sym = "duckdb_destroy_result")
+    func duckDestroyResult(outRes: Ptr) -> nil
+}
 
 ## Check whether the native DuckDB C library is available on this host.
 ##
