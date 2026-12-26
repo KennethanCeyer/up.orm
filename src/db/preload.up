@@ -26,7 +26,7 @@ import db.mutations
 func Database.preloadHasManyOrOne(rel: RelationMeta, parents: List<HydratedRow>) {
     inChunk = 500
     keys = List<SqlValue>()
-    seen = Map<str, int>()
+    seen = Set<str>()
     localOff = parents[0].row.offsetOf(rel.localKey)
     for i in range(len(parents)) {
         pr = parents[i].row
@@ -36,7 +36,7 @@ func Database.preloadHasManyOrOne(rel: RelationMeta, parents: List<HydratedRow>)
             kv = pr.values[off]
             ks = kv.keyStr()
             if !kv.isNull() && !seen.has(ks) {
-                seen[ks] = 1
+                seen.add(ks)
                 keys.push(kv)
             }
         }
@@ -86,13 +86,13 @@ func Database.preloadHasManyOrOne(rel: RelationMeta, parents: List<HydratedRow>)
 func Database.preloadBelongsTo(rel: RelationMeta, parents: List<HydratedRow>) {
     inChunk = 500
     fkVals = List<SqlValue>()
-    seen = Map<str, int>()
+    seen = Set<str>()
     for i in range(len(parents)) {
         if parents[i].row.has(rel.foreignKey) {
             fv = parents[i].row.get(rel.foreignKey)
             ks = fv.keyStr()
             if !fv.isNull() && !seen.has(ks) {
-                seen[ks] = 1
+                seen.add(ks)
                 fkVals.push(fv)
             }
         }
@@ -136,13 +136,13 @@ func Database.preloadBelongsTo(rel: RelationMeta, parents: List<HydratedRow>) {
 ## @param parents Parent HydratedRows to hydrate in-place.
 func Database.preloadManyToMany(rel: RelationMeta, parents: List<HydratedRow>) {
     pKeys = List<SqlValue>()
-    seen = Map<str, int>()
+    seen = Set<str>()
     for i in range(len(parents)) {
         if parents[i].row.has(rel.localKey) {
             kv = parents[i].row.get(rel.localKey)
             ks = kv.keyStr()
             if !kv.isNull() && !seen.has(ks) {
-                seen[ks] = 1
+                seen.add(ks)
                 pKeys.push(kv)
             }
         }
@@ -153,7 +153,7 @@ func Database.preloadManyToMany(rel: RelationMeta, parents: List<HydratedRow>) {
     }
     joinRs = this.executeQuerySpec(QueryBuilder(rel.throughTable).filter(col(rel.throughLocalKey).inValues(pKeys)).spec)
     tKeys = List<SqlValue>()
-    tSeen = Map<str, int>()
+    tSeen = Set<str>()
     links = Map<str, List<str>>()
     for ji in range(joinRs.rowCount()) {
         jr = joinRs.rows[ji]
@@ -163,7 +163,7 @@ func Database.preloadManyToMany(rel: RelationMeta, parents: List<HydratedRow>) {
         if !links.has(lk) { links[lk] = List<str>() }
         links[lk].push(fk)
         if !fv.isNull() && !tSeen.has(fk) {
-            tSeen[fk] = 1
+            tSeen.add(fk)
             tKeys.push(fv)
         }
     }

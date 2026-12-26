@@ -304,12 +304,12 @@ func evalAggFuncOnRows(expr: Expr, rowsToEval: List<Map<str, SqlValue>>) -> SqlV
             return sqlInt(len(rowsToEval))
         }
         if expr.kind == ExprKind.FuncDistinct {
-            seen = Map<str, int>()
+            seen = Set<str>()
             for i in range(len(rowsToEval)) {
                 v = evalExprOnRow(expr.args[0], rowsToEval[i])
-                if !v.isNull() { seen[v.keyStr()] = 1 }
+                if !v.isNull() { seen.add(v.keyStr()) }
             }
-            return sqlInt(len(seen.keys()))
+            return sqlInt(len(seen))
         }
         cnt = 0
         for i in range(len(rowsToEval)) {

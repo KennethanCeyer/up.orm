@@ -344,23 +344,23 @@ func compileDiffDdl(diff: SchemaDiff, dialectKind: int, opts: DdlOptions = DdlOp
     isSqliteFamily = dialectKind == DialectKind.Sqlite || dialectKind == DialectKind.LibSql
 
     hasSqliteRebuild = false
-    sqliteRebuildTables = Map<str, int>()
+    sqliteRebuildTables = Set<str>()
     if isSqliteFamily {
         for i in range(len(diff.ops)) {
             op = diff.ops[i]
             if op.kind == DiffOpKind.DropColumn || op.kind == DiffOpKind.AlterColumnType || op.kind == DiffOpKind.AlterColumnNullable || op.kind == DiffOpKind.AlterColumnDefault || op.kind == DiffOpKind.AddForeignKey || op.kind == DiffOpKind.DropForeignKey || op.kind == DiffOpKind.AddCheck || op.kind == DiffOpKind.DropCheck {
-                sqliteRebuildTables[op.tableName] = 1
+                sqliteRebuildTables.add(op.tableName)
                 hasSqliteRebuild = true
             }
         }
     }
 
-    rebuiltDone = Map<str, int>()
+    rebuiltDone = Set<str>()
     for i in range(len(diff.ops)) {
         op = diff.ops[i]
         if hasSqliteRebuild && sqliteRebuildTables.has(op.tableName) {
             if !rebuiltDone.has(op.tableName) {
-                rebuiltDone[op.tableName] = 1
+                rebuiltDone.add(op.tableName)
                 btOpt = diff.beforeGraph.findTable(op.tableName)
                 atOpt = diff.afterGraph.findTable(op.tableName)
                 if btOpt != nil && atOpt != nil {

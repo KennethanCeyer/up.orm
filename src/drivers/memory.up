@@ -732,7 +732,7 @@ class MemoryDriver : DbDriver {
             if len(jn.alias) > 0 { rPrefix = jn.alias }
 
             nextRows = List<Map<str, SqlValue>>()
-            rightMatched = Map<int, int>()
+            rightMatched = Set<int>()
 
             for li in range(len(working)) {
                 lRow = working[li]
@@ -747,7 +747,7 @@ class MemoryDriver : DbDriver {
                     }
                     if isMatch {
                         matchedLeft = true
-                        rightMatched[ri] = 1
+                        rightMatched.add(ri)
                         nextRows.push(cand)
                     }
                 }
@@ -922,7 +922,7 @@ class MemoryDriver : DbDriver {
 
         # 5. Apply DISTINCT / DISTINCT ON
         if spec.distinct {
-            seenD = Map<str, int>()
+            seenD = Set<str>()
             dedup = List<Map<str, SqlValue>>()
             for ri in range(len(projectedRows)) {
                 r = projectedRows[ri]
@@ -940,7 +940,7 @@ class MemoryDriver : DbDriver {
                 }
                 dk = kb.str()
                 if !seenD.has(dk) {
-                    seenD[dk] = 1
+                    seenD.add(dk)
                     dedup.push(r)
                 }
             }
@@ -953,7 +953,7 @@ class MemoryDriver : DbDriver {
                 so = spec.setOps[si]
                 rhsRs = this.execQuerySpec(spec.subqueries[so.subqueryIdx])
                 rhsMaps = List<Map<str, SqlValue>>()
-                rhsKeys = Map<str, int>()
+                rhsKeys = Set<str>()
                 for ri in range(rhsRs.rowCount()) {
                     rr = rhsRs.rows[ri]
                     rm = Map<str, SqlValue>()
@@ -965,13 +965,13 @@ class MemoryDriver : DbDriver {
                         if ci > 0 { kb.append("|") }
                         kb.append(v.keyStr())
                     }
-                    rhsKeys[kb.str()] = 1
+                    rhsKeys.add(kb.str())
                     rhsMaps.push(rm)
                 }
                 if so.kind == SetOpKind.UnionAll {
                     for ri in range(len(rhsMaps)) { projectedRows.push(rhsMaps[ri]) }
                 } else if so.kind == SetOpKind.Union {
-                    seenU = Map<str, int>()
+                    seenU = Set<str>()
                     merged = List<Map<str, SqlValue>>()
                     for ri in range(len(projectedRows)) {
                         r = projectedRows[ri]
@@ -982,7 +982,7 @@ class MemoryDriver : DbDriver {
                         }
                         uk = kb.str()
                         if !seenU.has(uk) {
-                            seenU[uk] = 1
+                            seenU.add(uk)
                             merged.push(r)
                         }
                     }
@@ -995,13 +995,13 @@ class MemoryDriver : DbDriver {
                         }
                         uk = kb.str()
                         if !seenU.has(uk) {
-                            seenU[uk] = 1
+                            seenU.add(uk)
                             merged.push(r)
                         }
                     }
                     projectedRows = merged
                 } else if so.kind == SetOpKind.Intersect {
-                    seenI = Map<str, int>()
+                    seenI = Set<str>()
                     kept = List<Map<str, SqlValue>>()
                     for ri in range(len(projectedRows)) {
                         r = projectedRows[ri]
@@ -1012,13 +1012,13 @@ class MemoryDriver : DbDriver {
                         }
                         uk = kb.str()
                         if rhsKeys.has(uk) && !seenI.has(uk) {
-                            seenI[uk] = 1
+                            seenI.add(uk)
                             kept.push(r)
                         }
                     }
                     projectedRows = kept
                 } else if so.kind == SetOpKind.Except {
-                    seenE = Map<str, int>()
+                    seenE = Set<str>()
                     kept = List<Map<str, SqlValue>>()
                     for ri in range(len(projectedRows)) {
                         r = projectedRows[ri]
@@ -1029,7 +1029,7 @@ class MemoryDriver : DbDriver {
                         }
                         uk = kb.str()
                         if !rhsKeys.has(uk) && !seenE.has(uk) {
-                            seenE[uk] = 1
+                            seenE.add(uk)
                             kept.push(r)
                         }
                     }

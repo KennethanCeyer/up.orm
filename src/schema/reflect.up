@@ -180,7 +180,7 @@ func validateTableMeta(meta: TableMeta) -> SchemaValidationResult {
         res.add("E_EMPTY_TABLE", meta.tableName, "", "table must declare at least one column")
         return res
     }
-    seenCols = Map<str, int>()
+    seenCols = Set<str>()
     pkCount = 0
     verCount = 0
     softDelCount = 0
@@ -192,7 +192,7 @@ func validateTableMeta(meta: TableMeta) -> SchemaValidationResult {
         if seenCols.has(c.columnName) {
             res.add("E_DUPLICATE_COLUMN", meta.tableName, c.columnName, "duplicate column name")
         } else {
-            seenCols[c.columnName] = 1
+            seenCols.add(c.columnName)
         }
         if c.isPrimaryKey { pkCount += 1 }
         if c.autoIncrement && c.sqlType != SqlType.Int64 && c.sqlType != SqlType.Uuid && c.sqlType != SqlType.Str {
@@ -492,14 +492,14 @@ func schemaFromTypeInfo(typeInfoJsonStr: str) -> TableMeta {
 ## @return Ordered list of `@table`-annotated model class names.
 func schemaDiscoverTableModelNames() -> List<str> {
     anns = json.parse(reflect.annotationsJson())
-    seen = Map<str, int>()
+    seen = Set<str>()
     out = List<str>()
     for i in range(anns.len()) {
         a = anns.at(i)
         if jsonStrOr(a, "kind", "") == "class" && jsonStrOr(a, "name", "") == "table" {
             mName = jsonStrOr(a, "target", "")
             if len(mName) > 0 && !seen.has(mName) {
-                seen[mName] = 1
+                seen.add(mName)
                 out.push(mName)
             }
         }

@@ -332,7 +332,7 @@ func Database.insertMany(table: str, rows: List<Map<str, SqlValue>>, batchSize: 
     if chunkSz < 1 { chunkSz = 1 }
     hasHooks = len(this.hooks.entries) > 0
     preparedRows = List<Map<str, SqlValue>>()
-    colSet = Map<str, int>()
+    colSet = Set<str>()
     for i in range(len(rows)) {
         pr = this.schema.prepareInsertValues(table, rows[i])
         if hasHooks {
@@ -344,10 +344,10 @@ func Database.insertMany(table: str, rows: List<Map<str, SqlValue>>, batchSize: 
             pr = bCtx.values
         }
         ks = pr.keys()
-        for ki in range(len(ks)) { colSet[ks[ki]] = 1 }
+        for ki in range(len(ks)) { colSet.add(ks[ki]) }
         preparedRows.push(pr)
     }
-    cols = colSet.keys()
+    cols = colSet.toList()
     cols.sort()
     matrix = List<List<SqlValue>>()
     for ri in range(len(preparedRows)) {

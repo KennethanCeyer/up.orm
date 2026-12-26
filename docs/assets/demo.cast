@@ -18,7 +18,7 @@
 [0.882,"o","r"]
 [0.914,"o","m"]
 [0.974,"o","\r\n"]
-[1.194,"o","\u001b[32mok\u001b[0m resolved up.orm 0.1.0 from upkg (up >= 0.4.2)\r\n"]
+[1.194,"o","\u001b[32mok\u001b[0m resolved up.orm 0.1.0 from upkg (up >= 0.5.2)\r\n"]
 [1.354,"o","\u001b[90mupdated upkg.toml and up.lock\u001b[0m\r\n\r\n"]
 [1.824,"o","\u001b[36m$\u001b[0m "]
 [1.856,"o","u"]

@@ -229,144 +229,144 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f10" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <rect x="22.0" y="99.4" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f11" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <rect x="22.0" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f12" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> u</text>
 <rect x="47.3" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f13" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up</text>
 <rect x="64.1" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f14" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up ru</text>
 <rect x="81.0" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f15" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run</text>
 <rect x="97.9" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f16" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O</text>
 <rect x="114.7" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f17" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3</text>
 <rect x="131.6" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f18" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 ex</text>
 <rect x="148.4" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f19" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 exam</text>
 <rect x="165.3" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f20" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 exampl</text>
 <rect x="182.1" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f21" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples</text>
 <rect x="199.0" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f22" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/q</text>
 <rect x="215.8" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f23" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/qui</text>
 <rect x="232.7" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f24" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quick</text>
 <rect x="249.6" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f25" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickst</text>
 <rect x="266.4" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f26" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstar</text>
 <rect x="283.3" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f27" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.</text>
 <rect x="300.1" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f28" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <rect x="317.0" y="140.9" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f29" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <rect x="22.0" y="161.6" width="8.4" height="16.7" fill="#6EB8FF" opacity="0.78"/>
 </g>
 <g id="f30" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -374,7 +374,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f31" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -383,7 +383,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f32" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -393,7 +393,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f33" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -404,7 +404,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f34" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -416,7 +416,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f35" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -429,7 +429,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f36" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -443,7 +443,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f37" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -457,7 +457,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f38" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -471,7 +471,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f39" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -485,7 +485,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f40" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -499,7 +499,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f41" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -513,7 +513,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f42" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -527,7 +527,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f43" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -541,7 +541,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f44" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -555,7 +555,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f45" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -569,7 +569,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f46" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -583,7 +583,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f47" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -597,7 +597,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f48" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -611,7 +611,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f49" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -625,7 +625,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f50" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -639,7 +639,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f51" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -653,7 +653,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f52" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -667,7 +667,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f53" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -681,7 +681,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f54" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -695,7 +695,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f55" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -709,7 +709,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f56" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -723,7 +723,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f57" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -737,7 +737,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f58" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -751,7 +751,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f59" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -765,7 +765,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f60" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -779,7 +779,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f61" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -793,7 +793,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f62" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -807,7 +807,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f63" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -821,7 +821,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f64" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -836,7 +836,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f65" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -852,7 +852,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f66" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -868,7 +868,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f67" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -884,7 +884,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f68" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -900,7 +900,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f69" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -916,7 +916,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f70" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -932,7 +932,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f71" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -948,7 +948,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f72" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -964,7 +964,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f73" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -980,7 +980,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f74" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -996,7 +996,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f75" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -1012,7 +1012,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f76" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -1028,7 +1028,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f77" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -1044,7 +1044,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f78" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -1060,7 +1060,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f79" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -1076,7 +1076,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f80" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -1092,7 +1092,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f81" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -1108,7 +1108,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f82" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -1124,7 +1124,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f83" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -1140,7 +1140,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f84" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -1156,7 +1156,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f85" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -1172,7 +1172,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f86" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
@@ -1188,7 +1188,7 @@ text { font-family: Roboto Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 
 </g>
 <g id="f87" class="fr">
 <text x="22.0" y="70.0" fill="#7FE5F2">$</text><text x="30.4" y="70.0" fill="#F2F5FA"> up pkg add up.orm</text>
-<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.4.2)</text>
+<text x="22.0" y="90.7" fill="#A6E89F">ok</text><text x="38.9" y="90.7" fill="#F2F5FA"> resolved up.orm 0.1.0 from upkg (up &gt;= 0.5.2)</text>
 <text x="22.0" y="111.4" fill="#768092">updated upkg.toml and up.lock</text>
 <text x="22.0" y="152.9" fill="#7FE5F2">$</text><text x="30.4" y="152.9" fill="#F2F5FA"> up run -O3 examples/quickstart.up</text>
 <text x="22.0" y="173.6" fill="#F2F5FA" class="b">Driver:</text><text x="81.0" y="173.6" fill="#F2F5FA"> sqlite3 | </text><text x="173.7" y="173.6" fill="#F2F5FA" class="b">Top customer:</text><text x="283.3" y="173.6" fill="#F2F5FA"> Alice | </text><text x="359.1" y="173.6" fill="#F2F5FA" class="b">Spend:</text><text x="409.7" y="173.6" fill="#F2F5FA"> 1250 | </text><text x="477.1" y="173.6" fill="#F2F5FA" class="b">Orders:</text><text x="536.1" y="173.6" fill="#F2F5FA"> 2</text>
