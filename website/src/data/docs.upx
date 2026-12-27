@@ -31,7 +31,7 @@ const LEGACY_SLUGS = {
 
 export func findOrmDocChapter(slug) {
     const resolved = LEGACY_SLUGS[slug] || slug
-    for (let i = 0; i < ORM_DOC_CHAPTERS.length; i = i + 1) {
+    for (let i = 0; i < ORM_DOC_CHAPTERS.length; i += 1) {
         if ORM_DOC_CHAPTERS[i].slug === resolved { return ORM_DOC_CHAPTERS[i] }
     }
     return ORM_DOC_CHAPTERS[0]
@@ -40,8 +40,8 @@ export func findOrmDocChapter(slug) {
 export func resolveRelatedChapters(slugs) {
     const out = []
     const list = slugs || []
-    for (let i = 0; i < list.length; i = i + 1) {
-        for (let j = 0; j < ORM_DOC_CHAPTERS.length; j = j + 1) {
+    for (let i = 0; i < list.length; i += 1) {
+        for (let j = 0; j < ORM_DOC_CHAPTERS.length; j += 1) {
             if ORM_DOC_CHAPTERS[j].slug === list[i] {
                 out.push(ORM_DOC_CHAPTERS[j])
                 break

@@ -17,7 +17,7 @@ export const ORM_GUIDE_CHAPTERS = [
                 id: "setup",
                 heading: "1. Add up.orm and Declare Models",
                 paragraphs: [
-                    "Add up.orm with up pkg add up.orm (requires up >= 0.5.3). Annotate your classes with @table, @id, @column, @foreignKey, @softDelete, and @relation so SchemaRegistry extracts table metadata once at startup."
+                    "Add up.orm with up pkg add up.orm (requires up >= 0.5.4). Annotate your classes with @table, @id, @column, @foreignKey, @softDelete, and @relation so SchemaRegistry extracts table metadata once at startup."
                 ],
                 codeTitle: "quickstart.up",
                 codeLang: "up",
@@ -427,7 +427,7 @@ func main() {
 ]
 
 export func findOrmGuideChapter(slug) {
-    for (let i = 0; i < ORM_GUIDE_CHAPTERS.length; i = i + 1) {
+    for (let i = 0; i < ORM_GUIDE_CHAPTERS.length; i += 1) {
         if ORM_GUIDE_CHAPTERS[i].slug === slug { return ORM_GUIDE_CHAPTERS[i] }
     }
     return ORM_GUIDE_CHAPTERS[0]

@@ -18,15 +18,15 @@ export func getPrerenderRoutes() {
         { path: "/benchmarks", ...getRouteMeta("/benchmarks") },
         { path: "/reference", ...getRouteMeta("/reference") }
     ]
-    for (let i = 0; i < ORM_DOC_CHAPTERS.length; i = i + 1) {
+    for (let i = 0; i < ORM_DOC_CHAPTERS.length; i += 1) {
         const p = "/docs/" + ORM_DOC_CHAPTERS[i].slug
         routes.push({ path: p, ...getRouteMeta(p) })
     }
-    for (let i = 0; i < ORM_GUIDE_CHAPTERS.length; i = i + 1) {
+    for (let i = 0; i < ORM_GUIDE_CHAPTERS.length; i += 1) {
         const p = "/guides/" + ORM_GUIDE_CHAPTERS[i].slug
         routes.push({ path: p, ...getRouteMeta(p) })
     }
-    for (let i = 0; i < REFERENCE_MODULES.length; i = i + 1) {
+    for (let i = 0; i < REFERENCE_MODULES.length; i += 1) {
         const p = "/reference/" + REFERENCE_MODULES[i].id
         routes.push({ path: p, ...getRouteMeta(p) })
     }

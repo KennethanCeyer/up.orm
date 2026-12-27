@@ -174,14 +174,13 @@ class DeterministicRng {
         hexChars = "0123456789abcdef"
         sb = StrBuf()
         for i in range(32) {
-            if i == 8 || i == 12 || i == 16 || i == 20 { sb.append("-") }
+            if i == 8 || i == 12 || i == 16 || i == 20 { sb.appendByte(b'-') }
             if i == 12 {
-                sb.append("4")
+                sb.appendByte(b'4')
             } else if i == 16 {
-                sb.append("8")
+                sb.appendByte(b'8')
             } else {
-                idx = this.nextInt() % 16
-                sb.append(chr(hexChars.byteAt(idx)))
+                sb.appendByte(hexChars.byteAt(this.nextInt() % 16))
             }
         }
         return sb.str()

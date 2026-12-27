@@ -29,7 +29,7 @@ export func ReferencePage({ slug, navigate }) {
     const visibleSymbols = useMemo(() => {
         const q = query.trim().toLowerCase()
         const out = []
-        for (let i = 0; i < modSymbols.length; i = i + 1) {
+        for (let i = 0; i < modSymbols.length; i += 1) {
             const sym = modSymbols[i]
             if kindFilter !== "all" && sym.kind !== kindFilter { continue }
             if q !== "" {
@@ -63,7 +63,7 @@ export func ReferencePage({ slug, navigate }) {
         }
         const onScroll = () => {
             let cur = visibleSymbols[0].id
-            for (let i = 0; i < visibleSymbols.length; i = i + 1) {
+            for (let i = 0; i < visibleSymbols.length; i += 1) {
                 const el = document.getElementById(visibleSymbols[i].id)
                 if el && el.getBoundingClientRect && el.getBoundingClientRect().top <= 140 {
                     cur = visibleSymbols[i].id

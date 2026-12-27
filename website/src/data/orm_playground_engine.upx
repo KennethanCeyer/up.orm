@@ -29,7 +29,7 @@ export func ph(d, n) {
 }
 
 export func findOrmDialect(id) {
-    for (let i = 0; i < ORM_DIALECTS.length; i = i + 1) {
+    for (let i = 0; i < ORM_DIALECTS.length; i += 1) {
         if ORM_DIALECTS[i].id === id { return ORM_DIALECTS[i] }
     }
     return ORM_DIALECTS[0]
@@ -570,7 +570,7 @@ func main() {
 ]
 
 export func findOrmPreset(id) {
-    for (let i = 0; i < ORM_PLAYGROUND_PRESETS.length; i = i + 1) {
+    for (let i = 0; i < ORM_PLAYGROUND_PRESETS.length; i += 1) {
         if ORM_PLAYGROUND_PRESETS[i].id === id { return ORM_PLAYGROUND_PRESETS[i] }
     }
     return ORM_PLAYGROUND_PRESETS[0]
@@ -859,7 +859,7 @@ export func formatPresetRunOutput(presetId, dialectId) {
         lines.push("")
         lines.push(p.resultHeaders.join(" | "))
         lines.push(p.resultHeaders.map((h) => "-".repeat(Math.max(h.length, 4))).join("-+-"))
-        for (let i = 0; i < p.resultRows.length; i = i + 1) {
+        for (let i = 0; i < p.resultRows.length; i += 1) {
             lines.push(p.resultRows[i].join(" | "))
         }
     }

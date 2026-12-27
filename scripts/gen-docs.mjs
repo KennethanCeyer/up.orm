@@ -770,7 +770,7 @@ function generateReferenceBundleFiles(modules, stats) {
       `export const REFERENCE_SEARCH_ITEMS = ${JSON.stringify(searchItems)}`,
       "",
       "export func findReferenceModule(slug) {",
-      "    for (let i = 0; i < REFERENCE_MODULES.length; i = i + 1) {",
+      "    for (let i = 0; i < REFERENCE_MODULES.length; i += 1) {",
       "        if REFERENCE_MODULES[i].id === slug { return REFERENCE_MODULES[i] }",
       "    }",
       "    return REFERENCE_MODULES[0]",

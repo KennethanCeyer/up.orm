@@ -1,6 +1,6 @@
 # up.orm API Reference
 
-Complete API reference for `up.orm` covering 1459 exported symbols across 43 modules.
+Complete API reference for `up.orm` covering 1409 exported symbols across 43 modules.
 
 ## Modules
 
@@ -27,14 +27,14 @@ Complete API reference for `up.orm` covering 1459 exported symbols across 43 mod
 | [DuckDB, CockroachDB, LibSQL & Memory Dialects](#dialects-extras) | `src/dialects/extras.up` | 22 | OLAP DuckDB, CockroachDB, LibSQL/Turso, and Pure-up Memory SQL dialects plus unified dialectFor factory. |
 | [Driver Contract, RowReader, StmtBinder & DSN Parser](#driver) | `src/driver.up` | 53 | Abstract DbDriver interface, zero-copy RowReader, zero-boxing StmtBinder, statement cache invalidation, and URI DSN parser. |
 | [Pure-up In-Memory Driver](#drivers-memory) | `src/drivers/memory.up` | 42 | Zero-dependency in-memory relational engine with JOIN, GROUP BY, HAVING, Window, CTE, Subquery, Set Ops, composite constraints, and Savepoints. |
-| [Native SQLite 3 C-ABI Driver](#drivers-sqlite) | `src/drivers/sqlite.up` | 88 | Lazy @c.extern SQLite 3 driver across Linux, macOS, and Windows with WAL, PRAGMA foreign_keys, native prepared-statement LRU cache, zero-copy RowReader, and StmtBinder. |
+| [Native SQLite 3 C-ABI Driver](#drivers-sqlite) | `src/drivers/sqlite.up` | 62 | Lazy @c.extern SQLite 3 driver across Linux, macOS, and Windows with WAL, PRAGMA foreign_keys, native prepared-statement LRU cache, zero-copy RowReader, and StmtBinder. |
 | [SQLite 3 FTS5 Full-Text Search & PRAGMA Helpers](#drivers-sqlite-fts) | `src/drivers/sqlite_fts.up` | 6 | Parameterized SQLite FTS5 virtual table creation, BM25 relevance search, index rebuild, and WAL/foreign_keys introspection helpers. |
 | [PostgreSQL Wire Protocol v3 Codec & SCRAM-SHA-256](#drivers-pg-wire) | `src/drivers/pg_wire.up` | 42 | Low-level PostgreSQL v3 message framing, Parse/Bind/Execute/Close encoders, COPY framing, FIPS 180-4 SHA-256/HMAC/PBKDF2 SCRAM auth, and decoders. |
 | [PostgreSQL Wire Protocol v3 Driver](#drivers-postgres) | `src/drivers/postgres.up` | 21 | Pure-up TCP Wire Protocol v3 driver with SCRAM-SHA-256 auth, server-side prepared-statement cache, COPY FROM/TO bulk streaming, and LISTEN/NOTIFY. |
 | [MySQL 8 / MariaDB Wire Protocol Driver](#drivers-mysql) | `src/drivers/mysql.up` | 40 | Pure-up TCP Wire Protocol driver supporting Handshake v10, caching_sha2_password fast-auth, mysql_native_password, COM_PING, and COM_QUERY. |
-| [MSSQL TDS / ODBC Driver](#drivers-mssql) | `src/drivers/mssql.up` | 35 | Microsoft SQL Server TDS 7.4 packet framing utilities and lazy @c.extern ODBC driver. |
-| [Oracle EZConnect / ODPI-C Driver](#drivers-oracle) | `src/drivers/oracle.up` | 24 | Oracle EZConnect URI builder and lazy @c.extern ODPI-C / OCI driver. |
-| [DuckDB, CockroachDB & LibSQL Drivers](#drivers-duckdb) | `src/drivers/duckdb.up` | 40 | DuckDB @c.extern OLAP driver, CockroachDB driver with SQLSTATE 40001 serializable retry, and LibSQL/Turso driver. |
+| [MSSQL TDS / ODBC Driver](#drivers-mssql) | `src/drivers/mssql.up` | 27 | Microsoft SQL Server TDS 7.4 packet framing utilities and lazy @c.extern ODBC driver. |
+| [Oracle EZConnect / ODPI-C Driver](#drivers-oracle) | `src/drivers/oracle.up` | 14 | Oracle EZConnect URI builder and lazy @c.extern ODPI-C / OCI driver. |
+| [DuckDB, CockroachDB & LibSQL Drivers](#drivers-duckdb) | `src/drivers/duckdb.up` | 34 | DuckDB @c.extern OLAP driver, CockroachDB driver with SQLSTATE 40001 serializable retry, and LibSQL/Turso driver. |
 | [Query Timeouts, EXPLAIN & Error Diagnostics](#db-observability) | `src/db/observability.up` | 5 | Per-query timeout enforcement, EXPLAIN / EXPLAIN ANALYZE plan inspection, and actionable SQL diagnostic error enrichment. |
 | [Database Client Core & Soft/Hard Delete](#db-client) | `src/db/client.up` | 47 | High-level Database facade unifying replica routing, schema sync, query execution, fast PK lookups, raw SQL escape hatches, and soft/hard/force delete. |
 | [Multi-Database Constructors](#db-open) | `src/db/open.up` | 11 | Ergonomic constructors for Memory, SQLite, PostgreSQL, MySQL, MariaDB, MSSQL, Oracle, DuckDB, CockroachDB, LibSQL, and custom DbDriver instances. |
@@ -8186,214 +8186,6 @@ const SQLITE_NULL: int = 5
 
 SQLite NULL column type code.
 
-### `sqliteInitialize`
-
-```up
-func sqliteInitialize() -> int32
-```
-
-C-ABI binding to `sqlite3_initialize`.
-
-### `sqliteOpenV2`
-
-```up
-func sqliteOpenV2(filename: str, ppDb: Ptr, flags: int32, zVfs: Ptr) -> int32
-```
-
-C-ABI binding to `sqlite3_open_v2`.
-
-### `sqliteCloseV2`
-
-```up
-func sqliteCloseV2(db: Ptr) -> int32
-```
-
-C-ABI binding to `sqlite3_close_v2`.
-
-### `sqliteBusyTimeout`
-
-```up
-func sqliteBusyTimeout(db: Ptr, ms: int32) -> int32
-```
-
-C-ABI binding to `sqlite3_busy_timeout`.
-
-### `sqlitePrepareV2`
-
-```up
-func sqlitePrepareV2(db: Ptr, sql: str, nByte: int32, ppStmt: Ptr, pzTail: Ptr) -> int32
-```
-
-C-ABI binding to `sqlite3_prepare_v2`.
-
-### `sqliteStep`
-
-```up
-func sqliteStep(stmt: Ptr) -> int32
-```
-
-C-ABI binding to `sqlite3_step`.
-
-### `sqliteFinalize`
-
-```up
-func sqliteFinalize(stmt: Ptr) -> int32
-```
-
-C-ABI binding to `sqlite3_finalize`.
-
-### `sqliteReset`
-
-```up
-func sqliteReset(stmt: Ptr) -> int32
-```
-
-C-ABI binding to `sqlite3_reset`.
-
-### `sqliteClearBindings`
-
-```up
-func sqliteClearBindings(stmt: Ptr) -> int32
-```
-
-C-ABI binding to `sqlite3_clear_bindings`.
-
-### `sqliteBindNull`
-
-```up
-func sqliteBindNull(stmt: Ptr, idx: int32) -> int32
-```
-
-C-ABI binding to `sqlite3_bind_null`.
-
-### `sqliteBindInt64`
-
-```up
-func sqliteBindInt64(stmt: Ptr, idx: int32, val: int) -> int32
-```
-
-C-ABI binding to `sqlite3_bind_int64`.
-
-### `sqliteBindDouble`
-
-```up
-func sqliteBindDouble(stmt: Ptr, idx: int32, val: float64) -> int32
-```
-
-C-ABI binding to `sqlite3_bind_double`.
-
-### `sqliteBindText`
-
-```up
-func sqliteBindText(stmt: Ptr, idx: int32, val: str, nBytes: int32, destructor: Ptr) -> int32
-```
-
-C-ABI binding to `sqlite3_bind_text`.
-
-### `sqliteBindBlob`
-
-```up
-func sqliteBindBlob(stmt: Ptr, idx: int32, val: Ptr, nBytes: int32, destructor: Ptr) -> int32
-```
-
-C-ABI binding to `sqlite3_bind_blob`.
-
-### `sqliteColumnCount`
-
-```up
-func sqliteColumnCount(stmt: Ptr) -> int32
-```
-
-C-ABI binding to `sqlite3_column_count`.
-
-### `sqliteColumnName`
-
-```up
-func sqliteColumnName(stmt: Ptr, iCol: int32) -> Ptr
-```
-
-C-ABI binding to `sqlite3_column_name`.
-
-### `sqliteColumnType`
-
-```up
-func sqliteColumnType(stmt: Ptr, iCol: int32) -> int32
-```
-
-C-ABI binding to `sqlite3_column_type`.
-
-### `sqliteColumnInt64`
-
-```up
-func sqliteColumnInt64(stmt: Ptr, iCol: int32) -> int
-```
-
-C-ABI binding to `sqlite3_column_int64`.
-
-### `sqliteColumnDouble`
-
-```up
-func sqliteColumnDouble(stmt: Ptr, iCol: int32) -> float64
-```
-
-C-ABI binding to `sqlite3_column_double`.
-
-### `sqliteColumnText`
-
-```up
-func sqliteColumnText(stmt: Ptr, iCol: int32) -> Ptr
-```
-
-C-ABI binding to `sqlite3_column_text`.
-
-### `sqliteColumnBlob`
-
-```up
-func sqliteColumnBlob(stmt: Ptr, iCol: int32) -> Ptr
-```
-
-C-ABI binding to `sqlite3_column_blob`.
-
-### `sqliteColumnBytes`
-
-```up
-func sqliteColumnBytes(stmt: Ptr, iCol: int32) -> int32
-```
-
-C-ABI binding to `sqlite3_column_bytes`.
-
-### `sqliteChanges`
-
-```up
-func sqliteChanges(db: Ptr) -> int32
-```
-
-C-ABI binding to `sqlite3_changes`.
-
-### `sqliteLastInsertRowid`
-
-```up
-func sqliteLastInsertRowid(db: Ptr) -> int
-```
-
-C-ABI binding to `sqlite3_last_insert_rowid`.
-
-### `sqliteErrmsg`
-
-```up
-func sqliteErrmsg(db: Ptr) -> Ptr
-```
-
-C-ABI binding to `sqlite3_errmsg`.
-
-### `sqliteLibVersion`
-
-```up
-func sqliteLibVersion() -> Ptr
-```
-
-C-ABI binding to `sqlite3_libversion`.
-
 ### `sqliteVersion`
 
 ```up
@@ -10159,70 +9951,6 @@ const SQL_SUCCESS_WITH_INFO: int = 1
 
 ODBC success-with-info return code.
 
-### `odbcAllocHandle`
-
-```up
-func odbcAllocHandle(handleType: int16, inputHandle: Ptr, outputHandlePtr: Ptr) -> int16
-```
-
-C-ABI binding to ODBC `SQLAllocHandle`.
-
-### `odbcSetEnvAttr`
-
-```up
-func odbcSetEnvAttr(envHandle: Ptr, attr: int32, valPtr: Ptr, strLen: int32) -> int16
-```
-
-C-ABI binding to ODBC `SQLSetEnvAttr`.
-
-### `odbcDriverConnect`
-
-```up
-func odbcDriverConnect(dbc: Ptr, hwnd: Ptr, inConnStr: str, inLen: int16, outConnStr: Ptr, outMax: int16, outLenPtr: Ptr, driverCompletion: uint16) -> int16
-```
-
-C-ABI binding to ODBC `SQLDriverConnect`.
-
-### `odbcExecDirect`
-
-```up
-func odbcExecDirect(stmt: Ptr, sql: str, textLen: int32) -> int16
-```
-
-C-ABI binding to ODBC `SQLExecDirect`.
-
-### `odbcFetch`
-
-```up
-func odbcFetch(stmt: Ptr) -> int16
-```
-
-C-ABI binding to ODBC `SQLFetch`.
-
-### `odbcNumResultCols`
-
-```up
-func odbcNumResultCols(stmt: Ptr, colCountPtr: Ptr) -> int16
-```
-
-C-ABI binding to ODBC `SQLNumResultCols`.
-
-### `odbcDisconnect`
-
-```up
-func odbcDisconnect(dbc: Ptr) -> int16
-```
-
-C-ABI binding to ODBC `SQLDisconnect`.
-
-### `odbcFreeHandle`
-
-```up
-func odbcFreeHandle(handleType: int16, handle: Ptr) -> int16
-```
-
-C-ABI binding to ODBC `SQLFreeHandle`.
-
 ### `mssqlOdbcAvailable`
 
 ```up
@@ -10413,86 +10141,6 @@ const ORACLE_LIBS: str = "libodpic.so|libodpic.dylib|odpic.dll|libclntsh.so"
 
 Pipe-separated native ODPI-C / Oracle Instant Client shared library candidates.
 
-### `odpiContextCreate`
-
-```up
-func odpiContextCreate(majorVer: uint32, minorVer: uint32, params: Ptr, ppCtx: Ptr, errInfo: Ptr) -> int32
-```
-
-C-ABI binding to ODPI-C `dpiContext_createWithParams`.
-
-### `odpiContextDestroy`
-
-```up
-func odpiContextDestroy(ctx: Ptr) -> int32
-```
-
-C-ABI binding to ODPI-C `dpiContext_destroy`.
-
-### `odpiConnCreate`
-
-```up
-func odpiConnCreate(ctx: Ptr, user: str, userLen: uint32, pwd: str, pwdLen: uint32, connStr: str, connStrLen: uint32, commonParams: Ptr, createParams: Ptr, ppConn: Ptr) -> int32
-```
-
-C-ABI binding to ODPI-C `dpiConn_create`.
-
-### `odpiConnPing`
-
-```up
-func odpiConnPing(conn: Ptr) -> int32
-```
-
-C-ABI binding to ODPI-C `dpiConn_ping`.
-
-### `odpiConnCommit`
-
-```up
-func odpiConnCommit(conn: Ptr) -> int32
-```
-
-C-ABI binding to ODPI-C `dpiConn_commit`.
-
-### `odpiConnRollback`
-
-```up
-func odpiConnRollback(conn: Ptr) -> int32
-```
-
-C-ABI binding to ODPI-C `dpiConn_rollback`.
-
-### `odpiConnClose`
-
-```up
-func odpiConnClose(conn: Ptr, mode: uint32, tag: Ptr, tagLen: uint32) -> int32
-```
-
-C-ABI binding to ODPI-C `dpiConn_close`.
-
-### `odpiConnPrepareStmt`
-
-```up
-func odpiConnPrepareStmt(conn: Ptr, scrollable: int32, sql: str, sqlLen: uint32, tag: Ptr, tagLen: uint32, ppStmt: Ptr) -> int32
-```
-
-C-ABI binding to ODPI-C `dpiConn_prepareStmt`.
-
-### `odpiStmtExecute`
-
-```up
-func odpiStmtExecute(stmt: Ptr, mode: uint32, numQueryColsPtr: Ptr) -> int32
-```
-
-C-ABI binding to ODPI-C `dpiStmt_execute`.
-
-### `odpiStmtRelease`
-
-```up
-func odpiStmtRelease(stmt: Ptr) -> int32
-```
-
-C-ABI binding to ODPI-C `dpiStmt_release`.
-
 ### `oracleIsAvailable`
 
 ```up
@@ -10626,54 +10274,6 @@ const DUCKDB_LIBS: str = "libduckdb.so|libduckdb.dylib|duckdb.dll"
 ```
 
 Pipe-separated native DuckDB shared library candidates across Linux, macOS, and Windows.
-
-### `duckOpen`
-
-```up
-func duckOpen(path: str, ppDb: Ptr) -> int32
-```
-
-C-ABI binding to DuckDB `duckdb_open`.
-
-### `duckConnect`
-
-```up
-func duckConnect(db: Ptr, ppConn: Ptr) -> int32
-```
-
-C-ABI binding to DuckDB `duckdb_connect`.
-
-### `duckDisconnect`
-
-```up
-func duckDisconnect(ppConn: Ptr) -> nil
-```
-
-C-ABI binding to DuckDB `duckdb_disconnect`.
-
-### `duckClose`
-
-```up
-func duckClose(ppDb: Ptr) -> nil
-```
-
-C-ABI binding to DuckDB `duckdb_close`.
-
-### `duckQuery`
-
-```up
-func duckQuery(conn: Ptr, sql: str, outRes: Ptr) -> int32
-```
-
-C-ABI binding to DuckDB `duckdb_query`.
-
-### `duckDestroyResult`
-
-```up
-func duckDestroyResult(outRes: Ptr) -> nil
-```
-
-C-ABI binding to DuckDB `duckdb_destroy_result`.
 
 ### `duckdbIsAvailable`
 

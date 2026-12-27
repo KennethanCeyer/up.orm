@@ -6,7 +6,7 @@ export const GETTING_STARTED_CHAPTERS = [
         group: "Getting Started",
         title: "Installation & Quick Start",
         subtitle: "Install up.orm, register compile-time models, run native upquery SQL pushdown, and inspect the generated SQL and result table.",
-        description: "Install up.orm on up v0.5.3+, map @table models to SQLite or PostgreSQL, execute parameterized queries via native upquery, and verify zero-N+1 hydration.",
+        description: "Install up.orm on up v0.5.4+, map @table models to SQLite or PostgreSQL, execute parameterized queries via native upquery, and verify zero-N+1 hydration.",
         related: ["models", "upquery", "transactions", "testing-toolkit"],
         sections: [
             {
@@ -17,7 +17,7 @@ export const GETTING_STARTED_CHAPTERS = [
                     "Every read or write lowers through an explicit QuerySpec IR into dialect-specific SQL (? for SQLite/MySQL, $1..$n for PostgreSQL/CockroachDB, @p1..@pn for MSSQL, :1..:n for Oracle) and transmits values out-of-band as typed bind parameters. No user value is ever interpolated into SQL text."
                 ],
                 steps: [
-                    { title: "Install from upkg", text: "Add up.orm to upkg.toml with up v0.5.3 or later for first-class @upqueryProvider SQL pushdown." },
+                    { title: "Install from upkg", text: "Add up.orm to upkg.toml with up v0.5.4 or later for first-class @upqueryProvider SQL pushdown." },
                     { title: "Open a typed Database handle", text: "Choose dbSqlite, dbPostgres, dbMysql, or dbMemory; connections share one Database API and pool lifecycle." },
                     { title: "Register models and sync or migrate", text: "Use db.syncSchema() in local tests and Migrator in production so every DDL change is checksummed." },
                     { title: "Query with DbTable<T> or db.query()", text: "Use native upquery comprehensions or fluent SQL builders; inspect exact SQL anytime with .toSql() or .explain()." }

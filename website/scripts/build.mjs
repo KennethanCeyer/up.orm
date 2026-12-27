@@ -28,8 +28,8 @@ function assertUptransVersion(bin) {
   const major = Number(m[1]);
   const minor = Number(m[2]);
   const patch = Number(m[3]);
-  if (major === 0 && (minor < 3 || (minor === 3 && patch < 2))) {
-    throw new Error(`uptrans >= 0.3.3 required to preserve GA4 gtag scripts and prevent JSX HTML entity regressions, found: ${out}`);
+  if (major === 0 && (minor < 3 || (minor === 3 && patch < 4))) {
+    throw new Error(`uptrans >= 0.3.4 required to preserve GA4 gtag scripts and prevent JSX HTML entity regressions, found: ${out}`);
   }
 }
 
@@ -49,7 +49,7 @@ async function resolveBundler() {
   }
   fs.mkdirSync(cacheDir, { recursive: true });
   const target = path.join(cacheDir, "uptrans");
-  const resp = await fetch("https://github.com/KennethanCeyer/uptrans/releases/download/v0.3.3/uptrans-linux-x86_64", {
+  const resp = await fetch("https://github.com/KennethanCeyer/uptrans/releases/download/v0.3.4/uptrans-linux-x86_64", {
     redirect: "follow"
   });
   if (!resp.ok) throw new Error("Failed to download uptrans: " + resp.status);
