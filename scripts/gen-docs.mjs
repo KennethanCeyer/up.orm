@@ -118,7 +118,7 @@ const MODULE_META = [
     group: "Query & upquery",
     file: "upquery.up",
     title: "Native upquery SQL Pushdown",
-    summary: "First-class @upqueryProvider SQL pushdown compiler lowering native up v0.5.8 upquery clauses into parameterized multi-dialect DbQuery pipelines."
+    summary: "First-class @upqueryProvider SQL pushdown compiler lowering native up v0.5.9 upquery clauses into parameterized multi-dialect DbQuery pipelines."
   },
   {
     id: "dialect",
