@@ -6,14 +6,14 @@ export const QUERYING_CHAPTERS = [
         group: "Querying & SQL",
         title: "upquery Type-Safe Query Builder",
         subtitle: "Write language-integrated upquery comprehensions that type-check model fields at compile time and push down to parameterized SQL.",
-        description: "Use up v0.4.2's first-class @upqueryProvider with DbTable<T> to lower join, left join, where, group by, having, orderby, distinct, skip, and take directly to SQL.",
+        description: "Use up v0.5.8's first-class @upqueryProvider with DbTable<T> to lower join, left join, where, group by, having, orderby, distinct, skip, and take directly to SQL.",
         related: ["joins-ctes", "pagination-streaming", "raw-sql-safety", "dialects"],
         sections: [
             {
                 id: "upquery-mechanics",
                 heading: "How @upqueryProvider Compiles to SQL",
                 paragraphs: [
-                    "DbTable<T> implements up v0.4.2's @upqueryProvider protocol. When the up compiler sees from u in users ... select ..., it validates every field reference (u.userName, o.total) against the class definition at compile time, then lowers the comprehension into NativeUpQueryBuilder calls on DbTable<T> instead of pulling rows into memory.",
+                    "DbTable<T> implements up v0.5.8's @upqueryProvider protocol. When the up compiler sees from u in users ... select ..., it validates every field reference (u.userName, o.total) against the class definition at compile time, then lowers the comprehension into NativeUpQueryBuilder calls on DbTable<T> instead of pulling rows into memory.",
                     "Captured outer variables (like minSpend) become positional bind parameters, null checks (== nil) become IS NULL, ?. + ?? becomes COALESCE, and string methods (.toLower(), .contains(), .startsWith()) push down to LOWER()/LIKE with escaped wildcards."
                 ],
                 steps: [

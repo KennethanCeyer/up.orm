@@ -80,36 +80,26 @@ class MysqlPacket {
     }
 }
 
-## Append a little-endian 16-bit integer to a byte list.
-func myPushLe16(buf: List<int>, v: int) {
-    buf.push(v & 255)
-    buf.push((v >>> 8) & 255)
+## Append a little-endian 16-bit integer to a ByteBuf.
+func myPushLe16(buf: ByteBuf, v: int) {
+    _ = buf.pushU16Le(v)
 }
 
-## Append a little-endian 32-bit integer to a byte list.
-func myPushLe32(buf: List<int>, v: int) {
-    buf.push(v & 255)
-    buf.push((v >>> 8) & 255)
-    buf.push((v >>> 16) & 255)
-    buf.push((v >>> 24) & 255)
+## Append a little-endian 32-bit integer to a ByteBuf.
+func myPushLe32(buf: ByteBuf, v: int) {
+    _ = buf.pushU32Le(v)
 }
 
-## Append a MySQL length-encoded integer into a byte list.
-func myPushLenEncInt(buf: List<int>, v: int) {
+## Append a MySQL length-encoded integer into a ByteBuf.
+func myPushLenEncInt(buf: ByteBuf, v: int) {
     if v < 251 {
-        buf.push(v)
+        _ = buf.push(v)
     } else if v < 65536 {
-        buf.push(252)
-        myPushLe16(buf, v)
+        _ = buf.push(252).pushU16Le(v)
     } else if v < 16777216 {
-        buf.push(253)
-        buf.push(v & 255)
-        buf.push((v >>> 8) & 255)
-        buf.push((v >>> 16) & 255)
+        _ = buf.push(253).push(v & 255).push((v >>> 8) & 255).push((v >>> 16) & 255)
     } else {
-        buf.push(254)
-        myPushLe32(buf, v)
-        myPushLe32(buf, (v >>> 32))
+        _ = buf.push(254).pushU32Le(v).pushU32Le(v >>> 32)
     }
 }
 
@@ -120,26 +110,22 @@ func myReadLenEncInt(b: Bytes, off: int) -> List<int> {
     if first < 251 { return [first, off + 1] }
     if first == 251 { return [-1, off + 1] }
     if first == 252 && off + 3 <= b.len() {
-        return [b.get(off + 1) | (b.get(off + 2) << 8), off + 3]
+        return [b.readU16Le(off + 1), off + 3]
     }
     if first == 253 && off + 4 <= b.len() {
-        return [b.get(off + 1) | (b.get(off + 2) << 8) | (b.get(off + 3) << 16), off + 4]
+        return [b.readU16Le(off + 1) | (b.get(off + 3) << 16), off + 4]
     }
     if first == 254 && off + 9 <= b.len() {
-        lo = b.get(off + 1) | (b.get(off + 2) << 8) | (b.get(off + 3) << 16) | (b.get(off + 4) << 24)
-        hi = b.get(off + 5) | (b.get(off + 6) << 8) | (b.get(off + 7) << 16) | (b.get(off + 8) << 24)
+        lo = b.readU32Le(off + 1)
+        hi = b.readU32Le(off + 5)
         return [lo | (hi << 32), off + 9]
     }
     return [0, off + 1]
 }
 
-## Materialize a byte list into Bytes.
-func myListToBytes(buf: List<int>) -> Bytes {
-    out = bytes.buf(len(buf))
-    for i in range(len(buf)) {
-        _ = out.push(buf[i] & 255)
-    }
-    return out.toBytes()
+## Materialize a ByteBuf into Bytes.
+func myListToBytes(buf: ByteBuf) -> Bytes {
+    return buf.toBytes()
 }
 
 ## Wrap a MySQL packet payload with its 3-byte LE length header and 1-byte sequence ID.
@@ -206,7 +192,7 @@ func mysqlParseHandshakeV10(payload: Bytes) -> MysqlHandshakeV10 {
     hs.serverVersion = sb.str()
     off += 1
     if off + 4 <= n {
-        hs.connectionId = payload.get(off) | (payload.get(off + 1) << 8) | (payload.get(off + 2) << 16) | (payload.get(off + 3) << 24)
+        hs.connectionId = payload.readU32Le(off)
         off += 4
     }
     salt = bytes.buf(20)

@@ -529,13 +529,13 @@ test "deep: Dialect, QueryBuilder, Schema reflect JSON, and SQLite/Postgres/MySQ
 
 test "deep: SQLite WAL/RETURNING/constraints, MySQL/Postgres binary codecs, Migrator & Toolkit remaining branches" {
     # 1. MySQL length-encoded integers (1B, 2B 0xFC, 3B 0xFD, 8B 0xFE, NULL 0xFB, OOB) + uppercase hex + quoted '?'
-    lb = List<int>()
+    lb = bytes.buf(32)
     myPushLenEncInt(lb, 42)
     myPushLenEncInt(lb, 500)
     myPushLenEncInt(lb, 70000)
     myPushLenEncInt(lb, 20000000)
-    lb.push(251)
-    lb.push(255)
+    _ = lb.push(251)
+    _ = lb.push(255)
     lBytes = myListToBytes(lb)
     p0 = myReadLenEncInt(lBytes, 0)
     assertEq(p0[0], 42)

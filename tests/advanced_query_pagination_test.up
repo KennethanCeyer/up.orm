@@ -405,10 +405,10 @@ func runMockPgAdvanced(lfd: int) -> int {
     cfd = net.accept(lfd)
     if cfd < 0 { return -1 }
     _ = net.readFd(cfd, 4096)
-    authOk = List<int>()
+    authOk = bytes.buf(4)
     pgPushBe32(authOk, 0)
-    rfq = List<int>()
-    rfq.push(73)
+    rfq = bytes.buf(1)
+    _ = rfq.push(73)
     _ = net.writeAllFd(cfd, pgWrapMsg(82, authOk).toStr() + pgWrapMsg(90, rfq).toStr())
 
     parseCount = 0
@@ -424,7 +424,7 @@ func runMockPgAdvanced(lfd: int) -> int {
         if first == b'P' {
             parseCount += 1
             bindCount += 1
-            tBody = List<int>()
+            tBody = bytes.buf(32)
             pgPushBe16(tBody, 1)
             pgPushCStr(tBody, "val")
             pgPushBe32(tBody, 0)
@@ -433,16 +433,16 @@ func runMockPgAdvanced(lfd: int) -> int {
             pgPushBe16(tBody, 4)
             pgPushBe32(tBody, -1)
             pgPushBe16(tBody, 0)
-            dBody = List<int>()
+            dBody = bytes.buf(16)
             pgPushBe16(dBody, 1)
             pgPushBe32(dBody, 2)
             pgPushStr(dBody, "42")
-            cBody = List<int>()
+            cBody = bytes.buf(16)
             pgPushCStr(cBody, "SELECT 1")
             _ = net.writeAllFd(cfd, pgWrapMsg(b'T', tBody).toStr() + pgWrapMsg(b'D', dBody).toStr() + pgWrapMsg(b'C', cBody).toStr() + pgWrapMsg(b'Z', rfq).toStr())
         } else if first == b'B' {
             bindCount += 1
-            tBody = List<int>()
+            tBody = bytes.buf(32)
             pgPushBe16(tBody, 1)
             pgPushCStr(tBody, "val")
             pgPushBe32(tBody, 0)
@@ -451,22 +451,22 @@ func runMockPgAdvanced(lfd: int) -> int {
             pgPushBe16(tBody, 4)
             pgPushBe32(tBody, -1)
             pgPushBe16(tBody, 0)
-            dBody = List<int>()
+            dBody = bytes.buf(16)
             pgPushBe16(dBody, 1)
             pgPushBe32(dBody, 2)
             pgPushStr(dBody, "99")
-            cBody = List<int>()
+            cBody = bytes.buf(16)
             pgPushCStr(cBody, "SELECT 1")
             _ = net.writeAllFd(cfd, pgWrapMsg(b'T', tBody).toStr() + pgWrapMsg(b'D', dBody).toStr() + pgWrapMsg(b'C', cBody).toStr() + pgWrapMsg(b'Z', rfq).toStr())
         } else if first == b'C' {
             closeCount += 1
-            _ = net.writeAllFd(cfd, pgWrapMsg(b'3', List<int>()).toStr() + pgWrapMsg(b'Z', rfq).toStr())
+            _ = net.writeAllFd(cfd, pgWrapMsg(b'3', bytes.buf(0)).toStr() + pgWrapMsg(b'Z', rfq).toStr())
         } else if first == b'Q' {
             qText = ""
             if len(req) > 5 { qText = req.readN(5, len(req) - 5).toStr() }
             if qText.contains("FROM STDIN") {
-                gBody = List<int>()
-                gBody.push(0)
+                gBody = bytes.buf(8)
+                _ = gBody.push(0)
                 pgPushBe16(gBody, 2)
                 pgPushBe16(gBody, 0)
                 pgPushBe16(gBody, 0)
@@ -484,40 +484,40 @@ func runMockPgAdvanced(lfd: int) -> int {
                         }
                     }
                 }
-                cBody = List<int>()
+                cBody = bytes.buf(16)
                 pgPushCStr(cBody, "COPY 2")
                 _ = net.writeAllFd(cfd, pgWrapMsg(b'C', cBody).toStr() + pgWrapMsg(b'Z', rfq).toStr())
             } else if qText.contains("TO STDOUT") {
-                hBody = List<int>()
-                hBody.push(0)
+                hBody = bytes.buf(8)
+                _ = hBody.push(0)
                 pgPushBe16(hBody, 2)
                 pgPushBe16(hBody, 0)
                 pgPushBe16(hBody, 0)
-                d1 = List<int>()
+                d1 = bytes.buf(16)
                 pgPushStr(d1, "1\talpha\n")
-                d2 = List<int>()
+                d2 = bytes.buf(16)
                 pgPushStr(d2, "2\tbeta\n")
-                cBody = List<int>()
+                cBody = bytes.buf(16)
                 pgPushCStr(cBody, "COPY 2")
                 _ = net.writeAllFd(
                     cfd,
                     pgWrapMsg(72, hBody).toStr() +
                     pgWrapMsg(100, d1).toStr() +
                     pgWrapMsg(100, d2).toStr() +
-                    pgWrapMsg(99, List<int>()).toStr() +
+                    pgWrapMsg(99, bytes.buf(0)).toStr() +
                     pgWrapMsg(67, cBody).toStr() +
                     pgWrapMsg(90, rfq).toStr()
                 )
             } else if qText.contains("LISTEN ") {
-                aBody = List<int>()
+                aBody = bytes.buf(32)
                 pgPushBe32(aBody, 1234)
                 pgPushCStr(aBody, "orders_ch")
                 pgPushCStr(aBody, "order_42")
-                cBody = List<int>()
+                cBody = bytes.buf(16)
                 pgPushCStr(cBody, "LISTEN")
                 _ = net.writeAllFd(cfd, pgWrapMsg(65, aBody).toStr() + pgWrapMsg(67, cBody).toStr() + pgWrapMsg(90, rfq).toStr())
             } else {
-                cBody = List<int>()
+                cBody = bytes.buf(8)
                 pgPushCStr(cBody, "OK")
                 _ = net.writeAllFd(cfd, pgWrapMsg(67, cBody).toStr() + pgWrapMsg(90, rfq).toStr())
             }

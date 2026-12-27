@@ -54,40 +54,29 @@ class PgFrame {
     }
 }
 
-## Append a big-endian 16-bit integer into a byte list.
-func pgPushBe16(buf: List<int>, v: int) {
-    buf.push((v >>> 8) & 255)
-    buf.push(v & 255)
+## Append a big-endian 16-bit integer into a ByteBuf.
+func pgPushBe16(buf: ByteBuf, v: int) {
+    _ = buf.pushU16Be(v)
 }
 
-## Append a big-endian 32-bit integer into a byte list.
-func pgPushBe32(buf: List<int>, v: int) {
-    buf.push((v >>> 24) & 255)
-    buf.push((v >>> 16) & 255)
-    buf.push((v >>> 8) & 255)
-    buf.push(v & 255)
+## Append a big-endian 32-bit integer into a ByteBuf.
+func pgPushBe32(buf: ByteBuf, v: int) {
+    _ = buf.pushU32Be(v)
 }
 
-## Append raw UTF-8 string bytes into a byte list.
-func pgPushStr(buf: List<int>, s: str) {
-    for i in range(len(s)) {
-        buf.push(s.byteAt(i))
-    }
+## Append raw UTF-8 string bytes into a ByteBuf.
+func pgPushStr(buf: ByteBuf, s: str) {
+    _ = buf.pushStr(s)
 }
 
-## Append a NUL-terminated C string into a byte list.
-func pgPushCStr(buf: List<int>, s: str) {
-    pgPushStr(buf, s)
-    buf.push(0)
+## Append a NUL-terminated C string into a ByteBuf.
+func pgPushCStr(buf: ByteBuf, s: str) {
+    _ = buf.pushStr(s).push(0)
 }
 
-## Materialize a List<int> byte array into a compact Bytes buffer.
-func pgListToBytes(buf: List<int>) -> Bytes {
-    out = bytes.buf(len(buf))
-    for i in range(len(buf)) {
-        _ = out.push(buf[i] & 255)
-    }
-    return out.toBytes()
+## Materialize a ByteBuf into a compact Bytes buffer.
+func pgListToBytes(buf: ByteBuf) -> Bytes {
+    return buf.toBytes()
 }
 
 ## Read a big-endian signed 32-bit integer from a Bytes buffer at offset `off`.
@@ -170,8 +159,8 @@ func pgWrapBytes(msgType: int, body: Bytes) -> Bytes {
 }
 
 ## Wrap a typed PostgreSQL frontend message (`1-byte type` + `4-byte BE length` + `body`).
-func pgWrapMsg(msgType: int, body: List<int>) -> Bytes {
-    return pgWrapBytes(msgType, pgListToBytes(body))
+func pgWrapMsg(msgType: int, body: ByteBuf) -> Bytes {
+    return pgWrapBytes(msgType, body.toBytes())
 }
 
 ## Encode a PasswordMessage (`'p'`) for cleartext or MD5 authentication.

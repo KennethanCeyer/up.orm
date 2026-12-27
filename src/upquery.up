@@ -1,4 +1,4 @@
-# up.orm: Native `up v0.4.2` `@upqueryProvider` 1st-class SQL pushdown compiler and typed DbTable<T> sources
+# up.orm: Native `up v0.5.8` `@upqueryProvider` 1st-class SQL pushdown compiler and typed DbTable<T> sources
 
 import json
 import {
@@ -83,7 +83,7 @@ class UpQueryJoinClause {
     }
 }
 
-## Translates `up v0.4.2` `@upqueryProvider` JSON expression AST nodes into parameterized `up.orm` Expr nodes.
+## Translates `up v0.5.8` `@upqueryProvider` JSON expression AST nodes into parameterized `up.orm` Expr nodes.
 class UpQueryTranslator {
     db: Database
     aliasToTable: Map<str, str>
@@ -191,7 +191,7 @@ class UpQueryTranslator {
 
     ## Translate a parsed JSON AST node into a parameterized `up.orm` Expr.
     ##
-    ## @param node Parsed JSON AST node emitted by `up v0.4.2`.
+    ## @param node Parsed JSON AST node emitted by `up v0.5.8`.
     ## @param lamArg Active aggregate lambda parameter name (empty outside aggregate lambdas).
     ## @return Translated Expr node.
     func translateExpr(node: Json, lamArg: str = "") -> Expr {
@@ -453,7 +453,7 @@ class UpQueryTranslator {
     }
 }
 
-## First-class `up v0.4.2` `@upqueryProvider` builder chain that lowers native `upquery` clauses into a parameterized DbQuery.
+## First-class `up v0.5.8` `@upqueryProvider` builder chain that lowers native `upquery` clauses into a parameterized DbQuery.
 class NativeUpQueryBuilder {
     db: Database
     baseTable: str
@@ -669,7 +669,7 @@ class NativeUpQueryBuilder {
 ##
 ## @param db Target Database instance.
 ## @param baseTable Primary SQL table name.
-## @param planJson Full query plan JSON emitted by `up v0.4.2` single-shot `@upqueryProvider`.
+## @param planJson Full query plan JSON emitted by `up v0.5.8` single-shot `@upqueryProvider`.
 ## @param params Captured runtime parameter string values in index order.
 ## @param aliasTables Optional map from join aliases to physical SQL table names.
 ## @return Parameterized DbQuery bound to `db`.
@@ -859,7 +859,7 @@ class SingleShotTable<T> {
 
     ## Compile a compiler-emitted single-shot `upqueryPlan` JSON payload into a parameterized DbQuery.
     ##
-    ## @param planJson Full query plan JSON emitted by `up v0.4.2`.
+    ## @param planJson Full query plan JSON emitted by `up v0.5.8`.
     ## @param params Captured runtime parameters as strings.
     ## @return Parameterized DbQuery bound to the active Database.
     func upqueryPlan(planJson: str, params: List<str>) -> DbQuery {

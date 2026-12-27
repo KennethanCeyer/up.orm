@@ -16,7 +16,7 @@ Complete API reference for `up.orm` covering 1409 exported symbols across 43 mod
 | [SELECT QuerySpec IR, Fluent QueryBuilder & UpQueryProvider](#query-select) | `src/query/select.up` | 64 | Dialect-agnostic QuerySpec IR, derived-table subqueries, forward/backward keyset cursor pagination, soft-delete scopes, set operations, and UpQueryProvider. |
 | [Fluent DML Mutation Builders](#query-mutation) | `src/query/mutation.up` | 27 | Dialect-agnostic InsertBuilder, UpsertBuilder, UpdateBuilder, and DeleteBuilder specifications. |
 | [In-Memory Expression & Aggregate Evaluator](#query-eval) | `src/query/eval.up` | 8 | Pure-up SQL expression, LIKE/ILIKE, JSON/JSONB containment, and aggregate group evaluator powering MemoryDriver and upquery parity tests. |
-| [Native upquery SQL Pushdown](#upquery) | `src/upquery.up` | 34 | First-class @upqueryProvider SQL pushdown compiler lowering native up v0.4.2 upquery clauses into parameterized multi-dialect DbQuery pipelines. |
+| [Native upquery SQL Pushdown](#upquery) | `src/upquery.up` | 34 | First-class @upqueryProvider SQL pushdown compiler lowering native up v0.5.8 upquery clauses into parameterized multi-dialect DbQuery pipelines. |
 | [SQL Dialect Compiler Core (SELECT, JSON/JSONB & DDL)](#dialect) | `src/dialect.up` | 52 | Abstract SqlDialect base class compiling parameterized SELECT, CTE, Derived Tables, JOIN, Window, Subquery, Set Ops, JSON/JSONB, EXPLAIN, and DDL. |
 | [SQL Dialect DML Compiler (INSERT, UPSERT/MERGE, UPDATE, DELETE)](#dialect-dml) | `src/dialect_dml.up` | 10 | Portable multi-row INSERT, ON CONFLICT / ON DUPLICATE KEY UPDATE / MERGE INTO upserts, UPDATE, DELETE, and mutation builder compilers. |
 | [SQLite 3 Dialect](#dialects-sqlite) | `src/dialects/sqlite.up` | 14 | SQLite 3 SQL dialect (? placeholders, double-quote escaping, ON CONFLICT, RETURNING, JSON1, EXPLAIN QUERY PLAN). |
@@ -5098,7 +5098,7 @@ Returns: Aggregated SqlValue.
 <a id="upquery"></a>
 ## Native upquery SQL Pushdown
 
-First-class @upqueryProvider SQL pushdown compiler lowering native up v0.4.2 upquery clauses into parameterized multi-dialect DbQuery pipelines.
+First-class @upqueryProvider SQL pushdown compiler lowering native up v0.5.8 upquery clauses into parameterized multi-dialect DbQuery pipelines.
 
 ### `parseUpQueryParam`
 
@@ -5148,7 +5148,7 @@ Parameters:
 class UpQueryTranslator
 ```
 
-Translates `up v0.4.2` `@upqueryProvider` JSON expression AST nodes into parameterized `up.orm` Expr nodes.
+Translates `up v0.5.8` `@upqueryProvider` JSON expression AST nodes into parameterized `up.orm` Expr nodes.
 
 Fields:
 - `db: Database`
@@ -5243,7 +5243,7 @@ func UpQueryTranslator.translateExpr(node: Json, lamArg: str = "") -> Expr
 Translate a parsed JSON AST node into a parameterized `up.orm` Expr.
 
 Parameters:
-- `node`: Parsed JSON AST node emitted by `up v0.4.2`.
+- `node`: Parsed JSON AST node emitted by `up v0.5.8`.
 - `lamArg`: Active aggregate lambda parameter name (empty outside aggregate lambdas).
 
 Returns: Translated Expr node.
@@ -5280,7 +5280,7 @@ Returns: Ordered list of grouping Expr nodes.
 class NativeUpQueryBuilder
 ```
 
-First-class `up v0.4.2` `@upqueryProvider` builder chain that lowers native `upquery` clauses into a parameterized DbQuery.
+First-class `up v0.5.8` `@upqueryProvider` builder chain that lowers native `upquery` clauses into a parameterized DbQuery.
 
 Fields:
 - `db: Database`
@@ -5460,7 +5460,7 @@ Compile a single-shot `upqueryPlan(planJson, params)` payload into a parameteriz
 Parameters:
 - `db`: Target Database instance.
 - `baseTable`: Primary SQL table name.
-- `planJson`: Full query plan JSON emitted by `up v0.4.2` single-shot `@upqueryProvider`.
+- `planJson`: Full query plan JSON emitted by `up v0.5.8` single-shot `@upqueryProvider`.
 - `params`: Captured runtime parameter string values in index order.
 - `aliasTables`: Optional map from join aliases to physical SQL table names.
 
@@ -5608,7 +5608,7 @@ func SingleShotTable.upqueryPlan(planJson: str, params: List<str>) -> DbQuery
 Compile a compiler-emitted single-shot `upqueryPlan` JSON payload into a parameterized DbQuery.
 
 Parameters:
-- `planJson`: Full query plan JSON emitted by `up v0.4.2`.
+- `planJson`: Full query plan JSON emitted by `up v0.5.8`.
 - `params`: Captured runtime parameters as strings.
 
 Returns: Parameterized DbQuery bound to the active Database.
@@ -8832,42 +8832,42 @@ Parameters:
 ### `pgPushBe16`
 
 ```up
-func pgPushBe16(buf: List<int>, v: int) -> nil
+func pgPushBe16(buf: ByteBuf, v: int) -> nil
 ```
 
-Append a big-endian 16-bit integer into a byte list.
+Append a big-endian 16-bit integer into a ByteBuf.
 
 ### `pgPushBe32`
 
 ```up
-func pgPushBe32(buf: List<int>, v: int) -> nil
+func pgPushBe32(buf: ByteBuf, v: int) -> nil
 ```
 
-Append a big-endian 32-bit integer into a byte list.
+Append a big-endian 32-bit integer into a ByteBuf.
 
 ### `pgPushStr`
 
 ```up
-func pgPushStr(buf: List<int>, s: str) -> nil
+func pgPushStr(buf: ByteBuf, s: str) -> nil
 ```
 
-Append raw UTF-8 string bytes into a byte list.
+Append raw UTF-8 string bytes into a ByteBuf.
 
 ### `pgPushCStr`
 
 ```up
-func pgPushCStr(buf: List<int>, s: str) -> nil
+func pgPushCStr(buf: ByteBuf, s: str) -> nil
 ```
 
-Append a NUL-terminated C string into a byte list.
+Append a NUL-terminated C string into a ByteBuf.
 
 ### `pgListToBytes`
 
 ```up
-func pgListToBytes(buf: List<int>) -> Bytes
+func pgListToBytes(buf: ByteBuf) -> Bytes
 ```
 
-Materialize a List<int> byte array into a compact Bytes buffer.
+Materialize a ByteBuf into a compact Bytes buffer.
 
 ### `pgReadBe32`
 
@@ -8953,7 +8953,7 @@ Wrap a typed PostgreSQL frontend message from a Bytes payload (`1-byte type` + `
 ### `pgWrapMsg`
 
 ```up
-func pgWrapMsg(msgType: int, body: List<int>) -> Bytes
+func pgWrapMsg(msgType: int, body: ByteBuf) -> Bytes
 ```
 
 Wrap a typed PostgreSQL frontend message (`1-byte type` + `4-byte BE length` + `body`).
@@ -9562,26 +9562,26 @@ Parameters:
 ### `myPushLe16`
 
 ```up
-func myPushLe16(buf: List<int>, v: int) -> nil
+func myPushLe16(buf: ByteBuf, v: int) -> nil
 ```
 
-Append a little-endian 16-bit integer to a byte list.
+Append a little-endian 16-bit integer to a ByteBuf.
 
 ### `myPushLe32`
 
 ```up
-func myPushLe32(buf: List<int>, v: int) -> nil
+func myPushLe32(buf: ByteBuf, v: int) -> nil
 ```
 
-Append a little-endian 32-bit integer to a byte list.
+Append a little-endian 32-bit integer to a ByteBuf.
 
 ### `myPushLenEncInt`
 
 ```up
-func myPushLenEncInt(buf: List<int>, v: int) -> nil
+func myPushLenEncInt(buf: ByteBuf, v: int) -> nil
 ```
 
-Append a MySQL length-encoded integer into a byte list.
+Append a MySQL length-encoded integer into a ByteBuf.
 
 ### `myReadLenEncInt`
 
@@ -9594,10 +9594,10 @@ Read a MySQL length-encoded integer from Bytes at `off`, returning `[value, next
 ### `myListToBytes`
 
 ```up
-func myListToBytes(buf: List<int>) -> Bytes
+func myListToBytes(buf: ByteBuf) -> Bytes
 ```
 
-Materialize a byte list into Bytes.
+Materialize a ByteBuf into Bytes.
 
 ### `mysqlFramePacket`
 
