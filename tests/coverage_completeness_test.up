@@ -269,7 +269,7 @@ func runMockMysqlResultSetServer(lfd: int) -> int {
         for _ in range(5) { cd.push(0) }
         cdBuf = bytes.alloc(len(cd))
         for k in range(len(cd)) { _ = cdBuf.set(k, cd[k]) }
-        stream = stream + mysqlFramePacket(seq, cdBuf).toStr()
+        stream += mysqlFramePacket(seq, cdBuf).toStr()
         seq += 1
     }
     # Text Row immediately after columns (CLIENT_DEPRECATE_EOF): "42", NULL (0xFB)
@@ -278,13 +278,13 @@ func runMockMysqlResultSetServer(lfd: int) -> int {
     _ = rowBytes.set(1, 52)
     _ = rowBytes.set(2, 50)
     _ = rowBytes.set(3, 251)
-    stream = stream + mysqlFramePacket(seq, rowBytes).toStr()
+    stream += mysqlFramePacket(seq, rowBytes).toStr()
     seq += 1
 
     # EOF after rows
     eof = bytes.alloc(5)
     _ = eof.set(0, 254)
-    stream = stream + mysqlFramePacket(seq, eof).toStr()
+    stream += mysqlFramePacket(seq, eof).toStr()
     _ = net.writeAllFd(cfd, stream)
 
     # COM_QUIT

@@ -1,4 +1,4 @@
-# Native `up v0.5.8` `@upqueryProvider` 1st-class SQL pushdown and 100% in-memory equivalence tests
+# Native `up v0.5.10` `@upqueryProvider` 1st-class SQL pushdown and 100% in-memory equivalence tests
 
 import json
 import {
