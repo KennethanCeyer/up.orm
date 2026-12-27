@@ -219,8 +219,7 @@ class SchemaGraph {
 ## @param tables Input list of TableMeta.
 ## @return Deterministically sorted copy.
 func sortTablesByName(tables: List<TableMeta>) -> List<TableMeta> {
-    out = List<TableMeta>()
-    for i in range(len(tables)) { out.push(tables[i]) }
+    out = tables.clone()
     out.sort((a, b) => {
         if a.tableName < b.tableName { return -1 }
         if a.tableName > b.tableName { return 1 }

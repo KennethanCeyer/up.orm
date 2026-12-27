@@ -306,12 +306,7 @@ func pgEncodeTerminate() -> Bytes {
 
 ## XOR two equal-length byte buffers and return a new Bytes buffer.
 func pgXorBytes(a: Bytes, b: Bytes) -> Bytes {
-    n = a.len()
-    out = bytes.alloc(n)
-    for i in range(n) {
-        out[i] = a[i] ^ b[i]
-    }
-    return out
+    return a.xor(b)
 }
 
 ## Decode a hex string into raw Bytes (100% NUL-byte safe).

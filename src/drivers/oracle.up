@@ -100,8 +100,8 @@ class OracleDriver : DbDriver {
     func init(dsnUri: str) {
         this.dsn = parseDsn(dsnUri, 1521)
         this.ezConnect = oracleBuildEzConnect(dsnUri)
-        this.ctxHandle = c.null()
-        this.connHandle = c.null()
+        this.ctxHandle = Ptr.null()
+        this.connHandle = Ptr.null()
         this.opened = false
 
         if !oracleIsAvailable() {
@@ -110,7 +110,7 @@ class OracleDriver : DbDriver {
         ctxMem = c.alloc(8)
         errMem = c.alloc(256)
         ctxMem.ptr().writeU64(0, 0)
-        rc = int(odpiContextCreate(5 as uint32, 0 as uint32, c.null(), ctxMem.ptr(), errMem.ptr()))
+        rc = int(odpiContextCreate(5 as uint32, 0 as uint32, Ptr.null(), ctxMem.ptr(), errMem.ptr()))
         this.ctxHandle = ctxMem.ptr().readPtr(0)
         if rc != 0 || this.ctxHandle.isNull() {
             throw ormErr(OrmErrorKind.Connection, "ODPI-C dpiContext_createWithParams failed")
@@ -125,14 +125,14 @@ class OracleDriver : DbDriver {
             len(this.dsn.password) as uint32,
             this.ezConnect,
             len(this.ezConnect) as uint32,
-            c.null(),
-            c.null(),
+            Ptr.null(),
+            Ptr.null(),
             connMem.ptr()
         ))
         this.connHandle = connMem.ptr().readPtr(0)
         if rc2 != 0 || this.connHandle.isNull() {
             _ = odpiContextDestroy(this.ctxHandle)
-            this.ctxHandle = c.null()
+            this.ctxHandle = Ptr.null()
             throw ormErr(OrmErrorKind.Connection, "Oracle dpiConn_create failed for " + this.ezConnect)
         }
         this.opened = true
@@ -170,12 +170,12 @@ class OracleDriver : DbDriver {
     ## Close the Oracle connection and destroy the ODPI-C context cleanly.
     override func close() {
         if this.opened && !this.connHandle.isNull() {
-            _ = odpiConnClose(this.connHandle, 0 as uint32, c.null(), 0 as uint32)
-            this.connHandle = c.null()
+            _ = odpiConnClose(this.connHandle, 0 as uint32, Ptr.null(), 0 as uint32)
+            this.connHandle = Ptr.null()
         }
         if !this.ctxHandle.isNull() {
             _ = odpiContextDestroy(this.ctxHandle)
-            this.ctxHandle = c.null()
+            this.ctxHandle = Ptr.null()
         }
         this.opened = false
     }
@@ -187,7 +187,7 @@ class OracleDriver : DbDriver {
         }
         stMem = c.alloc(8)
         stMem.ptr().writeU64(0, 0)
-        rc = int(odpiConnPrepareStmt(this.connHandle, 0 as int32, sql, len(sql) as uint32, c.null(), 0 as uint32, stMem.ptr()))
+        rc = int(odpiConnPrepareStmt(this.connHandle, 0 as int32, sql, len(sql) as uint32, Ptr.null(), 0 as uint32, stMem.ptr()))
         stmt = stMem.ptr().readPtr(0)
         if rc != 0 || stmt.isNull() {
             throw ormErr(OrmErrorKind.Query, "Oracle dpiConn_prepareStmt failed", "", sql)
@@ -198,11 +198,9 @@ class OracleDriver : DbDriver {
             if erc != 0 {
                 throw ormErr(OrmErrorKind.Query, "Oracle dpiStmt_execute failed", "", sql)
             }
-            _ = odpiStmtRelease(stmt)
             return emptyResultSet()
-        } catch e {
+        } finally {
             _ = odpiStmtRelease(stmt)
-            throw e
         }
     }
 

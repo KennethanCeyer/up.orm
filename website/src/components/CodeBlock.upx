@@ -223,7 +223,7 @@ export func CodeBlock({
                 <div className="code-output-meta">
                     <i className="ri-check-double-line" aria-hidden="true" />
                     <span>Output</span>
-                    <span className="code-output-time tnum">verified with up 0.5.4</span>
+                    <span className="code-output-time tnum">verified with up 0.5.7</span>
                 </div>
                 {isRunnable && <div className="code-actions">
                     <button

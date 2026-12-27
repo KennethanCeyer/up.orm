@@ -9250,7 +9250,7 @@ Fields:
 - `dsn: DsnConfig`
 - `stream: TcpStream?`
 - `opened: bool`
-- `readBuf: List<int>`
+- `readBuf: ByteBuf`
 - `readPos: int`
 - `backendPid: int`
 - `backendSecret: int`
@@ -9745,7 +9745,7 @@ Fields:
 - `isMariaDb: bool`
 - `stream: TcpStream?`
 - `opened: bool`
-- `readBuf: List<int>`
+- `readBuf: ByteBuf`
 - `readPos: int`
 - `serverVersion: str`
 

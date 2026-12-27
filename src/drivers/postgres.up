@@ -44,7 +44,7 @@ class PostgresDriver : DbDriver {
     dsn: DsnConfig
     stream: TcpStream?
     opened: bool
-    readBuf: List<int>
+    readBuf: ByteBuf
     readPos: int
     backendPid: int
     backendSecret: int
@@ -63,7 +63,7 @@ class PostgresDriver : DbDriver {
         this.dsn = parseDsn(dsnUri, 5432)
         this.stream = nil
         this.opened = false
-        this.readBuf = List<int>()
+        this.readBuf = bytes.buf(4096)
         this.readPos = 0
         this.backendPid = 0
         this.backendSecret = 0
@@ -160,23 +160,18 @@ class PostgresDriver : DbDriver {
             throw ormErr(OrmErrorKind.Connection, "PostgreSQL connection is closed")
         }
         st = this.stream as TcpStream
-        while len(this.readBuf) - this.readPos < n {
+        while this.readBuf.len() - this.readPos < n {
             chunk = st.read(4096)
             if len(chunk) == 0 {
                 this.opened = false
                 throw ormErr(OrmErrorKind.Connection, "PostgreSQL server closed connection unexpectedly")
             }
-            for i in range(len(chunk)) {
-                this.readBuf.push(chunk.byteAt(i))
-            }
+            _ = this.readBuf.pushStr(chunk)
         }
-        out = bytes.alloc(n)
-        for i in range(n) {
-            _ = out.set(i, this.readBuf[this.readPos + i])
-        }
+        out = this.readBuf.slice(this.readPos, this.readPos + n)
         this.readPos += n
-        if this.readPos >= len(this.readBuf) {
-            this.readBuf = List<int>()
+        if this.readPos >= this.readBuf.len() {
+            _ = this.readBuf.clear()
             this.readPos = 0
         }
         return out

@@ -195,8 +195,8 @@ class DuckDbDriver : DbDriver {
     ## @param path File path or ":memory:".
     func init(path: str = ":memory:") {
         this.path = path
-        this.dbHandle = c.null()
-        this.connHandle = c.null()
+        this.dbHandle = Ptr.null()
+        this.connHandle = Ptr.null()
         this.opened = false
 
         if !duckdbIsAvailable() {
@@ -248,13 +248,13 @@ class DuckDbDriver : DbDriver {
             cnMem = c.alloc(8)
             cnMem.ptr().writePtr(0, this.connHandle)
             duckDisconnect(cnMem.ptr())
-            this.connHandle = c.null()
+            this.connHandle = Ptr.null()
         }
         if !this.dbHandle.isNull() {
             dbMem = c.alloc(8)
             dbMem.ptr().writePtr(0, this.dbHandle)
             duckClose(dbMem.ptr())
-            this.dbHandle = c.null()
+            this.dbHandle = Ptr.null()
         }
         this.opened = false
     }
@@ -276,11 +276,9 @@ class DuckDbDriver : DbDriver {
             if rc != 0 {
                 throw ormErr(OrmErrorKind.Query, "duckdb_query failed", "", boundSql)
             }
-            duckDestroyResult(resMem.ptr())
             return emptyResultSet()
-        } catch e {
+        } finally {
             duckDestroyResult(resMem.ptr())
-            throw e
         }
     }
 

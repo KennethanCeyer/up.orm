@@ -283,8 +283,8 @@ class MssqlDriver : DbDriver {
     func init(dsnUri: str) {
         this.dsn = parseDsn(dsnUri, 1433)
         this.connStr = mssqlBuildOdbcConnStr(dsnUri)
-        this.envHandle = c.null()
-        this.dbcHandle = c.null()
+        this.envHandle = Ptr.null()
+        this.dbcHandle = Ptr.null()
         this.opened = false
 
         if !mssqlOdbcAvailable() {
@@ -292,7 +292,7 @@ class MssqlDriver : DbDriver {
         }
         envMem = c.alloc(8)
         envMem.ptr().writeU64(0, 0)
-        rc = int(odbcAllocHandle(SQL_HANDLE_ENV as int16, c.null(), envMem.ptr()))
+        rc = int(odbcAllocHandle(SQL_HANDLE_ENV as int16, Ptr.null(), envMem.ptr()))
         this.envHandle = envMem.ptr().readPtr(0)
         if rc != SQL_SUCCESS && rc != SQL_SUCCESS_WITH_INFO {
             throw ormErr(OrmErrorKind.Connection, "ODBC SQLAllocHandle(ENV) failed")
@@ -305,16 +305,16 @@ class MssqlDriver : DbDriver {
         this.dbcHandle = dbcMem.ptr().readPtr(0)
         if rc2 != SQL_SUCCESS && rc2 != SQL_SUCCESS_WITH_INFO {
             _ = odbcFreeHandle(SQL_HANDLE_ENV as int16, this.envHandle)
-            this.envHandle = c.null()
+            this.envHandle = Ptr.null()
             throw ormErr(OrmErrorKind.Connection, "ODBC SQLAllocHandle(DBC) failed")
         }
         outLenMem = c.alloc(4)
-        rc3 = int(odbcDriverConnect(this.dbcHandle, c.null(), this.connStr, (-3) as int16, c.null(), 0 as int16, outLenMem.ptr(), 0 as uint16))
+        rc3 = int(odbcDriverConnect(this.dbcHandle, Ptr.null(), this.connStr, (-3) as int16, Ptr.null(), 0 as int16, outLenMem.ptr(), 0 as uint16))
         if rc3 != SQL_SUCCESS && rc3 != SQL_SUCCESS_WITH_INFO {
             _ = odbcFreeHandle(SQL_HANDLE_DBC as int16, this.dbcHandle)
             _ = odbcFreeHandle(SQL_HANDLE_ENV as int16, this.envHandle)
-            this.dbcHandle = c.null()
-            this.envHandle = c.null()
+            this.dbcHandle = Ptr.null()
+            this.envHandle = Ptr.null()
             throw ormErr(OrmErrorKind.Connection, "ODBC SQLDriverConnect failed for " + this.dsn.host)
         }
         this.opened = true
@@ -345,11 +345,11 @@ class MssqlDriver : DbDriver {
         if this.opened && !this.dbcHandle.isNull() {
             _ = odbcDisconnect(this.dbcHandle)
             _ = odbcFreeHandle(SQL_HANDLE_DBC as int16, this.dbcHandle)
-            this.dbcHandle = c.null()
+            this.dbcHandle = Ptr.null()
         }
         if !this.envHandle.isNull() {
             _ = odbcFreeHandle(SQL_HANDLE_ENV as int16, this.envHandle)
-            this.envHandle = c.null()
+            this.envHandle = Ptr.null()
         }
         this.opened = false
     }
@@ -372,11 +372,9 @@ class MssqlDriver : DbDriver {
             if erc != SQL_SUCCESS && erc != SQL_SUCCESS_WITH_INFO {
                 throw ormErr(OrmErrorKind.Query, "ODBC SQLExecDirect failed with code " + str(erc), "", boundSql)
             }
-            _ = odbcFreeHandle(SQL_HANDLE_STMT as int16, stmt)
             return emptyResultSet()
-        } catch e {
+        } finally {
             _ = odbcFreeHandle(SQL_HANDLE_STMT as int16, stmt)
-            throw e
         }
     }
 

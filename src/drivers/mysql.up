@@ -172,11 +172,7 @@ func mysqlCachingSha2Scramble(password: str, salt: Bytes) -> Bytes {
     stage1 = crypto.sha256Bytes(bytes.fromStr(password))
     stage2 = crypto.sha256Bytes(stage1)
     stage3 = crypto.sha256Bytes(bytes.concat(stage2, salt))
-    out = bytes.alloc(32)
-    for i in range(32) {
-        out[i] = stage1[i] ^ stage3[i]
-    }
-    return out
+    return stage1.xor(stage3)
 }
 
 ## Compute legacy `mysql_native_password` auth scramble: `XOR(SHA1(pwd), SHA1(salt || SHA1(SHA1(pwd))))`.
@@ -189,11 +185,7 @@ func mysqlNativePasswordScramble(password: str, salt: Bytes) -> Bytes {
     stage1 = mySha1Bytes(bytes.fromStr(password))
     stage2 = mySha1Bytes(stage1)
     stage3 = mySha1Bytes(bytes.concat(salt, stage2))
-    out = bytes.alloc(20)
-    for i in range(20) {
-        out[i] = stage1[i] ^ stage3[i]
-    }
-    return out
+    return stage1.xor(stage3)
 }
 
 ## Parse a MySQL Initial Handshake v10 payload.
@@ -372,7 +364,7 @@ class MysqlDriver : DbDriver {
     isMariaDb: bool
     stream: TcpStream?
     opened: bool
-    readBuf: List<int>
+    readBuf: ByteBuf
     readPos: int
     serverVersion: str
 
@@ -386,7 +378,7 @@ class MysqlDriver : DbDriver {
         this.isMariaDb = isMariaDb
         this.stream = nil
         this.opened = false
-        this.readBuf = List<int>()
+        this.readBuf = bytes.buf(4096)
         this.readPos = 0
         this.serverVersion = ""
 
@@ -465,23 +457,18 @@ class MysqlDriver : DbDriver {
             throw ormErr(OrmErrorKind.Connection, "MySQL connection is closed")
         }
         st = this.stream as TcpStream
-        while len(this.readBuf) - this.readPos < n {
+        while this.readBuf.len() - this.readPos < n {
             chunk = st.read(4096)
             if len(chunk) == 0 {
                 this.opened = false
                 throw ormErr(OrmErrorKind.Connection, "MySQL server closed connection unexpectedly")
             }
-            for i in range(len(chunk)) {
-                this.readBuf.push(chunk.byteAt(i))
-            }
+            _ = this.readBuf.pushStr(chunk)
         }
-        out = bytes.alloc(n)
-        for i in range(n) {
-            _ = out.set(i, this.readBuf[this.readPos + i])
-        }
+        out = this.readBuf.slice(this.readPos, this.readPos + n)
         this.readPos += n
-        if this.readPos >= len(this.readBuf) {
-            this.readBuf = List<int>()
+        if this.readPos >= this.readBuf.len() {
+            _ = this.readBuf.clear()
             this.readPos = 0
         }
         return out

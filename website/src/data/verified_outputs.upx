@@ -2,7 +2,7 @@
 // Verified against 100% of website `.up` snippets in CI.
 
 export const VERIFIED_SNIPPET_OUTPUTS = {
-    "s_06269d9f69fb62cf": "CSV rows ready for up.data: 4\nuplift JSON response count: 3 | valid JSON: true | csv bytes: 79",
+    "s_077e109b6bd99bd7": "CSV rows ready for up.data: 4\nuplift JSON response count: 3 | valid JSON: true | csv bytes: 79",
     "s_09755741fe1b055b": "Won sum: 800 | Lost count: 1\nDay 3 rolling: 600 | tier: pro\nRecursive CTE rows: 4",
     "s_12873aef7572be21": "Driver: sqlite3 | Top customer: Alice | Spend: 1250 | Orders: 2\nCompiled SQL: SELECT \"u\".\"user_name\", SUM(\"o\".\"total\"), COUNT(*) FROM \"users\" AS \"u\" INNER JOIN \"orders\" AS \"o\" ON \"u\".\"id\" = \"o\".\"user_id\" WHERE \"u\".\"active\" = ? AND \"u\".\"deleted_at\" IS NULL GROUP BY \"u\".\"user_name\" HAVING SUM(\"o\".\"total\") > ? ORDER BY SUM(\"o\".\"total\") DESC LIMIT 10\nPreloaded orders for Alice = 2",
     "s_147d4281db3d46a7": "Alice | 1250 | 2\nGrace | 1100 | 1",
@@ -32,7 +32,7 @@ export const VERIFIED_SNIPPET_OUTPUTS = {
     "s_8eeabfd3631043ed": "Dry-run pending: 2 | SQL count: 3\nApplied: 2 | Pending: 0\nRolled back: 1 | Re-applied: 1",
     "s_938b76751e1aca34": "UP DDL ops: 2 | ERD valid: true",
     "s_9b2ffe51b53ca024": "Alice orders: 2 total: 1550",
-    "s_a24749332f5cf107": "Uses index: true | Full scan: false\nPlan: EXPLAIN [sqlite] (87us)\nSQL: SELECT * FROM \"orders\" WHERE \"user_id\" = ?\n  SEARCH orders USING INDEX idx_orders_user (user_id=?)\n\nSlow-query hook invocations: 1",
+    "s_a24749332f5cf107": "Uses index: true | Full scan: false\nPlan: EXPLAIN [sqlite] (66us)\nSQL: SELECT * FROM \"orders\" WHERE \"user_id\" = ?\n  SEARCH orders USING INDEX idx_orders_user (user_id=?)\n\nSlow-query hook invocations: 1",
     "s_a44eed1301c7d0cb": "Rows: 3 | Day 3 rolling: 600 | tier: pro",
     "s_a598c40e17d79d53": "SQLi rows: 0 | badSort blocked: true | badJson blocked: true",
     "s_a7ceae2b7d084524": "In use: 1 | Idle: 1 | Total: 2\nHealthy idle: 0 | Evicted: 0\nReplica router active (primary + 2 replicas)",
@@ -47,7 +47,7 @@ export const VERIFIED_SNIPPET_OUTPUTS = {
     "s_e4a8fd3b80c3960e": "Customer: Alice Total: 1250",
     "s_e4f5c8ac83d60e49": "Committed rows: 1 | Deadlock recovered in attempts: 2",
     "s_ec86410213200d64": "DDL: CREATE TABLE IF NOT EXISTS \"accounts\" (\"id\" INTEGER PRIMARY KEY AUTOINCREMENT, \"email\" varchar(180) NOT NULL UNIQUE, \"display_name\" varchar(120) NOT NULL, \"version\" INTEGER NOT NULL, \"created_at\" TEXT NOT NULL, \"updated_at\" TEXT NOT NULL, \"deleted_at\" TEXT)\nSaved: 1 ada@uplang.dev v1",
-    "s_f2233f023a522003": "Ciphertext prefix: enc:v1:7b2f5 | Decrypted: confidential-token-1\nOptimistic lock blocked stale write: true\nSoft-deleted count: 4 | Restored count: 5\nKeyset page1 rows: 2 | page2 starts at id: 3"
+    "s_f2233f023a522003": "Ciphertext prefix: enc:v1:b3390 | Decrypted: confidential-token-1\nOptimistic lock blocked stale write: true\nSoft-deleted count: 4 | Restored count: 5\nKeyset page1 rows: 2 | page2 starts at id: 3"
 }
 
 export func snippetOutputKey(rawCode) {

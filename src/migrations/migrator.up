@@ -303,8 +303,7 @@ class MigrationLock {
 ## @param items Input migrations list.
 ## @return Sorted copy.
 func sortMigrations(items: List<Migration>) -> List<Migration> {
-    out = List<Migration>()
-    for i in range(len(items)) { out.push(items[i]) }
+    out = items.clone()
     out.sort((a, b) => {
         if a.version < b.version { return -1 }
         if a.version > b.version { return 1 }
@@ -519,11 +518,9 @@ class Migrator {
                 _ = this.db.insert(MIGRATIONS_TABLE, rec)
                 newlyApplied.push(AppliedMigration(m.version, m.name, chk, now, elapsed))
             }
-            lock.release()
             return newlyApplied
-        } catch e {
+        } finally {
             lock.release()
-            throw e
         }
     }
 
@@ -559,11 +556,9 @@ class Migrator {
                 remaining -= 1
                 idx -= 1
             }
-            lock.release()
             return reverted
-        } catch e {
+        } finally {
             lock.release()
-            throw e
         }
     }
 
@@ -624,11 +619,9 @@ class Migrator {
                 _ = this.db.insert(MIGRATIONS_TABLE, rec)
                 touched.push(m.version)
             }
-            lock.release()
             return touched
-        } catch e {
+        } finally {
             lock.release()
-            throw e
         }
     }
 

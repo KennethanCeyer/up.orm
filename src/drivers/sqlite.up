@@ -380,7 +380,7 @@ class SqliteDriver : DbDriver {
         stmtCacheCap: int = 128
     ) {
         this.path = path
-        this.handle = c.null()
+        this.handle = Ptr.null()
         this.opened = false
         this.busyTimeoutMs = busyTimeoutMs
         this.enableWal = enableWal
@@ -392,8 +392,8 @@ class SqliteDriver : DbDriver {
         this.stmtCacheMisses = 0
         this.lastSql = ""
         this.lastCached = nil
-        this.hotReader = SqliteRowReader(c.null(), 0)
-        this.hotBinder = SqliteStmtBinder(c.null())
+        this.hotReader = SqliteRowReader(Ptr.null(), 0)
+        this.hotBinder = SqliteStmtBinder(Ptr.null())
 
         if !sqliteIsAvailable() {
             throw driverMissingErr("SQLite 3", SQLITE_LIBS)
@@ -402,7 +402,7 @@ class SqliteDriver : DbDriver {
         ppMem = c.alloc(8)
         ppMem.ptr().writeU64(0, 0)
         flags = SQLITE_OPEN_READWRITE + SQLITE_OPEN_CREATE + SQLITE_OPEN_URI + SQLITE_OPEN_NOMUTEX
-        rc = int(sqliteOpenV2(path, ppMem.ptr(), flags as int32, c.null()))
+        rc = int(sqliteOpenV2(path, ppMem.ptr(), flags as int32, Ptr.null()))
         dbPtr = ppMem.ptr().readPtr(0)
         if rc != SQLITE_OK || dbPtr.isNull() {
             errText = "sqlite3_open_v2 failed with code " + str(rc)
@@ -472,7 +472,7 @@ class SqliteDriver : DbDriver {
         this.clearStmtCache()
         if this.opened && !this.handle.isNull() {
             _ = sqliteCloseV2(this.handle)
-            this.handle = c.null()
+            this.handle = Ptr.null()
             this.opened = false
         }
     }
@@ -527,7 +527,7 @@ class SqliteDriver : DbDriver {
         }
         ppStmt = c.alloc(8)
         ppStmt.ptr().writeU64(0, 0)
-        rc = int(sqlitePrepareV2(this.handle, sql, len(sql) as int32, ppStmt.ptr(), c.null()))
+        rc = int(sqlitePrepareV2(this.handle, sql, len(sql) as int32, ppStmt.ptr(), Ptr.null()))
         stmt = ppStmt.ptr().readPtr(0)
         if rc != SQLITE_OK || stmt.isNull() {
             errText = this.lastErrMsg()
@@ -702,11 +702,9 @@ class SqliteDriver : DbDriver {
             this.hotReader.bindStmt(stmt, entry.colCount)
             try {
                 onRow(this.hotReader)
-            } catch e {
+            } finally {
                 _ = sqliteReset(stmt)
-                throw e
             }
-            _ = sqliteReset(stmt)
             return true
         }
         _ = sqliteReset(stmt)
@@ -725,7 +723,7 @@ class SqliteDriver : DbDriver {
     ## @param onRow Callback invoked once per result row.
     override func queryEachInts(sql: str, keys: List<int>, startIdx: int, endIdx: int, onRow: (RowReader) -> nil) {
         useCache = this.stmtCacheCap > 0 && isCacheableSqliteSql(sql)
-        stmt = c.null()
+        stmt = Ptr.null()
         colCount = 0
         if useCache {
             entry = this.acquireCachedEntry(sql)
@@ -736,6 +734,7 @@ class SqliteDriver : DbDriver {
             colCount = int(sqliteColumnCount(stmt))
         }
         this.hotReader.bindStmt(stmt, colCount)
+        failed = true
         try {
             pIdx = 1
             for i in range(startIdx, endIdx) {
@@ -755,19 +754,14 @@ class SqliteDriver : DbDriver {
                     throw ormErr(classifyConstraintError(this.lastErrMsg()), this.lastErrMsg(), "", sql)
                 }
             }
-        } catch e {
+            failed = false
+        } finally {
             if useCache {
                 _ = sqliteReset(stmt)
-                _ = sqliteClearBindings(stmt)
+                if failed { _ = sqliteClearBindings(stmt) }
             } else {
                 _ = sqliteFinalize(stmt)
             }
-            throw e
-        }
-        if useCache {
-            _ = sqliteReset(stmt)
-        } else {
-            _ = sqliteFinalize(stmt)
         }
     }
 
@@ -778,13 +772,14 @@ class SqliteDriver : DbDriver {
     ## @return ExecResult with affected rows and last insert rowid.
     override func executeWithBinder(sql: str, bindFn: (StmtBinder) -> nil) -> ExecResult {
         useCache = this.stmtCacheCap > 0 && isCacheableSqliteSql(sql)
-        stmt = c.null()
+        stmt = Ptr.null()
         if useCache {
             stmt = this.acquireCachedEntry(sql).stmt
         } else {
             stmt = this.prepareStmt(sql)
         }
         this.hotBinder.bindStmt(stmt)
+        failed = true
         try {
             bindFn(this.hotBinder)
             while true {
@@ -798,19 +793,14 @@ class SqliteDriver : DbDriver {
                     throw ormErr(classifyConstraintError(errText), errText, "", sql)
                 }
             }
-        } catch e {
+            failed = false
+        } finally {
             if useCache {
                 _ = sqliteReset(stmt)
-                _ = sqliteClearBindings(stmt)
+                if failed { _ = sqliteClearBindings(stmt) }
             } else {
                 _ = sqliteFinalize(stmt)
             }
-            throw e
-        }
-        if useCache {
-            _ = sqliteReset(stmt)
-        } else {
-            _ = sqliteFinalize(stmt)
         }
         changes = int(sqliteChanges(this.handle))
         lastId = sqliteLastInsertRowid(this.handle)
@@ -824,7 +814,7 @@ class SqliteDriver : DbDriver {
     ## @param onRow Callback invoked once per result row.
     override func queryEach(sql: str, params: List<SqlValue>, onRow: (RowReader) -> nil) {
         useCache = this.stmtCacheCap > 0 && isCacheableSqliteSql(sql)
-        stmt = c.null()
+        stmt = Ptr.null()
         colCount = 0
         if useCache {
             entry = this.acquireCachedEntry(sql)
@@ -835,6 +825,7 @@ class SqliteDriver : DbDriver {
             colCount = int(sqliteColumnCount(stmt))
         }
         this.hotReader.bindStmt(stmt, colCount)
+        failed = true
         try {
             if len(params) > 0 {
                 this.bindParams(stmt, params)
@@ -849,26 +840,21 @@ class SqliteDriver : DbDriver {
                     throw ormErr(OrmErrorKind.Query, this.lastErrMsg(), "", sql)
                 }
             }
-        } catch e {
+            failed = false
+        } finally {
             if useCache {
                 _ = sqliteReset(stmt)
-                _ = sqliteClearBindings(stmt)
+                if failed { _ = sqliteClearBindings(stmt) }
             } else {
                 _ = sqliteFinalize(stmt)
             }
-            throw e
-        }
-        if useCache {
-            _ = sqliteReset(stmt)
-        } else {
-            _ = sqliteFinalize(stmt)
         }
     }
 
     ## Execute a parameterized query returning a populated ResultSet (reusing cached native sqlite3_stmt handles).
     override func query(sql: str, params: List<SqlValue>) -> ResultSet {
         useCache = this.stmtCacheCap > 0 && isCacheableSqliteSql(sql)
-        stmt = c.null()
+        stmt = Ptr.null()
         cols = List<str>()
         colIdx: Map<str, int>? = nil
         colCount = 0
@@ -888,6 +874,7 @@ class SqliteDriver : DbDriver {
             }
         }
         rawRows = List<List<SqlValue>>()
+        failed = true
         try {
             if len(params) > 0 {
                 this.bindParams(stmt, params)
@@ -904,19 +891,14 @@ class SqliteDriver : DbDriver {
                     throw ormErr(kind, errText, "", sql)
                 }
             }
-        } catch e {
+            failed = false
+        } finally {
             if useCache {
                 _ = sqliteReset(stmt)
-                _ = sqliteClearBindings(stmt)
+                if failed { _ = sqliteClearBindings(stmt) }
             } else {
                 _ = sqliteFinalize(stmt)
             }
-            throw e
-        }
-        if useCache {
-            _ = sqliteReset(stmt)
-        } else {
-            _ = sqliteFinalize(stmt)
         }
         isSelect = len(sql) > 0 && (sql.byteAt(0) == b'S' || sql.byteAt(0) == b's' || sql.byteAt(0) == b'W' || sql.byteAt(0) == b'w')
         changes = 0
@@ -938,12 +920,13 @@ class SqliteDriver : DbDriver {
                 this.clearStmtCache()
             }
         }
-        stmt = c.null()
+        stmt = Ptr.null()
         if useCache {
             stmt = this.acquireCachedEntry(sql).stmt
         } else {
             stmt = this.prepareStmt(sql)
         }
+        failed = true
         try {
             if len(params) > 0 {
                 this.bindParams(stmt, params)
@@ -960,19 +943,14 @@ class SqliteDriver : DbDriver {
                     throw ormErr(kind, errText, "", sql)
                 }
             }
-        } catch e {
+            failed = false
+        } finally {
             if useCache {
                 _ = sqliteReset(stmt)
-                _ = sqliteClearBindings(stmt)
+                if failed { _ = sqliteClearBindings(stmt) }
             } else {
                 _ = sqliteFinalize(stmt)
             }
-            throw e
-        }
-        if useCache {
-            _ = sqliteReset(stmt)
-        } else {
-            _ = sqliteFinalize(stmt)
         }
         changes = int(sqliteChanges(this.handle))
         lastId = sqliteLastInsertRowid(this.handle)
