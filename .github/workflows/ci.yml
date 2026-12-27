@@ -35,12 +35,12 @@ jobs:
         with:
           path: pkg
 
-      - name: Checkout up v0.5.4 leak harness (Linux)
+      - name: Checkout up v0.5.5 leak harness (Linux)
         if: matrix.linux_gate
         uses: actions/checkout@v7
         with:
           repository: KennethanCeyer/up
-          ref: v0.5.4
+          ref: v0.5.5
           path: up
 
       - name: Setup Node.js 24 for doc & snippet gates (Linux)
@@ -49,17 +49,17 @@ jobs:
         with:
           node-version: "24"
 
-      - name: Install up v0.5.4 toolchain (Unix)
+      - name: Install up v0.5.5 toolchain (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/up/v0.5.4/install.sh | UP_VERSION=v0.5.4 sh
+          curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/up/v0.5.5/install.sh | UP_VERSION=v0.5.5 sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.local/bin:$PATH"
           VER_OUT="$(up version --verbose)"
           printf '%s\n' "$VER_OUT"
-          printf '%s\n' "$VER_OUT" | grep -q "up 0.5.4"
+          printf '%s\n' "$VER_OUT" | grep -q "up 0.5.5"
           if printf '%s\n' "$VER_OUT" | grep -q "libLLVM 18 in-process"; then
             echo "UP_BACKEND=embedded" >> "$GITHUB_ENV"
           elif [ "${{ runner.os }}" = "macOS" ]; then
@@ -68,23 +68,23 @@ jobs:
             ln -sf "$HOME/.local/opt/zig-macos-aarch64-0.13.0/zig" "$HOME/.local/bin/zig"
           fi
 
-      - name: Install up v0.5.4 toolchain (Windows)
+      - name: Install up v0.5.5 toolchain (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          UP_VERSION: v0.5.4
+          UP_VERSION: v0.5.5
         run: |
           $ErrorActionPreference = "Stop"
           $Script = Join-Path $env:RUNNER_TEMP "install-up.ps1"
-          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/KennethanCeyer/up/v0.5.4/install.ps1" -OutFile $Script -UseBasicParsing
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/KennethanCeyer/up/v0.5.5/install.ps1" -OutFile $Script -UseBasicParsing
           pwsh -NoProfile -File $Script
           $UpBinDir = Join-Path $env:LOCALAPPDATA "up\bin"
           Add-Content -Path $env:GITHUB_PATH -Value $UpBinDir
           $ver = & (Join-Path $UpBinDir "up.exe") version --verbose
           Write-Host ($ver -join "`n")
           if (($ver -join "`n") -notmatch "up 0\.5\.4") {
-            throw "Expected standalone up 0.5.4 release on Windows"
+            throw "Expected standalone up 0.5.5 release on Windows"
           }
 
       - name: Lint, 100% docstrings, drift, doc snippets, 7 examples & >=95% coverage (Linux)
@@ -190,10 +190,10 @@ jobs:
     steps:
       - name: Checkout up.orm
         uses: actions/checkout@v7
-      - name: Install up v0.5.4 toolchain
+      - name: Install up v0.5.5 toolchain
         run: |
           set -euo pipefail
-          curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/up/v0.5.4/install.sh | UP_VERSION=v0.5.4 sh
+          curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/up/v0.5.5/install.sh | UP_VERSION=v0.5.5 sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Provision MySQL 8.0 test user & warm caching_sha2_password cache
         run: |
@@ -221,10 +221,10 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
-      - name: Install website deps & uptrans v0.3.4
+      - name: Install website deps & uptrans v0.3.5
         run: |
           mkdir -p "$HOME/.local/bin"
-          curl -fsSL "https://github.com/KennethanCeyer/uptrans/releases/download/v0.3.4/uptrans-linux-x86_64" -o "$HOME/.local/bin/uptrans"
+          curl -fsSL "https://github.com/KennethanCeyer/uptrans/releases/download/v0.3.5/uptrans-linux-x86_64" -o "$HOME/.local/bin/uptrans"
           chmod +x "$HOME/.local/bin/uptrans"
           echo "UPTRANS_BIN=$HOME/.local/bin/uptrans" >> "$GITHUB_ENV"
           echo "UPX_BIN=$HOME/.local/bin/uptrans" >> "$GITHUB_ENV"

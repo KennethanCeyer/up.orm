@@ -56,7 +56,7 @@ func main() {
     # 2. Zero-copy RowReader streaming into JSON payload for `uplift` HTTP handlers
     items = List<str>()
     db.query("sales").filter(col("revenue").gtFloat(95.0)).orderByDesc("revenue").eachRow((reader: RowReader) => {
-        reg = reader.strAt(1).replace("\\", "\\\\").replace("\"", "\\\"")
+        reg = json.escape(reader.strAt(1))
         item = "{\"id\":" + str(reader.intAt(0)) + ",\"region\":\"" + reg + "\",\"revenue\":" + str(reader.floatAt(2)) + ",\"units\":" + str(reader.intAt(3)) + "}"
         items.push(item)
     })
