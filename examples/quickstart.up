@@ -98,7 +98,7 @@ func main() {
         tx.commit()
     }
 
-    # Native up v0.5.10 @upqueryProvider SQL pushdown (100% parameterized)
+    # Native up v0.5.11 @upqueryProvider SQL pushdown (100% parameterized)
     users = DbTable<User>(db, "users")
     orders = DbTable<Order>(db, "orders")
     minSpend = 1000.0

@@ -32,10 +32,10 @@ jobs:
       - name: Install dependencies
         working-directory: website
         run: npm install --no-audit --no-fund
-      - name: Install uptrans v0.3.10 compiler
+      - name: Install uptrans v0.3.11 compiler
         run: |
           mkdir -p "$HOME/.local/bin"
-          curl -fsSL "https://github.com/KennethanCeyer/uptrans/releases/download/v0.3.10/uptrans-linux-x86_64" -o "$HOME/.local/bin/uptrans"
+          curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors "https://github.com/KennethanCeyer/uptrans/releases/download/v0.3.11/uptrans-linux-x86_64" -o "$HOME/.local/bin/uptrans"
           chmod +x "$HOME/.local/bin/uptrans"
           echo "UPTRANS_BIN=$HOME/.local/bin/uptrans" >> "$GITHUB_ENV"
           echo "UPX_BIN=$HOME/.local/bin/uptrans" >> "$GITHUB_ENV"
@@ -93,7 +93,7 @@ jobs:
           EXPECTED_BUNDLE=$(grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' website/dist/index.html | head -n 1)
           echo "Expected live bundle: ${EXPECTED_BUNDLE}"
           for i in 1 2 3 4 5; do
-            LIVE_HTML=$(curl -fsSL "https://orm.uplang.dev/?cb=$(date +%s)")
+            LIVE_HTML=$(curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors "https://orm.uplang.dev/?cb=$(date +%s)")
             if printf '%s' "${LIVE_HTML}" | grep -q "${EXPECTED_BUNDLE}"; then
               echo "Verified live orm.uplang.dev serves ${EXPECTED_BUNDLE}"
               exit 0

@@ -4,7 +4,7 @@ This guide walks through installing `up.orm`, modeling schemas with compile-time
 
 ## 1. Installation and Setup
 
-Install `up.orm` with [upkg](https://upkg.uplang.dev) on `up` 0.5.10 or newer:
+Install `up.orm` with [upkg](https://upkg.uplang.dev) on `up` 0.5.11 or newer:
 
 ```bash
 up pkg add up.orm
@@ -14,7 +14,7 @@ Or declare it in `upkg.toml`:
 
 ```toml
 [toolchain]
-up = "0.5.10"
+up = "0.5.11"
 
 [dependencies]
 "up.orm" = "0.1.0"
@@ -82,7 +82,7 @@ func main() {
 
 ## 3. Native `upquery` SQL Pushdown (`@upqueryProvider`)
 
-With `up v0.5.10`, `DbTable<T>` implements `@upqueryProvider`. Native `upquery` clauses compile directly into a parameterized `DbQuery` with automatic field-to-column mapping and 100% semantic parity with in-memory `List<T>` queries:
+With `up v0.5.11`, `DbTable<T>` implements `@upqueryProvider`. Native `upquery` clauses compile directly into a parameterized `DbQuery` with automatic field-to-column mapping and 100% semantic parity with in-memory `List<T>` queries:
 
 ```up
 import { ColumnMeta, DbTable, SqlType, TableMeta, dbMemory } from up.orm
