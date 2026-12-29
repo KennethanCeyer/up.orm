@@ -97,35 +97,30 @@ func myPushLenEncInt(buf: ByteBuf, v: int) {
     } else if v < 65536 {
         _ = buf.push(252).pushU16Le(v)
     } else if v < 16777216 {
-        _ = buf.push(253).push(v & 255).push((v >>> 8) & 255).push((v >>> 16) & 255)
+        _ = buf.push(253).pushU24Le(v)
     } else {
         _ = buf.push(254).pushU32Le(v).pushU32Le(v >>> 32)
     }
 }
 
-## Read a MySQL length-encoded integer from Bytes at `off`, returning `[value, nextOffset]`.
-func myReadLenEncInt(b: Bytes, off: int) -> List<int> {
-    if off >= b.len() { return [0, off] }
+## Read a MySQL length-encoded integer from Bytes at `off`, returning `(value, nextOffset)`.
+func myReadLenEncInt(b: Bytes, off: int) -> (int, int) {
+    if off >= b.len() { return (0, off) }
     first = b.get(off)
-    if first < 251 { return [first, off + 1] }
-    if first == 251 { return [-1, off + 1] }
+    if first < 251 { return (first, off + 1) }
+    if first == 251 { return (-1, off + 1) }
     if first == 252 && off + 3 <= b.len() {
-        return [b.readU16Le(off + 1), off + 3]
+        return (b.readU16Le(off + 1), off + 3)
     }
     if first == 253 && off + 4 <= b.len() {
-        return [b.readU16Le(off + 1) | (b.get(off + 3) << 16), off + 4]
+        return (b.readU24Le(off + 1), off + 4)
     }
     if first == 254 && off + 9 <= b.len() {
         lo = b.readU32Le(off + 1)
         hi = b.readU32Le(off + 5)
-        return [lo | (hi << 32), off + 9]
+        return (lo | (hi << 32), off + 9)
     }
-    return [0, off + 1]
-}
-
-## Materialize a ByteBuf into Bytes.
-func myListToBytes(buf: ByteBuf) -> Bytes {
-    return buf.toBytes()
+    return (0, off + 1)
 }
 
 ## Wrap a MySQL packet payload with its 3-byte LE length header and 1-byte sequence ID.
@@ -136,7 +131,7 @@ func myListToBytes(buf: ByteBuf) -> Bytes {
 func mysqlFramePacket(seqId: int, payload: Bytes) -> Bytes {
     n = payload.len()
     out = bytes.buf(4 + n)
-    _ = out.push(n & 255).push((n >>> 8) & 255).push((n >>> 16) & 255).push(seqId & 255).pushBytes(payload)
+    _ = out.pushU24Le(n).push(seqId & 255).pushBytes(payload)
     return out.toBytes()
 }
 
@@ -184,20 +179,20 @@ func mysqlParseHandshakeV10(payload: Bytes) -> MysqlHandshakeV10 {
     if n < 15 { return hs }
     hs.protocolVersion = payload.get(0)
     off = 1
-    sb = StrBuf()
+    verStart = off
     while off < n && payload.get(off) != 0 {
-        sb.append(chr(payload.get(off)))
         off += 1
     }
-    hs.serverVersion = sb.str()
+    hs.serverVersion = payload.readStr(verStart, off - verStart)
     off += 1
     if off + 4 <= n {
         hs.connectionId = payload.readU32Le(off)
         off += 4
     }
     salt = bytes.buf(20)
-    for i in range(8) {
-        if off + i < n { _ = salt.push(payload.get(off + i)) }
+    if off < n {
+        p1Len = min(8, n - off)
+        _ = salt.pushBytesRange(payload, off, p1Len)
     }
     off += 9
     capLo = 0
@@ -235,12 +230,11 @@ func mysqlParseHandshakeV10(payload: Bytes) -> MysqlHandshakeV10 {
     }
     off += part2Len + 1
     if off < n {
-        pb = StrBuf()
+        plugStart = off
         while off < n && payload.get(off) != 0 {
-            pb.append(chr(payload.get(off)))
             off += 1
         }
-        if len(pb.str()) > 0 { hs.authPluginName = pb.str() }
+        if off > plugStart { hs.authPluginName = payload.readStr(plugStart, off - plugStart) }
     }
     hs.authSalt = salt.toBytes()
     return hs
@@ -338,7 +332,7 @@ func mysqlBindTextParams(sql: str, params: List<SqlValue>) -> str {
             sb.append(mysqlQuoteValue(params[pIdx]))
             pIdx += 1
         } else {
-            sb.append(chr(b))
+            sb.appendByte(byte(b))
         }
     }
     return sb.str()
@@ -376,7 +370,14 @@ class MysqlDriver : DbDriver {
         _ = st.setTimeout(timeoutMs, timeoutMs)
         this.stream = st
         this.opened = true
-        this.handshake()
+        try {
+            this.handshake()
+        } catch e {
+            this.opened = false
+            this.stream = nil
+            try { _ = st.close() } catch closeErr { _ = 0 }
+            throw e
+        }
     }
 
     ## Return DialectKind.MariaDb or DialectKind.Mysql.
@@ -463,7 +464,7 @@ class MysqlDriver : DbDriver {
     ## Read the next framed MySQL packet.
     func readPacket() -> MysqlPacket {
         hdr = this.readExact(4)
-        plen = hdr.get(0) | (hdr.get(1) << 8) | (hdr.get(2) << 16)
+        plen = hdr.readU24Le(0)
         seq = hdr.get(3)
         payload = bytes.alloc(0)
         if plen > 0 {
@@ -476,21 +477,15 @@ class MysqlDriver : DbDriver {
     func throwErrPacket(payload: Bytes, sql: str = "") {
         errCode = 0
         if payload.len() >= 3 {
-            errCode = payload.get(1) | (payload.get(2) << 8)
+            errCode = payload.readU16Le(1)
         }
         sqlState = ""
         msgStart = 3
         if payload.len() >= 9 && payload.get(3) == 35 {
-            sbSt = StrBuf()
-            for i in range(4, 9) { sbSt.append(chr(payload.get(i))) }
-            sqlState = sbSt.str()
+            sqlState = payload.readStr(4, 5)
             msgStart = 9
         }
-        sbMsg = StrBuf()
-        for i in range(msgStart, payload.len()) {
-            sbMsg.append(chr(payload.get(i)))
-        }
-        errMsg = sbMsg.str()
+        errMsg = payload.readStr(msgStart, payload.len() - msgStart)
         kind = classifyConstraintError(errMsg, sqlState)
         if kind == OrmErrorKind.Query {
             if errCode == 1062 { kind = OrmErrorKind.UniqueViolation }
@@ -529,21 +524,17 @@ class MysqlDriver : DbDriver {
         if reply.payload.len() > 0 && reply.payload.get(0) == 254 {
             # AuthSwitchRequest (0xFE): plugin_name\0 + auth_plugin_data
             off = 1
-            pb = StrBuf()
+            swStart = off
             while off < reply.payload.len() && reply.payload.get(off) != 0 {
-                pb.append(chr(reply.payload.get(off)))
                 off += 1
             }
-            swPlugin = pb.str()
+            swPlugin = reply.payload.readStr(swStart, off - swStart)
             off += 1
             saltEnd = reply.payload.len()
             if saltEnd > off && reply.payload.get(saltEnd - 1) == 0 {
                 saltEnd -= 1
             }
-            swSalt = bytes.alloc(saltEnd - off)
-            for i in range(saltEnd - off) {
-                _ = swSalt.set(i, reply.payload.get(off + i))
-            }
+            swSalt = reply.payload.slice(off, saltEnd)
             swTok = bytes.alloc(0)
             if swPlugin == "mysql_native_password" {
                 swTok = mysqlNativePasswordScramble(this.dsn.password, swSalt)
@@ -573,12 +564,11 @@ class MysqlDriver : DbDriver {
             this.throwErrPacket(first.payload, sql)
         }
         if tag == 0 {
-            affPair = myReadLenEncInt(first.payload, 1)
-            lidPair = myReadLenEncInt(first.payload, affPair[1])
-            return ResultSet(List<str>(), List<List<SqlValue>>(), affPair[0], lidPair[0])
+            (affRows, affNext) = myReadLenEncInt(first.payload, 1)
+            (lidVal, _) = myReadLenEncInt(first.payload, affNext)
+            return ResultSet(List<str>(), List<List<SqlValue>>(), affRows, lidVal)
         }
-        colCountPair = myReadLenEncInt(first.payload, 0)
-        colCount = colCountPair[0]
+        (colCount, _) = myReadLenEncInt(first.payload, 0)
         cols = List<str>()
         for ci in range(colCount) {
             colPkt = this.readPacket()
@@ -586,18 +576,11 @@ class MysqlDriver : DbDriver {
             off = 0
             colName = "col_" + str(ci)
             for fieldIdx in range(5) {
-                lp = myReadLenEncInt(colPkt.payload, off)
-                flen = lp[0]
-                off = lp[1]
+                (flen, nextOff) = myReadLenEncInt(colPkt.payload, off)
+                off = nextOff
                 if flen > 0 {
                     if fieldIdx == 4 {
-                        sb = StrBuf()
-                        for k in range(flen) {
-                            if off + k < colPkt.payload.len() {
-                                sb.append(chr(colPkt.payload.get(off + k)))
-                            }
-                        }
-                        colName = sb.str()
+                        colName = colPkt.payload.readStr(off, flen)
                     }
                     off += flen
                 }
@@ -623,16 +606,9 @@ class MysqlDriver : DbDriver {
                     off += 1
                     continue
                 }
-                lp = myReadLenEncInt(rp.payload, off)
-                flen = lp[0]
-                off = lp[1]
-                sb = StrBuf()
-                for k in range(flen) {
-                    if off + k < rp.payload.len() {
-                        sb.append(chr(rp.payload.get(off + k)))
-                    }
-                }
-                rowVals.push(sqlStr(sb.str()))
+                (flen, nextOff) = myReadLenEncInt(rp.payload, off)
+                off = nextOff
+                rowVals.push(sqlStr(rp.payload.readStr(off, flen)))
                 off += flen
             }
             rawRows.push(rowVals)

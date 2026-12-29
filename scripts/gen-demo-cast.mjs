@@ -6,8 +6,9 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const castPath = path.join(repoRoot, "docs", "assets", "demo.cast");
 const webCastPath = path.join(repoRoot, "website", "public", "demo.cast");
 const upxCastPath = path.join(repoRoot, "website", "src", "data", "demo_cast.upx");
@@ -34,7 +35,7 @@ function typeCommand(cmd) {
 
 // 1. Install
 typeCommand("up pkg add up.orm");
-pushOut("\u001b[32mok\u001b[0m resolved up.orm 0.1.0 from upkg (up >= 0.5.9)\r\n", 0.22);
+pushOut("\u001b[32mok\u001b[0m resolved up.orm 0.1.0 from upkg (up >= 0.5.14)\r\n", 0.22);
 pushOut("\u001b[90mupdated upkg.toml and up.lock\u001b[0m\r\n\r\n", 0.16);
 
 // 2. Run native @upqueryProvider SQL pushdown + preload

@@ -219,11 +219,21 @@ class ConnectionPool {
         this.closed = false
 
         # Pre-warm minConns connections
-        for i in range(this.config.minConns) {
-            if i >= this.config.maxConns { break }
-            this.totalCreated += 1
-            f = this.factory
-            this.idle.push(PooledConn(this.totalCreated, f()))
+        try {
+            for i in range(this.config.minConns) {
+                if i >= this.config.maxConns { break }
+                this.totalCreated += 1
+                f = this.factory
+                this.idle.push(PooledConn(this.totalCreated, f()))
+            }
+        } catch e {
+            for ci in range(len(this.idle)) {
+                try { this.idle[ci].driver.close() } catch closeErr { _ = 0 }
+            }
+            this.idle = List<PooledConn>()
+            this.closed = true
+            lock.free(this.mu)
+            throw e
         }
     }
 
@@ -233,49 +243,72 @@ class ConnectionPool {
     func acquire() -> PoolLease {
         deadline = time.nowMs() + this.config.acquireTimeoutMs
         while true {
+            leased: PooledConn? = nil
+            createNew = false
+            newCid = 0
+            deadConns = List<PooledConn>()
             lock.lock(this.mu)
-            if this.closed {
-                lock.unlock(this.mu)
-                throw ormErr(OrmErrorKind.Connection, "connection pool is closed")
-            }
-
-            # Try popping an idle connection
-            while len(this.idle) > 0 {
-                pc = this.idle.pop()
-                healthy = pc.driver.isOpen()
-                if healthy && this.config.healthCheckOnAcquire {
-                    healthy = pc.driver.ping()
+            try {
+                if this.closed {
+                    throw ormErr(OrmErrorKind.Connection, "connection pool is closed")
                 }
-                if healthy {
+
+                # Try popping an idle connection
+                while len(this.idle) > 0 {
+                    pc = this.idle.pop()
+                    healthy = false
+                    try {
+                        healthy = pc.driver.isOpen()
+                        if healthy && this.config.healthCheckOnAcquire {
+                            healthy = pc.driver.ping()
+                        }
+                    } catch healthErr {
+                        healthy = false
+                    }
+                    if healthy {
+                        this.activeCount += 1
+                        this.acquires += 1
+                        leased = pc
+                        break
+                    }
+                    this.healthFailures += 1
+                    deadConns.push(pc)
+                }
+
+                # Create a new connection if below maxConns
+                if leased == nil && this.activeCount < this.config.maxConns {
                     this.activeCount += 1
+                    this.totalCreated += 1
+                    newCid = this.totalCreated
                     this.acquires += 1
-                    lock.unlock(this.mu)
-                    return PoolLease(this, pc)
+                    createNew = true
                 }
-                this.healthFailures += 1
-                try { pc.driver.close() } catch e { _ = 0 }
+            } finally {
+                lock.unlock(this.mu)
             }
 
-            # Create a new connection if below maxConns
-            if this.activeCount < this.config.maxConns {
-                this.activeCount += 1
-                this.totalCreated += 1
-                cid = this.totalCreated
-                this.acquires += 1
-                lock.unlock(this.mu)
+            for di in range(len(deadConns)) {
+                try { deadConns[di].driver.close() } catch closeErr { _ = 0 }
+            }
+            if leased != nil {
+                return PoolLease(this, leased)
+            }
+            if createNew {
                 try {
                     f = this.factory
                     drv = f()
-                    return PoolLease(this, PooledConn(cid, drv))
+                    return PoolLease(this, PooledConn(newCid, drv))
                 } catch e {
                     lock.lock(this.mu)
-                    this.activeCount -= 1
-                    lock.unlock(this.mu)
+                    try {
+                        this.activeCount -= 1
+                    } finally {
+                        lock.unlock(this.mu)
+                    }
                     throw e
                 }
             }
 
-            lock.unlock(this.mu)
             if time.nowMs() >= deadline {
                 throw ormErr(OrmErrorKind.PoolTimeout, "timed out after " + str(this.config.acquireTimeoutMs) + "ms waiting for pooled connection")
             }
@@ -292,16 +325,24 @@ class ConnectionPool {
             try { pc.driver.close() } catch e { _ = 0 }
             return
         }
+        shouldClose = false
         lock.lock(this.mu)
-        if this.activeCount > 0 { this.activeCount -= 1 }
-        if !pc.driver.isOpen() {
+        try {
+            if this.activeCount > 0 { this.activeCount -= 1 }
+            isOk = false
+            try { isOk = !this.closed && pc.driver.isOpen() } catch checkErr { isOk = false }
+            if !isOk {
+                shouldClose = true
+            } else {
+                pc.lastUsedMs = time.nowMs()
+                this.idle.push(pc)
+            }
+        } finally {
             lock.unlock(this.mu)
-            try { pc.driver.close() } catch e { _ = 0 }
-            return
         }
-        pc.lastUsedMs = time.nowMs()
-        this.idle.push(pc)
-        lock.unlock(this.mu)
+        if shouldClose {
+            try { pc.driver.close() } catch e { _ = 0 }
+        }
     }
 
     ## Evict idle connections exceeding `idleTimeoutMs` while preserving `minConns`.
@@ -312,23 +353,23 @@ class ConnectionPool {
         now = time.nowMs()
         evicted = List<PooledConn>()
         lock.lock(this.mu)
-        if this.closed {
-            lock.unlock(this.mu)
-            return 0
-        }
-        kept = List<PooledConn>()
-        for i in range(len(this.idle)) {
-            pc = this.idle[i]
-            tooOld = (now - pc.lastUsedMs) >= this.config.idleTimeoutMs
-            if tooOld && (len(kept) + this.activeCount) >= this.config.minConns {
-                evicted.push(pc)
-                this.evictions += 1
-            } else {
-                kept.push(pc)
+        try {
+            if this.closed { return 0 }
+            kept = List<PooledConn>()
+            for i in range(len(this.idle)) {
+                pc = this.idle[i]
+                tooOld = (now - pc.lastUsedMs) >= this.config.idleTimeoutMs
+                if tooOld && (len(kept) + this.activeCount) >= this.config.minConns {
+                    evicted.push(pc)
+                    this.evictions += 1
+                } else {
+                    kept.push(pc)
+                }
             }
+            this.idle = kept
+        } finally {
+            lock.unlock(this.mu)
         }
-        this.idle = kept
-        lock.unlock(this.mu)
         for i in range(len(evicted)) {
             try { evicted[i].driver.close() } catch e { _ = 0 }
         }
@@ -343,27 +384,28 @@ class ConnectionPool {
         dead = List<PooledConn>()
         needRefill = 0
         lock.lock(this.mu)
-        if this.closed {
-            lock.unlock(this.mu)
-            return 0
-        }
-        healthy = List<PooledConn>()
-        for i in range(len(this.idle)) {
-            pc = this.idle[i]
-            ok = pc.driver.isOpen() && pc.driver.ping()
-            if ok {
-                healthy.push(pc)
-            } else {
-                dead.push(pc)
-                this.healthFailures += 1
+        try {
+            if this.closed { return 0 }
+            healthy = List<PooledConn>()
+            for i in range(len(this.idle)) {
+                pc = this.idle[i]
+                ok = false
+                try { ok = pc.driver.isOpen() && pc.driver.ping() } catch pingErr { ok = false }
+                if ok {
+                    healthy.push(pc)
+                } else {
+                    dead.push(pc)
+                    this.healthFailures += 1
+                }
             }
+            this.idle = healthy
+            totalAlive = len(this.idle) + this.activeCount
+            if totalAlive < this.config.minConns {
+                needRefill = this.config.minConns - totalAlive
+            }
+        } finally {
+            lock.unlock(this.mu)
         }
-        this.idle = healthy
-        totalAlive = len(this.idle) + this.activeCount
-        if totalAlive < this.config.minConns {
-            needRefill = this.config.minConns - totalAlive
-        }
-        lock.unlock(this.mu)
 
         for i in range(len(dead)) {
             try { dead[i].driver.close() } catch e { _ = 0 }
@@ -371,15 +413,22 @@ class ConnectionPool {
         for _ in range(needRefill) {
             f = this.factory
             drv = f()
+            closeDrv = false
             lock.lock(this.mu)
-            if this.closed {
+            try {
+                if this.closed {
+                    closeDrv = true
+                } else {
+                    this.totalCreated += 1
+                    this.idle.push(PooledConn(this.totalCreated, drv))
+                }
+            } finally {
                 lock.unlock(this.mu)
+            }
+            if closeDrv {
                 try { drv.close() } catch e { _ = 0 }
                 break
             }
-            this.totalCreated += 1
-            this.idle.push(PooledConn(this.totalCreated, drv))
-            lock.unlock(this.mu)
         }
         return len(dead)
     }
@@ -389,31 +438,38 @@ class ConnectionPool {
     ## @return PoolStats metrics snapshot.
     func stats() -> PoolStats {
         lock.lock(this.mu)
-        st = PoolStats(
-            this.totalCreated,
-            len(this.idle),
-            this.activeCount,
-            this.config.maxConns,
-            this.acquires,
-            this.evictions,
-            this.healthFailures
-        )
-        lock.unlock(this.mu)
-        return st
+        try {
+            return PoolStats(
+                this.totalCreated,
+                len(this.idle),
+                this.activeCount,
+                this.config.maxConns,
+                this.acquires,
+                this.evictions,
+                this.healthFailures
+            )
+        } finally {
+            lock.unlock(this.mu)
+        }
     }
 
     ## Close all idle connections and release the underlying mutex deterministically.
     func close() {
         toClose = List<PooledConn>()
+        wasClosed = false
         lock.lock(this.mu)
-        if this.closed {
+        try {
+            if this.closed {
+                wasClosed = true
+            } else {
+                this.closed = true
+                toClose = this.idle
+                this.idle = List<PooledConn>()
+            }
+        } finally {
             lock.unlock(this.mu)
-            return
         }
-        this.closed = true
-        toClose = this.idle
-        this.idle = List<PooledConn>()
-        lock.unlock(this.mu)
+        if wasClosed { return }
         for i in range(len(toClose)) {
             try { toClose[i].driver.close() } catch e { _ = 0 }
         }

@@ -187,35 +187,41 @@ test "wire: DSN parser, Postgres v3 / MySQL 8 / SCRAM-SHA-256 / TDS 7.4 / Oracle
 
 test "wire: LIVE TCP loopback round-trip for PostgreSQL v3 and MySQL 8 drivers" {
     # 1. LIVE PostgreSQL v3 TCP wire round-trip
-    pgLst = tcp.listen("127.0.0.1", 0, 4)
-    assertTrue(pgLst.isValid())
-    pgPort = pgLst.port()
-    pgSrv = up runMockPostgresServer(pgLst.fd())
-    pgDrv = PostgresDriver("postgres://testuser@127.0.0.1:" + str(pgPort) + "/testdb")
-    assertEq(pgDrv.backendPid, 7)
-    pgRs = pgDrv.query("SELECT 42 AS val", List<SqlValue>())
-    assertEq(pgRs.rowCount(), 1)
-    assertEq(pgRs.one().getInt("val"), 42)
-    notifs = pgDrv.drainNotifications()
-    assertEq(len(notifs), 1)
-    assertEq(notifs[0].channel, "events")
-    assertEq(notifs[0].payload, "ok")
-    pgDrv.close()
-    assertEq(down pgSrv, 1)
-    _ = pgLst.close()
+    with tcp.listen("127.0.0.1", 0, 4) as pgLst {
+        assertTrue(pgLst.isValid())
+        pgPort = pgLst.port()
+        pgSrv = up runMockPostgresServer(pgLst.fd())
+        pgDrv = PostgresDriver("postgres://testuser@127.0.0.1:" + str(pgPort) + "/testdb")
+        try {
+            assertEq(pgDrv.backendPid, 7)
+            pgRs = pgDrv.query("SELECT 42 AS val", List<SqlValue>())
+            assertEq(pgRs.rowCount(), 1)
+            assertEq(pgRs.one().getInt("val"), 42)
+            notifs = pgDrv.drainNotifications()
+            assertEq(len(notifs), 1)
+            assertEq(notifs[0].channel, "events")
+            assertEq(notifs[0].payload, "ok")
+        } finally {
+            pgDrv.close()
+            assertEq(down pgSrv, 1)
+        }
+    }
 
     # 2. LIVE MySQL 8 TCP wire round-trip
-    myLst = tcp.listen("127.0.0.1", 0, 4)
-    assertTrue(myLst.isValid())
-    myPort = myLst.port()
-    mySrv = up runMockMysqlServer(myLst.fd())
-    myDrv = MysqlDriver("mysql://root:pass@127.0.0.1:" + str(myPort) + "/appdb")
-    assertEq(myDrv.serverVersion, "8.0.36-upmock")
-    assertTrue(myDrv.ping())
-    insRes = myDrv.execute("INSERT INTO t VALUES (?)", [sqlInt(10)])
-    assertEq(insRes.affectedRows, 1)
-    assertEq(insRes.lastInsertId, 9)
-    myDrv.close()
-    assertEq(down mySrv, 1)
-    _ = myLst.close()
+    with tcp.listen("127.0.0.1", 0, 4) as myLst {
+        assertTrue(myLst.isValid())
+        myPort = myLst.port()
+        mySrv = up runMockMysqlServer(myLst.fd())
+        myDrv = MysqlDriver("mysql://root:pass@127.0.0.1:" + str(myPort) + "/appdb")
+        try {
+            assertEq(myDrv.serverVersion, "8.0.36-upmock")
+            assertTrue(myDrv.ping())
+            insRes = myDrv.execute("INSERT INTO t VALUES (?)", [sqlInt(10)])
+            assertEq(insRes.affectedRows, 1)
+            assertEq(insRes.lastInsertId, 9)
+        } finally {
+            myDrv.close()
+            assertEq(down mySrv, 1)
+        }
+    }
 }

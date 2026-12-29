@@ -391,39 +391,45 @@ test "drivers: LibSqlDriver live, CockroachDriver 40001 auto-retry, MariaDB nati
     }
 
     # 2. CockroachDB live TCP loopback with MD5 auth + SQLSTATE 40001 auto-retry
-    crLst = tcp.listen("127.0.0.1", 0, 4)
-    assertTrue(crLst.isValid())
-    crPort = crLst.port()
-    crSrv = up runMockCockroachRetryServer(crLst.fd())
-    cr = CockroachDriver("postgresql://root:secret@127.0.0.1:" + str(crPort) + "/defaultdb", 3)
-    assertEq(cr.dialectKind(), DialectKind.CockroachDb)
-    assertEq(cr.driverName(), "cockroachdb-wire")
-    assertEq(cr.isOpen(), true)
-    rsCr = cr.query("SELECT 1 AS ok", List<SqlValue>())
-    assertEq(rsCr.one().getInt("ok"), 1)
-    cr.close()
-    assertEq(down crSrv, 1)
-    _ = crLst.close()
+    with tcp.listen("127.0.0.1", 0, 4) as crLst {
+        assertTrue(crLst.isValid())
+        crPort = crLst.port()
+        crSrv = up runMockCockroachRetryServer(crLst.fd())
+        cr = CockroachDriver("postgresql://root:secret@127.0.0.1:" + str(crPort) + "/defaultdb", 3)
+        try {
+            assertEq(cr.dialectKind(), DialectKind.CockroachDb)
+            assertEq(cr.driverName(), "cockroachdb-wire")
+            assertEq(cr.isOpen(), true)
+            rsCr = cr.query("SELECT 1 AS ok", List<SqlValue>())
+            assertEq(rsCr.one().getInt("ok"), 1)
+        } finally {
+            cr.close()
+            assertEq(down crSrv, 1)
+        }
+    }
 
     # 3. MariaDB live TCP loopback with mysql_native_password + COM_PING + ERR packet
-    myLst = tcp.listen("127.0.0.1", 0, 4)
-    assertTrue(myLst.isValid())
-    myPort = myLst.port()
-    mySrv = up runMockMariaDbErrServer(myLst.fd())
-    mdbDrv = MysqlDriver("mysql://root:pass@127.0.0.1:" + str(myPort) + "/app", true)
-    assertEq(mdbDrv.dialectKind(), DialectKind.MariaDb)
-    assertEq(mdbDrv.driverName(), "mariadb-wire")
-    assertEq(mdbDrv.ping(), true)
-    errHit = false
-    try {
-        _ = mdbDrv.query("INVALID SQL", List<SqlValue>())
-    } catch e {
-        errHit = e.message().contains("syntax error")
+    with tcp.listen("127.0.0.1", 0, 4) as myLst {
+        assertTrue(myLst.isValid())
+        myPort = myLst.port()
+        mySrv = up runMockMariaDbErrServer(myLst.fd())
+        mdbDrv = MysqlDriver("mysql://root:pass@127.0.0.1:" + str(myPort) + "/app", true)
+        try {
+            assertEq(mdbDrv.dialectKind(), DialectKind.MariaDb)
+            assertEq(mdbDrv.driverName(), "mariadb-wire")
+            assertEq(mdbDrv.ping(), true)
+            errHit = false
+            try {
+                _ = mdbDrv.query("INVALID SQL", List<SqlValue>())
+            } catch e {
+                errHit = e.message().contains("syntax error")
+            }
+            assertEq(errHit, true)
+        } finally {
+            mdbDrv.close()
+            assertEq(down mySrv, 1)
+        }
     }
-    assertEq(errHit, true)
-    mdbDrv.close()
-    assertEq(down mySrv, 1)
-    _ = myLst.close()
 
     # 4. Graceful DriverMissingError checks for optional native C-ABI drivers when absent
     if !duckdbIsAvailable() {

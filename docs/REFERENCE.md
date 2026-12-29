@@ -1,6 +1,6 @@
 # up.orm API Reference
 
-Complete API reference for `up.orm` covering 1409 exported symbols across 43 modules.
+Complete API reference for `up.orm` covering 1408 exported symbols across 43 modules.
 
 ## Modules
 
@@ -16,7 +16,7 @@ Complete API reference for `up.orm` covering 1409 exported symbols across 43 mod
 | [SELECT QuerySpec IR, Fluent QueryBuilder & UpQueryProvider](#query-select) | `src/query/select.up` | 64 | Dialect-agnostic QuerySpec IR, derived-table subqueries, forward/backward keyset cursor pagination, soft-delete scopes, set operations, and UpQueryProvider. |
 | [Fluent DML Mutation Builders](#query-mutation) | `src/query/mutation.up` | 27 | Dialect-agnostic InsertBuilder, UpsertBuilder, UpdateBuilder, and DeleteBuilder specifications. |
 | [In-Memory Expression & Aggregate Evaluator](#query-eval) | `src/query/eval.up` | 8 | Pure-up SQL expression, LIKE/ILIKE, JSON/JSONB containment, and aggregate group evaluator powering MemoryDriver and upquery parity tests. |
-| [Native upquery SQL Pushdown](#upquery) | `src/upquery.up` | 34 | First-class @upqueryProvider SQL pushdown compiler lowering native up v0.5.11 upquery clauses into parameterized multi-dialect DbQuery pipelines. |
+| [Native upquery SQL Pushdown](#upquery) | `src/upquery.up` | 34 | First-class @upqueryProvider SQL pushdown compiler lowering native up v0.5.14 upquery clauses into parameterized multi-dialect DbQuery pipelines. |
 | [SQL Dialect Compiler Core (SELECT, JSON/JSONB & DDL)](#dialect) | `src/dialect.up` | 52 | Abstract SqlDialect base class compiling parameterized SELECT, CTE, Derived Tables, JOIN, Window, Subquery, Set Ops, JSON/JSONB, EXPLAIN, and DDL. |
 | [SQL Dialect DML Compiler (INSERT, UPSERT/MERGE, UPDATE, DELETE)](#dialect-dml) | `src/dialect_dml.up` | 10 | Portable multi-row INSERT, ON CONFLICT / ON DUPLICATE KEY UPDATE / MERGE INTO upserts, UPDATE, DELETE, and mutation builder compilers. |
 | [SQLite 3 Dialect](#dialects-sqlite) | `src/dialects/sqlite.up` | 14 | SQLite 3 SQL dialect (? placeholders, double-quote escaping, ON CONFLICT, RETURNING, JSON1, EXPLAIN QUERY PLAN). |
@@ -31,7 +31,7 @@ Complete API reference for `up.orm` covering 1409 exported symbols across 43 mod
 | [SQLite 3 FTS5 Full-Text Search & PRAGMA Helpers](#drivers-sqlite-fts) | `src/drivers/sqlite_fts.up` | 6 | Parameterized SQLite FTS5 virtual table creation, BM25 relevance search, index rebuild, and WAL/foreign_keys introspection helpers. |
 | [PostgreSQL Wire Protocol v3 Codec & SCRAM-SHA-256](#drivers-pg-wire) | `src/drivers/pg_wire.up` | 42 | Low-level PostgreSQL v3 message framing, Parse/Bind/Execute/Close encoders, COPY framing, FIPS 180-4 SHA-256/HMAC/PBKDF2 SCRAM auth, and decoders. |
 | [PostgreSQL Wire Protocol v3 Driver](#drivers-postgres) | `src/drivers/postgres.up` | 21 | Pure-up TCP Wire Protocol v3 driver with SCRAM-SHA-256 auth, server-side prepared-statement cache, COPY FROM/TO bulk streaming, and LISTEN/NOTIFY. |
-| [MySQL 8 / MariaDB Wire Protocol Driver](#drivers-mysql) | `src/drivers/mysql.up` | 40 | Pure-up TCP Wire Protocol driver supporting Handshake v10, caching_sha2_password fast-auth, mysql_native_password, COM_PING, and COM_QUERY. |
+| [MySQL 8 / MariaDB Wire Protocol Driver](#drivers-mysql) | `src/drivers/mysql.up` | 39 | Pure-up TCP Wire Protocol driver supporting Handshake v10, caching_sha2_password fast-auth, mysql_native_password, COM_PING, and COM_QUERY. |
 | [MSSQL TDS / ODBC Driver](#drivers-mssql) | `src/drivers/mssql.up` | 27 | Microsoft SQL Server TDS 7.4 packet framing utilities and lazy @c.extern ODBC driver. |
 | [Oracle EZConnect / ODPI-C Driver](#drivers-oracle) | `src/drivers/oracle.up` | 14 | Oracle EZConnect URI builder and lazy @c.extern ODPI-C / OCI driver. |
 | [DuckDB, CockroachDB & LibSQL Drivers](#drivers-duckdb) | `src/drivers/duckdb.up` | 34 | DuckDB @c.extern OLAP driver, CockroachDB driver with SQLSTATE 40001 serializable retry, and LibSQL/Turso driver. |
@@ -5098,7 +5098,7 @@ Returns: Aggregated SqlValue.
 <a id="upquery"></a>
 ## Native upquery SQL Pushdown
 
-First-class @upqueryProvider SQL pushdown compiler lowering native up v0.5.11 upquery clauses into parameterized multi-dialect DbQuery pipelines.
+First-class @upqueryProvider SQL pushdown compiler lowering native up v0.5.14 upquery clauses into parameterized multi-dialect DbQuery pipelines.
 
 ### `parseUpQueryParam`
 
@@ -5148,7 +5148,7 @@ Parameters:
 class UpQueryTranslator
 ```
 
-Translates `up v0.5.11` `@upqueryProvider` JSON expression AST nodes into parameterized `up.orm` Expr nodes.
+Translates `up v0.5.14` `@upqueryProvider` JSON expression AST nodes into parameterized `up.orm` Expr nodes.
 
 Fields:
 - `db: Database`
@@ -5243,7 +5243,7 @@ func UpQueryTranslator.translateExpr(node: Json, lamArg: str = "") -> Expr
 Translate a parsed JSON AST node into a parameterized `up.orm` Expr.
 
 Parameters:
-- `node`: Parsed JSON AST node emitted by `up v0.5.11`.
+- `node`: Parsed JSON AST node emitted by `up v0.5.14`.
 - `lamArg`: Active aggregate lambda parameter name (empty outside aggregate lambdas).
 
 Returns: Translated Expr node.
@@ -5280,7 +5280,7 @@ Returns: Ordered list of grouping Expr nodes.
 class NativeUpQueryBuilder
 ```
 
-First-class `up v0.5.11` `@upqueryProvider` builder chain that lowers native `upquery` clauses into a parameterized DbQuery.
+First-class `up v0.5.14` `@upqueryProvider` builder chain that lowers native `upquery` clauses into a parameterized DbQuery.
 
 Fields:
 - `db: Database`
@@ -5460,7 +5460,7 @@ Compile a single-shot `upqueryPlan(planJson, params)` payload into a parameteriz
 Parameters:
 - `db`: Target Database instance.
 - `baseTable`: Primary SQL table name.
-- `planJson`: Full query plan JSON emitted by `up v0.5.11` single-shot `@upqueryProvider`.
+- `planJson`: Full query plan JSON emitted by `up v0.5.14` single-shot `@upqueryProvider`.
 - `params`: Captured runtime parameter string values in index order.
 - `aliasTables`: Optional map from join aliases to physical SQL table names.
 
@@ -5608,7 +5608,7 @@ func SingleShotTable.upqueryPlan(planJson: str, params: List<str>) -> DbQuery
 Compile a compiler-emitted single-shot `upqueryPlan` JSON payload into a parameterized DbQuery.
 
 Parameters:
-- `planJson`: Full query plan JSON emitted by `up v0.5.11`.
+- `planJson`: Full query plan JSON emitted by `up v0.5.14`.
 - `params`: Captured runtime parameters as strings.
 
 Returns: Parameterized DbQuery bound to the active Database.
@@ -9586,18 +9586,10 @@ Append a MySQL length-encoded integer into a ByteBuf.
 ### `myReadLenEncInt`
 
 ```up
-func myReadLenEncInt(b: Bytes, off: int) -> List<int>
+func myReadLenEncInt(b: Bytes, off: int) -> (int, int)
 ```
 
-Read a MySQL length-encoded integer from Bytes at `off`, returning `[value, nextOffset]`.
-
-### `myListToBytes`
-
-```up
-func myListToBytes(buf: ByteBuf) -> Bytes
-```
-
-Materialize a ByteBuf into Bytes.
+Read a MySQL length-encoded integer from Bytes at `off`, returning `(value, nextOffset)`.
 
 ### `mysqlFramePacket`
 

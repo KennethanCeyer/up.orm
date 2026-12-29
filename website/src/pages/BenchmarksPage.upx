@@ -91,7 +91,7 @@ bash benchmarks/run_n2.sh
 
 # Or trigger an isolated ephemeral GCP n2-standard-8 benchmark VM
 gh workflow run bench-n2-gcp.yml -R KennethanCeyer/up --ref main \\
-  -f ref=v0.5.8 -f suite=repo -f target_repo=up.orm -f target_ref=main -f bench_profile=orm`}
+  -f ref=v0.5.14 -f suite=repo -f target_repo=up.orm -f target_ref=main -f bench_profile=orm`}
             />
         </div>
     </div>

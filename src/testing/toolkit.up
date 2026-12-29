@@ -536,7 +536,7 @@ func normalizeSqlPattern(sql: str) -> str {
                 continue
             }
         }
-        sb.append(chr(b))
+        sb.appendByte(byte(b))
         i += 1
     }
     return sb.str()

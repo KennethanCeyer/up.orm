@@ -12,8 +12,9 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const srcDir = path.join(repoRoot, "src");
 const refMdPath = path.join(repoRoot, "docs", "REFERENCE.md");
 const refDir = path.join(repoRoot, "website", "src", "data", "reference");
@@ -118,7 +119,7 @@ const MODULE_META = [
     group: "Query & upquery",
     file: "upquery.up",
     title: "Native upquery SQL Pushdown",
-    summary: "First-class @upqueryProvider SQL pushdown compiler lowering native up v0.5.11 upquery clauses into parameterized multi-dialect DbQuery pipelines."
+    summary: "First-class @upqueryProvider SQL pushdown compiler lowering native up v0.5.14 upquery clauses into parameterized multi-dialect DbQuery pipelines."
   },
   {
     id: "dialect",

@@ -19,9 +19,9 @@ func camelToSnake(name: str) -> str {
                     sb.append("_")
                 }
             }
-            sb.append(chr(b + 32))
+            sb.appendByte(byte(b + 32))
         } else {
-            sb.append(chr(b))
+            sb.appendByte(byte(b))
         }
     }
     return sb.str()

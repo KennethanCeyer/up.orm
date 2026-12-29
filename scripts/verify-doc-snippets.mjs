@@ -22,9 +22,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 
 const execFileAsync = promisify(execFile);
-const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const upBin = process.env.UP_BIN || "up";
 const verifiedOutputsPath = path.join(repoRoot, "website", "src", "data", "verified_outputs.upx");
 const writeOutputs = process.argv.includes("--write-outputs");

@@ -154,7 +154,7 @@ func duckdbBindSql(sql: str, params: List<SqlValue>) -> str {
             }
             i = j
         } else {
-            sb.append(chr(b))
+            sb.appendByte(byte(b))
             i += 1
         }
     }

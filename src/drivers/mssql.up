@@ -114,7 +114,7 @@ func mssqlBuildOdbcConnStr(dsnUri: str, driverName: str = "ODBC Driver 18 for SQ
     sb.append("};SERVER=")
     sb.append(cfg.host)
     sb.append(",")
-    sb.append(str(cfg.port))
+    sb.appendInt(cfg.port)
     if len(cfg.database) > 0 {
         sb.append(";DATABASE=")
         sb.append(cfg.database)
@@ -208,7 +208,7 @@ func mssqlBindSql(sql: str, params: List<SqlValue>) -> str {
             }
             i = j
         } else {
-            sb.append(chr(b))
+            sb.appendByte(byte(b))
             i += 1
         }
     }

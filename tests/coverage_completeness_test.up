@@ -5,7 +5,6 @@ import cancel
 import crypto
 import net
 import tcp
-import time
 import {
     CheckMeta,
     CockroachDriver,
@@ -917,39 +916,45 @@ test "coverage: MemoryDriver, Database, DbQuery, Transaction, Hooks, Pool, and S
 
 test "coverage: live Postgres SCRAM-SHA-256 + Extended Query + LISTEN" {
     # 1. Postgres SCRAM-SHA-256 + Extended Query + LISTEN
-    pgLst = tcp.listen("127.0.0.1", 0, 4)
-    pgSrv = up runMockPgScramExtendedServer(pgLst.fd())
-    pgDrv = PostgresDriver("postgres://alice:pw123@127.0.0.1:" + str(pgLst.port()) + "/mydb")
-    assertTrue(pgDrv.isOpen())
-    rs = pgDrv.query("SELECT $1, $2, $3, $4", [sqlNull(), sqlBool(true), sqlInt(7), sqlStr("hi")])
-    assertEq(rs.rowCount(), 1)
-    assertTrue(rs.rows[0].isNull("a"))
-    assertEq(rs.rows[0].getStr("b"), "hi")
-    ex = pgDrv.execute("INSERT INTO t VALUES ($1, $2)", [sqlFloat(1.5), sqlBytes(bytes.fromStr("Z"))])
-    assertEq(ex.affectedRows, 2)
-    assertTrue(pgDrv.ping())
-    pgDrv.listen("ch1")
-    assertEq(len(pgDrv.drainNotifications()), 0)
-    assertEq(pgParseCommandTag("DELETE 4"), 4)
-    assertEq(pgParseCommandTag("COPY 7"), 7)
-    assertEq(pgParseCommandTag("CREATE TABLE"), 0)
-    pgDrv.close()
-    assertEq(down pgSrv, 1)
-    _ = pgLst.close()
+    with tcp.listen("127.0.0.1", 0, 4) as pgLst {
+        pgSrv = up runMockPgScramExtendedServer(pgLst.fd())
+        pgDrv = PostgresDriver("postgres://alice:pw123@127.0.0.1:" + str(pgLst.port()) + "/mydb")
+        try {
+            assertTrue(pgDrv.isOpen())
+            rs = pgDrv.query("SELECT $1, $2, $3, $4", [sqlNull(), sqlBool(true), sqlInt(7), sqlStr("hi")])
+            assertEq(rs.rowCount(), 1)
+            assertTrue(rs.rows[0].isNull("a"))
+            assertEq(rs.rows[0].getStr("b"), "hi")
+            ex = pgDrv.execute("INSERT INTO t VALUES ($1, $2)", [sqlFloat(1.5), sqlBytes(bytes.fromStr("Z"))])
+            assertEq(ex.affectedRows, 2)
+            assertTrue(pgDrv.ping())
+            pgDrv.listen("ch1")
+            assertEq(len(pgDrv.drainNotifications()), 0)
+            assertEq(pgParseCommandTag("DELETE 4"), 4)
+            assertEq(pgParseCommandTag("COPY 7"), 7)
+            assertEq(pgParseCommandTag("CREATE TABLE"), 0)
+        } finally {
+            pgDrv.close()
+            assertEq(down pgSrv, 1)
+        }
+    }
 }
 
 test "coverage: live MySQL Text ResultSet and DSN/driver helpers" {
     # 2. MySQL Text ResultSet with column metadata + NULL (0xFB) + string values + EOF
-    myLst = tcp.listen("127.0.0.1", 0, 4)
-    mySrv = up runMockMysqlResultSetServer(myLst.fd())
-    myDrv = MysqlDriver("mysql://root:pass@127.0.0.1:" + str(myLst.port()) + "/mydb", false)
-    mrs = myDrv.query("SELECT id, note FROM t WHERE a = ? AND b = ? AND c = ? AND d = ?", [sqlNull(), sqlBool(true), sqlInt(1), sqlStr("o'k")])
-    assertEq(mrs.rowCount(), 1)
-    assertEq(mrs.rows[0].getStr("id"), "42")
-    assertTrue(mrs.rows[0].isNull("note"))
-    myDrv.close()
-    assertEq(down mySrv, 1)
-    _ = myLst.close()
+    with tcp.listen("127.0.0.1", 0, 4) as myLst {
+        mySrv = up runMockMysqlResultSetServer(myLst.fd())
+        myDrv = MysqlDriver("mysql://root:pass@127.0.0.1:" + str(myLst.port()) + "/mydb", false)
+        try {
+            mrs = myDrv.query("SELECT id, note FROM t WHERE a = ? AND b = ? AND c = ? AND d = ?", [sqlNull(), sqlBool(true), sqlInt(1), sqlStr("o'k")])
+            assertEq(mrs.rowCount(), 1)
+            assertEq(mrs.rows[0].getStr("id"), "42")
+            assertTrue(mrs.rows[0].isNull("note"))
+        } finally {
+            myDrv.close()
+            assertEq(down mySrv, 1)
+        }
+    }
 
     # 3. Extra DSN/driver helpers
     d2 = parseDsn("postgres://useronly@:5432/db?a=1&b=2", 5432)

@@ -72,7 +72,6 @@ import {
     injectError,
     introspectionTablesSql,
     isolatedTx,
-    myListToBytes,
     myPushLenEncInt,
     myReadLenEncInt,
     mySha1Bytes,
@@ -468,21 +467,24 @@ test "deep: Dialect, QueryBuilder, Schema reflect JSON, and SQLite/Postgres/MySQ
     }
 
     # Live Postgres & CockroachDB deep error/type paths (23505, 42601, RETURNING id, ping, execute)
-    pgLst = tcp.listen("127.0.0.1", 0, 4)
-    pgSrv = up runDeepMockPgServer(pgLst.fd())
-    with dbCockroach("postgresql://root@127.0.0.1:" + str(pgLst.port()) + "/db") as cdb {
-        assertTrue(cdb.ping())
-        ex = cdb.rawExec("INSERT INTO t VALUES (1) RETURNING id", List<SqlValue>())
-        assertEq(ex.affectedRows, 1)
-        e23 = false
-        try { _ = cdb.rawExec("INSERT DUP", List<SqlValue>()) } catch e { e23 = e.message().contains("UniqueViolationError") }
-        assertTrue(e23)
-        e42 = false
-        try { _ = cdb.rawQuery("BAD SYNTAX", List<SqlValue>()) } catch e { e42 = e.message().contains("SyntaxError") }
-        assertTrue(e42)
+    with tcp.listen("127.0.0.1", 0, 4) as pgLst {
+        pgSrv = up runDeepMockPgServer(pgLst.fd())
+        try {
+            with dbCockroach("postgresql://root@127.0.0.1:" + str(pgLst.port()) + "/db") as cdb {
+                assertTrue(cdb.ping())
+                ex = cdb.rawExec("INSERT INTO t VALUES (1) RETURNING id", List<SqlValue>())
+                assertEq(ex.affectedRows, 1)
+                e23 = false
+                try { _ = cdb.rawExec("INSERT DUP", List<SqlValue>()) } catch e { e23 = e.message().contains("UniqueViolationError") }
+                assertTrue(e23)
+                e42 = false
+                try { _ = cdb.rawQuery("BAD SYNTAX", List<SqlValue>()) } catch e { e42 = e.message().contains("SyntaxError") }
+                assertTrue(e42)
+            }
+        } finally {
+            assertEq(down pgSrv, 1)
+        }
     }
-    assertEq(down pgSrv, 1)
-    _ = pgLst.close()
 
     # pgDecodeDataRow with bool(16), int(20), float(701), bytea(17)
     drBuf = bytes.alloc(2 + 4 + 1 + 4 + 2 + 4 + 3 + 4 + 4)
@@ -513,18 +515,21 @@ test "deep: Dialect, QueryBuilder, Schema reflect JSON, and SQLite/Postgres/MySQ
     assertEq(vals[3].asBytes().toStr(), "A")
 
     # Live MySQL deep path (dbMysql, parameterized bool/float/bytes/escaped str, SQLSTATE 23000 constraint error)
-    myLst = tcp.listen("127.0.0.1", 0, 4)
-    mySrv = up runDeepMockMysqlServer(myLst.fd())
-    with dbMysql("mysql://root:pw@127.0.0.1:" + str(myLst.port()) + "/db") as mdb {
-        ex = mdb.rawExec("INSERT INTO t VALUES (?,?,?,?,?)", [sqlBool(false), sqlFloat(2.5), sqlBytes(bytes.fromStr("AB")), sqlStr("a'b\\c\nd"), sqlNull()])
-        assertEq(ex.affectedRows, 1)
-        assertEq(ex.lastInsertId, 3)
-        cHit = false
-        try { _ = mdb.rawExec("INSERT DUP", List<SqlValue>()) } catch e { cHit = e.message().contains("UniqueViolationError") }
-        assertTrue(cHit)
+    with tcp.listen("127.0.0.1", 0, 4) as myLst {
+        mySrv = up runDeepMockMysqlServer(myLst.fd())
+        try {
+            with dbMysql("mysql://root:pw@127.0.0.1:" + str(myLst.port()) + "/db") as mdb {
+                ex = mdb.rawExec("INSERT INTO t VALUES (?,?,?,?,?)", [sqlBool(false), sqlFloat(2.5), sqlBytes(bytes.fromStr("AB")), sqlStr("a'b\\c\nd"), sqlNull()])
+                assertEq(ex.affectedRows, 1)
+                assertEq(ex.lastInsertId, 3)
+                cHit = false
+                try { _ = mdb.rawExec("INSERT DUP", List<SqlValue>()) } catch e { cHit = e.message().contains("UniqueViolationError") }
+                assertTrue(cHit)
+            }
+        } finally {
+            assertEq(down mySrv, 1)
+        }
     }
-    assertEq(down mySrv, 1)
-    _ = myLst.close()
 }
 
 test "deep: SQLite WAL/RETURNING/constraints, MySQL/Postgres binary codecs, Migrator & Toolkit remaining branches" {
@@ -536,21 +541,21 @@ test "deep: SQLite WAL/RETURNING/constraints, MySQL/Postgres binary codecs, Migr
     myPushLenEncInt(lb, 20000000)
     _ = lb.push(251)
     _ = lb.push(255)
-    lBytes = myListToBytes(lb)
-    p0 = myReadLenEncInt(lBytes, 0)
-    assertEq(p0[0], 42)
-    p1 = myReadLenEncInt(lBytes, p0[1])
-    assertEq(p1[0], 500)
-    p2 = myReadLenEncInt(lBytes, p1[1])
-    assertEq(p2[0], 70000)
-    p3 = myReadLenEncInt(lBytes, p2[1])
-    assertEq(p3[0], 20000000)
-    p4 = myReadLenEncInt(lBytes, p3[1])
-    assertEq(p4[0], -1)
-    p5 = myReadLenEncInt(lBytes, p4[1])
-    assertEq(p5[0], 0)
-    p6 = myReadLenEncInt(lBytes, 9999)
-    assertEq(p6[0], 0)
+    lBytes = lb.toBytes()
+    (v0, o0) = myReadLenEncInt(lBytes, 0)
+    assertEq(v0, 42)
+    (v1, o1) = myReadLenEncInt(lBytes, o0)
+    assertEq(v1, 500)
+    (v2, o2) = myReadLenEncInt(lBytes, o1)
+    assertEq(v2, 70000)
+    (v3, o3) = myReadLenEncInt(lBytes, o2)
+    assertEq(v3, 20000000)
+    (v4, o4) = myReadLenEncInt(lBytes, o3)
+    assertEq(v4, -1)
+    (v5, _) = myReadLenEncInt(lBytes, o4)
+    assertEq(v5, 0)
+    (v6, _) = myReadLenEncInt(lBytes, 9999)
+    assertEq(v6, 0)
     assertEq(mySha1Bytes(bytes.fromStr("abc")).toHex(), "a9993e364706816aba3e25717850c26c9cd0d89d")
     assertEq(pgHexToBytes("ABCDEF01").toHex(), "abcdef01")
     boundTxt = mysqlBindTextParams("SELECT '?' AS q, ? AS a, ? AS b", [sqlBool(true), sqlStr("ok")])
@@ -793,26 +798,32 @@ test "deep: final dialect, memory window/returning, pool idle eviction, and wire
     assertEq(len(pgDecodeErrorFields(bytes.alloc(0)).keys()), 0)
 
     # dbPostgres & dbMariaDb wrapper factories over quick loopback handshakes
-    pgLst2 = tcp.listen("127.0.0.1", 0, 4)
-    pgSrv2 = up runDeepMockPgServer(pgLst2.fd())
-    with dbPostgres("postgres://u@127.0.0.1:" + str(pgLst2.port()) + "/db") as pgDb {
-        assertTrue(pgDb.ping())
-        _ = pgDb.rawExec("INSERT 1", List<SqlValue>())
-        try { _ = pgDb.rawExec("DUP", List<SqlValue>()) } catch e { _ = 0 }
-        try { _ = pgDb.rawQuery("BAD", List<SqlValue>()) } catch e { _ = 0 }
+    with tcp.listen("127.0.0.1", 0, 4) as pgLst2 {
+        pgSrv2 = up runDeepMockPgServer(pgLst2.fd())
+        try {
+            with dbPostgres("postgres://u@127.0.0.1:" + str(pgLst2.port()) + "/db") as pgDb {
+                assertTrue(pgDb.ping())
+                _ = pgDb.rawExec("INSERT 1", List<SqlValue>())
+                try { _ = pgDb.rawExec("DUP", List<SqlValue>()) } catch e { _ = 0 }
+                try { _ = pgDb.rawQuery("BAD", List<SqlValue>()) } catch e { _ = 0 }
+            }
+        } finally {
+            assertEq(down pgSrv2, 1)
+        }
     }
-    assertEq(down pgSrv2, 1)
-    _ = pgLst2.close()
 
-    myLst2 = tcp.listen("127.0.0.1", 0, 4)
-    mySrv2 = up runDeepMockMysqlServer(myLst2.fd())
-    with dbMariaDb("mysql://:pw@127.0.0.1:" + str(myLst2.port()) + "/db") as maDb {
-        assertEq(maDb.dialectKind(), DialectKind.MariaDb)
-        _ = maDb.rawExec("INSERT 1", List<SqlValue>())
-        try { _ = maDb.rawExec("DUP", List<SqlValue>()) } catch e { _ = 0 }
+    with tcp.listen("127.0.0.1", 0, 4) as myLst2 {
+        mySrv2 = up runDeepMockMysqlServer(myLst2.fd())
+        try {
+            with dbMariaDb("mysql://:pw@127.0.0.1:" + str(myLst2.port()) + "/db") as maDb {
+                assertEq(maDb.dialectKind(), DialectKind.MariaDb)
+                _ = maDb.rawExec("INSERT 1", List<SqlValue>())
+                try { _ = maDb.rawExec("DUP", List<SqlValue>()) } catch e { _ = 0 }
+            }
+        } finally {
+            assertEq(down mySrv2, 1)
+        }
     }
-    assertEq(down mySrv2, 1)
-    _ = myLst2.close()
 }
 
 test "deep: surgical branch coverage across query, dialect, memory, drivers, schema, migrator, and toolkit" {
@@ -967,30 +978,41 @@ test "deep: surgical branch coverage across query, dialect, memory, drivers, sch
     # 6. Postgres & MySQL closed-connection & codec edge paths
     assertEq(len(pgDecodeDataRow(bytes.alloc(1), List<str>())), 0)
     assertTrue(mysqlEncodeTextCmd(MYSQL_COM_STMT_PREPARE, "SELECT ?").len() > 5)
-    pgLst3 = tcp.listen("127.0.0.1", 0, 4)
-    pgSrv3 = up runDeepMockPgServer(pgLst3.fd())
-    pDrv = PostgresDriver("postgres://u@127.0.0.1:" + str(pgLst3.port()) + "/db")
-    assertTrue(pDrv.ping())
-    _ = pDrv.execute("INSERT 1", List<SqlValue>())
-    try { _ = pDrv.execute("DUP", List<SqlValue>()) } catch e { _ = 0 }
-    try { _ = pDrv.query("BAD", List<SqlValue>()) } catch e { _ = 0 }
-    pDrv.close()
-    assertEq(pDrv.ping(), false)
-    assertEq(down pgSrv3, 1)
-    _ = pgLst3.close()
+    with tcp.listen("127.0.0.1", 0, 4) as pgLst3 {
+        pgSrv3 = up runDeepMockPgServer(pgLst3.fd())
+        pDrv = PostgresDriver("postgres://u@127.0.0.1:" + str(pgLst3.port()) + "/db")
+        try {
+            assertTrue(pDrv.ping())
+            _ = pDrv.execute("INSERT 1", List<SqlValue>())
+            try { _ = pDrv.execute("DUP", List<SqlValue>()) } catch e { _ = 0 }
+            try { _ = pDrv.query("BAD", List<SqlValue>()) } catch e { _ = 0 }
+            pDrv.close()
+            assertEq(pDrv.ping(), false)
+            pgClosed = false
+            try { _ = pDrv.query("SELECT 1", List<SqlValue>()) } catch e { pgClosed = true }
+            assertTrue(pgClosed)
+        } finally {
+            pDrv.close()
+            assertEq(down pgSrv3, 1)
+        }
+    }
 
-    myLst3 = tcp.listen("127.0.0.1", 0, 4)
-    mySrv3 = up runDeepMockMysqlServer(myLst3.fd())
-    mDrv = MysqlDriver("mysql://root:pw@127.0.0.1:" + str(myLst3.port()) + "/db", false)
-    _ = mDrv.execute("INSERT 1", List<SqlValue>())
-    try { _ = mDrv.execute("DUP", List<SqlValue>()) } catch e { _ = 0 }
-    mDrv.close()
-    assertEq(mDrv.ping(), false)
-    mClosed = false
-    try { _ = mDrv.query("SELECT 1", List<SqlValue>()) } catch e { mClosed = true }
-    assertTrue(mClosed)
-    assertEq(down mySrv3, 1)
-    _ = myLst3.close()
+    with tcp.listen("127.0.0.1", 0, 4) as myLst3 {
+        mySrv3 = up runDeepMockMysqlServer(myLst3.fd())
+        mDrv = MysqlDriver("mysql://root:pw@127.0.0.1:" + str(myLst3.port()) + "/db", false)
+        try {
+            _ = mDrv.execute("INSERT 1", List<SqlValue>())
+            try { _ = mDrv.execute("DUP", List<SqlValue>()) } catch e { _ = 0 }
+            mDrv.close()
+            assertEq(mDrv.ping(), false)
+            mClosed = false
+            try { _ = mDrv.query("SELECT 1", List<SqlValue>()) } catch e { mClosed = true }
+            assertTrue(mClosed)
+        } finally {
+            mDrv.close()
+            assertEq(down mySrv3, 1)
+        }
+    }
 
     # 7. All-dialect SqlType.Null fallback + columnDefSql + Postgres/MySQL closed & connect-refused guards + toolkit idempotency
     nullCol = ColumnMeta("u", "u", SqlType.Null, true)
@@ -1004,9 +1026,6 @@ test "deep: surgical branch coverage across query, dialect, memory, drivers, sch
     emptyCStr = pgReadCStr(bytes.alloc(0), 0)
     assertEq(emptyCStr.text, "")
     assertEq(emptyCStr.nextOff, 0)
-    pgClosed = false
-    try { _ = pDrv.query("SELECT 1", List<SqlValue>()) } catch e { pgClosed = true }
-    assertTrue(pgClosed)
     pgRefused = false
     try { _ = PostgresDriver("postgres://u@127.0.0.1:1/db", 200) } catch e { pgRefused = true }
     assertTrue(pgRefused)
@@ -1133,21 +1152,27 @@ test "deep: cross-OS coverage margin booster (dialect, memory, migrator, graph, 
     assertEq(rng.nextRange(10, 5), 10)
 
     # 6. Postgres & MySQL handshake error responses (covers handshake ErrorResponse & unsupported auth paths across all OSes)
-    pgErrLst = tcp.listen("127.0.0.1", 0, 4)
-    pgErrSrv = up runMockPgHandshakeErrServer(pgErrLst.fd())
-    pgAuthFail = false
-    try { _ = PostgresDriver("postgres://u:p@127.0.0.1:" + str(pgErrLst.port()) + "/db") } catch e { pgAuthFail = e.message().contains("auth failed") }
-    assertTrue(pgAuthFail)
-    assertEq(down pgErrSrv, 1)
-    _ = pgErrLst.close()
+    with tcp.listen("127.0.0.1", 0, 4) as pgErrLst {
+        pgErrSrv = up runMockPgHandshakeErrServer(pgErrLst.fd())
+        try {
+            pgAuthFail = false
+            try { _ = PostgresDriver("postgres://u:p@127.0.0.1:" + str(pgErrLst.port()) + "/db") } catch e { pgAuthFail = e.message().contains("auth failed") }
+            assertTrue(pgAuthFail)
+        } finally {
+            assertEq(down pgErrSrv, 1)
+        }
+    }
 
-    myErrLst = tcp.listen("127.0.0.1", 0, 4)
-    myErrSrv = up runMockMysqlGreetingErrServer(myErrLst.fd())
-    myGreetFail = false
-    try { _ = MysqlDriver("mysql://u:p@127.0.0.1:" + str(myErrLst.port()) + "/db", false) } catch e { myGreetFail = e.message().contains("denied") }
-    assertTrue(myGreetFail)
-    assertEq(down myErrSrv, 1)
-    _ = myErrLst.close()
+    with tcp.listen("127.0.0.1", 0, 4) as myErrLst {
+        myErrSrv = up runMockMysqlGreetingErrServer(myErrLst.fd())
+        try {
+            myGreetFail = false
+            try { _ = MysqlDriver("mysql://u:p@127.0.0.1:" + str(myErrLst.port()) + "/db", false) } catch e { myGreetFail = e.message().contains("denied") }
+            assertTrue(myGreetFail)
+        } finally {
+            assertEq(down myErrSrv, 1)
+        }
+    }
 }
 
 test "deep: RowReader zero-copy streaming, findById/findByPk, insertBatch, upsertCols, updateColsVersioned, preloadIntIn & SQLite stmt cache" {

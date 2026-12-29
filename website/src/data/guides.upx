@@ -17,7 +17,7 @@ export const ORM_GUIDE_CHAPTERS = [
                 id: "setup",
                 heading: "1. Add up.orm and Declare Models",
                 paragraphs: [
-                    "Add up.orm with up pkg add up.orm (requires up >= 0.5.8). Annotate your classes with @table, @id, @column, @foreignKey, @softDelete, and @relation so SchemaRegistry extracts table metadata once at startup."
+                    "Add up.orm with up pkg add up.orm (requires up >= 0.5.14). Annotate your classes with @table, @id, @column, @foreignKey, @softDelete, and @relation so SchemaRegistry extracts table metadata once at startup."
                 ],
                 codeTitle: "quickstart.up",
                 codeLang: "up",

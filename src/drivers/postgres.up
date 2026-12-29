@@ -82,7 +82,14 @@ class PostgresDriver : DbDriver {
         _ = st.setTimeout(timeoutMs, timeoutMs)
         this.stream = st
         this.opened = true
-        this.handshake()
+        try {
+            this.handshake()
+        } catch e {
+            this.opened = false
+            this.stream = nil
+            try { _ = st.close() } catch closeErr { _ = 0 }
+            throw e
+        }
     }
 
     ## Return DialectKind.Postgres.
@@ -210,9 +217,7 @@ class PostgresDriver : DbDriver {
                 } else if authCode == 10 {
                     this.sendBytes(pgEncodeSaslInitial("SCRAM-SHA-256", "n,," + clientFirstBare))
                 } else if authCode == 11 {
-                    sbSf = StrBuf()
-                    for bi in range(4, f.payload.len()) { sbSf.append(chr(f.payload.get(bi))) }
-                    cFinal = pgScramClientFinal(clientFirstBare, sbSf.str(), this.dsn.password)
+                    cFinal = pgScramClientFinal(clientFirstBare, f.payload.readStr(4, f.payload.len() - 4), this.dsn.password)
                     this.sendBytes(pgEncodeSaslResponse(cFinal))
                 } else if authCode == 12 {
                     _ = 0
@@ -373,9 +378,7 @@ class PostgresDriver : DbDriver {
             f = this.readFrame()
             if f.msgType == b'd' {
                 # CopyData ('d')
-                sb = StrBuf()
-                for i in range(f.payload.len()) { sb.append(chr(f.payload.get(i))) }
-                chunks.push(sb.str())
+                chunks.push(f.payload.toStr())
             } else if f.msgType == b'A' {
                 this.notifications.push(pgDecodeNotification(f.payload))
             } else if f.msgType == b'E' {

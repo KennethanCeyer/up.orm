@@ -608,40 +608,44 @@ test "drivers: PostgreSQL wire prepared-stmt cache, COPY FROM/TO, LISTEN/NOTIFY 
     assertEq(cl.get(0), b'C')
 
     # 3. Live TCP loopback mock PostgreSQL v3 server verifying prepared-stmt cache, COPY FROM/TO, and LISTEN/NOTIFY
-    pgLst = tcp.listen("127.0.0.1", 0, 4)
-    assertTrue(pgLst.isValid())
-    port = pgLst.port()
-    srv = up runMockPgAdvanced(pgLst.fd())
+    stats = 0
+    with tcp.listen("127.0.0.1", 0, 4) as pgLst {
+        assertTrue(pgLst.isValid())
+        port = pgLst.port()
+        srv = up runMockPgAdvanced(pgLst.fd())
 
-    pg = PostgresDriver("postgres://uporm:pass@127.0.0.1:" + str(port) + "/testdb")
-    # 1st call parses & caches; 2nd call reuses cached statement WITHOUT sending Parse!
-    rs1 = pg.query("SELECT $1::int AS val", [sqlInt(42)])
-    assertEq(rs1.rows[0].getInt("val"), 42)
-    rs2 = pg.query("SELECT $1::int AS val", [sqlInt(99)])
-    assertEq(rs2.rows[0].getInt("val"), 99)
+        pg = PostgresDriver("postgres://uporm:pass@127.0.0.1:" + str(port) + "/testdb")
+        try {
+            # 1st call parses & caches; 2nd call reuses cached statement WITHOUT sending Parse!
+            rs1 = pg.query("SELECT $1::int AS val", [sqlInt(42)])
+            assertEq(rs1.rows[0].getInt("val"), 42)
+            rs2 = pg.query("SELECT $1::int AS val", [sqlInt(99)])
+            assertEq(rs2.rows[0].getInt("val"), 99)
 
-    # Invalidate cached prepared statements -> sends Close ('C')
-    pg.invalidateStmtCache()
+            # Invalidate cached prepared statements -> sends Close ('C')
+            pg.invalidateStmtCache()
 
-    # COPY FROM STDIN & COPY TO STDOUT
-    copied = pg.copyFromStdin("COPY \"events\" (\"id\", \"name\") FROM STDIN", ["1\talpha", "2\tbeta"])
-    assertEq(copied, 2)
-    exported = pg.copyToStdout("COPY \"events\" TO STDOUT")
-    assertEq(len(exported), 2)
-    assertTrue(exported[0].contains("alpha"))
-    assertTrue(exported[1].contains("beta"))
+            # COPY FROM STDIN & COPY TO STDOUT
+            copied = pg.copyFromStdin("COPY \"events\" (\"id\", \"name\") FROM STDIN", ["1\talpha", "2\tbeta"])
+            assertEq(copied, 2)
+            exported = pg.copyToStdout("COPY \"events\" TO STDOUT")
+            assertEq(len(exported), 2)
+            assertTrue(exported[0].contains("alpha"))
+            assertTrue(exported[1].contains("beta"))
 
-    # LISTEN / UNLISTEN / drainNotifications
-    pg.listen("orders_ch")
-    notes = pg.drainNotifications()
-    assertEq(len(notes), 1)
-    assertEq(notes[0].channel, "orders_ch")
-    assertEq(notes[0].payload, "order_42")
-    pg.unlisten("orders_ch")
-    pg.unlisten("*")
-    pg.close()
-    stats = down srv
-    _ = pgLst.close()
+            # LISTEN / UNLISTEN / drainNotifications
+            pg.listen("orders_ch")
+            notes = pg.drainNotifications()
+            assertEq(len(notes), 1)
+            assertEq(notes[0].channel, "orders_ch")
+            assertEq(notes[0].payload, "order_42")
+            pg.unlisten("orders_ch")
+            pg.unlisten("*")
+        } finally {
+            pg.close()
+            stats = down srv
+        }
+    }
 
     # parseCount=1, bindCount=2, closeCount=1, copyOk=1 => 1211
     assertEq(stats, 1211)

@@ -194,7 +194,7 @@ class SchemaGraph {
                 if c.isPrimaryKey { sb.append("primaryKey = true\n") }
                 if c.isUnique { sb.append("unique = true\n") }
                 if len(c.defaultExpr) > 0 {
-                    sb.append("default = \"" + c.defaultExpr.replace("\"", "\\\"") + "\"\n")
+                    sb.append("default = " + json.quote(c.defaultExpr) + "\n")
                 }
             }
             for ii in range(len(t.indexes)) {

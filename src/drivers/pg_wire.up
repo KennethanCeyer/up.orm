@@ -111,13 +111,9 @@ func pgReadCStr(b: Bytes, off: int) -> PgCStrResult {
     while end < n && b.get(end) != 0 {
         end += 1
     }
-    sb = StrBuf()
-    for i in range(off, end) {
-        sb.append(chr(b.get(i)))
-    }
     nextOff = end + 1
     if nextOff > n { nextOff = n }
-    return PgCStrResult(sb.str(), nextOff)
+    return PgCStrResult(b.readStr(off, end - off), nextOff)
 }
 
 ## Encode a PostgreSQL v3 StartupMessage frame.
@@ -400,11 +396,7 @@ func pgDecodeDataRow(payload: Bytes, colOids: List<str>) -> List<SqlValue> {
             out.push(sqlNull())
             continue
         }
-        sb = StrBuf()
-        for k in range(flen) {
-            if off + k < payload.len() { sb.append(chr(payload.get(off + k))) }
-        }
-        txt = sb.str()
+        txt = payload.readStr(off, flen)
         off += flen
         oid = 25
         if i < len(colOids) { oid = colOids[i].toInt() }

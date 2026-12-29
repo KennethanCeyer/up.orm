@@ -381,7 +381,7 @@ abstract class SqlDialect {
                 sb.append(this.bindParam(rawParams[pIdx], outParams))
                 pIdx += 1
             } else {
-                sb.append(chr(b))
+                sb.appendByte(byte(b))
             }
         }
         return sb.str()

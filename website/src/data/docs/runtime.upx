@@ -285,7 +285,7 @@ func main() {
 
         slowHits = 0
         db.onSlowQuery(0, func(ev: SlowQueryEvent) {
-            slowHits = slowHits + 1
+            slowHits += 1
         })
 
         row = Map<str, SqlValue>()

@@ -4,7 +4,7 @@ This guide walks through setting up `up.orm`, declaring models with compile-time
 
 ## Prerequisites
 
-- `up >= 0.5.8` (required for native `@upqueryProvider` SQL pushdown)
+- `up >= 0.5.14` (required for native `@upqueryProvider` SQL pushdown)
 - Add `up.orm` to your project:
 
 ```bash
