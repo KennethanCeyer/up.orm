@@ -51,17 +51,9 @@ import {
 
 ## Build a framed PostgreSQL backend wire message for mock loopback servers.
 func secMockPgFrame(msgType: int, body: List<int>) -> str {
-    n = len(body) + 4
-    out = bytes.alloc(5 + len(body))
-    _ = out.set(0, msgType)
-    _ = out.set(1, (n >> 24) & 255)
-    _ = out.set(2, (n >> 16) & 255)
-    _ = out.set(3, (n >> 8) & 255)
-    _ = out.set(4, n & 255)
-    for i in range(len(body)) {
-        _ = out.set(5 + i, body[i] & 255)
-    }
-    return out.toStr()
+    buf = bytes.buf(5 + len(body)).push(msgType).pushU32Be(len(body) + 4)
+    for i in range(len(body)) { _ = buf.push(body[i] & 255) }
+    return buf.toBytes().toStr()
 }
 
 ## Worker fiber exercising isolated ConnectionPool acquire/release/evict cycles concurrently under upflow.

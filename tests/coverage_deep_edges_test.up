@@ -114,15 +114,9 @@ import {
 
 ## Frame a PostgreSQL wire message for mock loopback testing.
 func deepPgFrame(msgType: int, body: List<int>) -> str {
-    n = len(body) + 4
-    out = bytes.alloc(5 + len(body))
-    _ = out.set(0, msgType)
-    _ = out.set(1, (n >> 24) & 255)
-    _ = out.set(2, (n >> 16) & 255)
-    _ = out.set(3, (n >> 8) & 255)
-    _ = out.set(4, n & 255)
-    for i in range(len(body)) { _ = out.set(5 + i, body[i] & 255) }
-    return out.toStr()
+    buf = bytes.buf(5 + len(body)).push(msgType).pushU32Be(len(body) + 4)
+    for i in range(len(body)) { _ = buf.push(body[i] & 255) }
+    return buf.toBytes().toStr()
 }
 
 ## Mock Postgres server testing Constraint(23505)/Syntax(42601) errors, RETURNING id, and CockroachDB ping/execute/non-40001 error.
