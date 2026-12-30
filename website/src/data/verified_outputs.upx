@@ -17,6 +17,7 @@ export const VERIFIED_SNIPPET_OUTPUTS = {
     "s_398bc6d6ad5ccdca": "Page 1 count: 3 hasMore: true | Page 2 first id: 4\nStreamed total: 10 across batches: 3",
     "s_3a791d4a8388cd2f": "Top spender: Alice | spend: 1250",
     "s_3dfbc660790854d0": "Users: 3 | Alice posts: 2 | Queries: 2",
+    "s_40842301caa87736": "Driver: sqlite3 | Top customer: Alice | Spend: 1250 | Orders: 2\nCompiled SQL: SELECT \"u\".\"user_name\", SUM(\"o\".\"total\"), COUNT(*) FROM \"users\" AS \"u\" INNER JOIN \"orders\" AS \"o\" ON \"u\".\"id\" = \"o\".\"user_id\" WHERE \"u\".\"active\" = ? AND \"u\".\"deleted_at\" IS NULL GROUP BY \"u\".\"user_name\" HAVING SUM(\"o\".\"total\") > ? ORDER BY SUM(\"o\".\"total\") DESC LIMIT 10\nPreloaded orders for Alice = 2",
     "s_41a0c8b4e8cc925a": "Upserted: alice@uplang.dev -> Alice Updated",
     "s_451deedc6fe030f5": "Inserted stock qty=25 | Duplicate PK blocked: true",
     "s_470e5abffe94d5a9": "Users: 3 | Alice posts: 2 | Queries: 2",
@@ -40,14 +41,13 @@ export const VERIFIED_SNIPPET_OUTPUTS = {
     "s_c5928b3ca1642636": "Seeded users: 3\nCount after isolatedTx rollback: 3\nQuerySpy verified 3 rows in 1 parameterized query\nFault injected deadlock caught: true | Recovered count: 3\nMigration roundtrip: PASS",
     "s_c7edac27da6fb2be": "Destructive safety guard blocked DROP COLUMN: true\nApplied migrations: 2 | Total applied: 2 | Pending: 0\nPostgreSQL UP DDL count: 2 | SQLite UP DDL count: 6\nIntrospected tables: 2 | Generated .up lines: 28\nMermaid ERD starts with: erDiagram | DOT starts with: digraph up_orm_erd {",
     "s_cfda1a2da43f3913": "Verified: true | ERD: true",
-    "s_d2312d770a5b5bec": "Driver: sqlite3 | Top customer: Alice | Spend: 1250 | Orders: 2\nCompiled SQL: SELECT \"u\".\"user_name\", SUM(\"o\".\"total\"), COUNT(*) FROM \"users\" AS \"u\" INNER JOIN \"orders\" AS \"o\" ON \"u\".\"id\" = \"o\".\"user_id\" WHERE \"u\".\"active\" = ? AND \"u\".\"deleted_at\" IS NULL GROUP BY \"u\".\"user_name\" HAVING SUM(\"o\".\"total\") > ? ORDER BY SUM(\"o\".\"total\") DESC LIMIT 10\nPreloaded orders for Alice = 2",
     "s_da004192f2d93fd6": "Exported JSON rows: 2",
     "s_e058a09e4809f2a3": "Stored encrypted: true | Decrypted: sk_live_confidential_99\nStale blocked: true | Active: 0 | With trashed: 1",
-    "s_e2fa52522f0531ef": "Uses index: true | Full scan: false\nPlan: EXPLAIN [sqlite] (62us)\nSQL: SELECT * FROM \"orders\" WHERE \"user_id\" = ?\n  SEARCH orders USING INDEX idx_orders_user (user_id=?)\n\nSlow-query hook invocations: 1",
+    "s_e2fa52522f0531ef": "Uses index: true | Full scan: false\nPlan: EXPLAIN [sqlite] (89us)\nSQL: SELECT * FROM \"orders\" WHERE \"user_id\" = ?\n  SEARCH orders USING INDEX idx_orders_user (user_id=?)\n\nSlow-query hook invocations: 1",
     "s_e4a8fd3b80c3960e": "Customer: Alice Total: 1250",
     "s_e4f5c8ac83d60e49": "Committed rows: 1 | Deadlock recovered in attempts: 2",
     "s_ec86410213200d64": "DDL: CREATE TABLE IF NOT EXISTS \"accounts\" (\"id\" INTEGER PRIMARY KEY AUTOINCREMENT, \"email\" varchar(180) NOT NULL UNIQUE, \"display_name\" varchar(120) NOT NULL, \"version\" INTEGER NOT NULL, \"created_at\" TEXT NOT NULL, \"updated_at\" TEXT NOT NULL, \"deleted_at\" TEXT)\nSaved: 1 ada@uplang.dev v1",
-    "s_f2233f023a522003": "Ciphertext prefix: enc:v1:89d12 | Decrypted: confidential-token-1\nOptimistic lock blocked stale write: true\nSoft-deleted count: 4 | Restored count: 5\nKeyset page1 rows: 2 | page2 starts at id: 3"
+    "s_f2233f023a522003": "Ciphertext prefix: enc:v1:d3e8c | Decrypted: confidential-token-1\nOptimistic lock blocked stale write: true\nSoft-deleted count: 4 | Restored count: 5\nKeyset page1 rows: 2 | page2 starts at id: 3"
 }
 
 export func snippetOutputKey(rawCode) {
