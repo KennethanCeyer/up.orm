@@ -558,7 +558,7 @@ class MysqlDriver : DbDriver {
         boundSql = mysqlBindTextParams(sql, params)
         this.sendBytes(mysqlEncodeTextCmd(MYSQL_COM_QUERY, boundSql))
         first = this.readPacket()
-        if first.payload.len() == 0 { return emptyResultSet() }
+        if first.payload.isEmpty() { return emptyResultSet() }
         tag = first.payload.get(0)
         if tag == 255 {
             this.throwErrPacket(first.payload, sql)
@@ -590,7 +590,7 @@ class MysqlDriver : DbDriver {
         rawRows = List<List<SqlValue>>()
         while true {
             rp = this.readPacket()
-            if rp.payload.len() == 0 { break }
+            if rp.payload.isEmpty() { break }
             b0 = rp.payload.get(0)
             if b0 == 254 && rp.payload.len() < 9 { break }
             if b0 == 255 { this.throwErrPacket(rp.payload, sql) }

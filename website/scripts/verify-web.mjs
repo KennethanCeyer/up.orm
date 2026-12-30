@@ -6,7 +6,7 @@
  *  1. All prerendered SSR routes (including /examples and all 26 /reference/<module> pages) return HTTP 200 & hydrate cleanly
  *  2. 0 console.error, 0 pageerror, 0 hydration warnings, 0 local 4xx/5xx responses
  *  3. Home renders live TermrecPlayer (NO giant static demo_dark.svg) + interactive BenchmarkChart + AsciiHeroCanvas
- *  4. 100% of <img> elements loaded + 0 broken internal links + wrapup v0.2.24 / UpLight tokens preserved
+ *  4. 100% of <img> elements loaded + 0 broken internal links + wrapup v0.2.26 / UpLight tokens preserved
  *  5. Dark <-> Light theme toggle updates data-theme & syncs TermrecPlayer cleanly
  *  6. /playground live 5-dialect switch + Arrow-key nav + Compare 2 Dialects mode + CodeBlock copy
  *  7. /benchmarks interactive BenchmarkChart workload tabs, scope SegmentedControl & hardware provenance toggle
@@ -480,7 +480,7 @@ async function main() {
     })()`);
     if (homeCheck.hasStaticDemoImg) failures.push("/: static demo_*.svg image should be replaced by TermrecPlayer");
     if (!homeCheck.hasTermrec || !homeCheck.hasAsciiCanvas || !homeCheck.hasBenchChart || !homeCheck.hasSkip || !homeCheck.hasMain) {
-      failures.push(`/: missing required wrapup v0.2.24 components: ${JSON.stringify(homeCheck)}`);
+      failures.push(`/: missing required wrapup v0.2.26 components: ${JSON.stringify(homeCheck)}`);
     }
 
     const expectedTrpBg = (mode) => (mode === "dark" ? "rgb(10, 12, 16)" : "rgb(255, 255, 255)");

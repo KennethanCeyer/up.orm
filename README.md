@@ -29,7 +29,7 @@
 up pkg add up.orm
 ```
 
-Or declare in `upkg.toml` (`up >= 0.5.14`) and run `up pkg install`:
+Or declare in `upkg.toml` (`up >= 0.5.16`) and run `up pkg install`:
 
 ```toml
 [dependencies]

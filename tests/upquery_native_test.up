@@ -1,4 +1,4 @@
-# Native `up v0.5.14` `@upqueryProvider` 1st-class SQL pushdown and 100% in-memory equivalence tests
+# Native `up v0.5.16` `@upqueryProvider` 1st-class SQL pushdown and 100% in-memory equivalence tests
 
 import json
 import {
@@ -616,11 +616,16 @@ test "upquery native: translator edge cases, parameter parsers, and invalid AST 
     assertTrue(ps.sql.contains("LEFT JOIN"))
     assertTrue(ps.sql.contains("CROSS JOIN"))
 
-    # Builder upqueryParam with out-of-order idx padding
+    # Builder upqueryParam with out-of-order idx padding & optional nil parameter parsing
     nb = NativeUpQueryBuilder(db, "users", "u")
     _ = nb.upqueryParam(1, "int", "7")
     assertEq(len(nb.paramVals), 2)
     assertEq(nb.paramVals[1], "7")
+    assertTrue(parseUpQueryParam("int?", "nil").isNull())
+    assertTrue(parseUpQueryParam("float?", "nil").isNull())
+    assertTrue(parseUpQueryParam("bool?", "nil").isNull())
+    assertEq(parseUpQueryParam("int?", "42").asInt(), 42)
+    assertEq(parseUpQueryParam("str?", "nil").asStr(), "nil")
 
     db.close()
 }
